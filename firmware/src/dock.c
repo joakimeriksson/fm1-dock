@@ -81,6 +81,8 @@ static int hb_analog_drive(uint32_t col, uint32_t rowbit);
 #define FM1_INPUT_DRIVE(col, rowbit) hb_analog_drive(col, rowbit)
 #endif
 #define OTA_KEEP_ADDONS 1                       /* ota.c: an update over add-ons in the image's room is refused */
+#define LCD_MIRROR 1                            /* lcd.c: what is drawn goes to BIG SCREEN too (hb_mirror.h) */
+#include "hb_mirror.h"
 #include "platform.c"
 #include "fm1_uart.h"
 #if BOARD_SMK37
@@ -277,6 +279,11 @@ static uint32_t n_pk;
 /* BLUETOOTH (hb_module.h "BLUETOOTH": the file flagged HB_F_BLE, at most one): HX, set up and started at boot */
 static const hb_file_t *ble_file;
 static uint8_t ble_kind;                        /* K_DEPLOYED (added) or K_IMAGE */
+/* BIG SCREEN (hb_module.h "BIG SCREEN": the file flagged HB_F_MIRROR, at most one): set up and started at boot */
+static const hb_file_t *mi_file;
+static uint8_t mi_kind;
+static const hb_mirror_t *mi;                   /* started: lcd.c's lcd_mi is it, in the main loop */
+static uint8_t mi_redraw;                       /* a viewer asked for all of the screen: drawn again next loop */
 /* Code written where code ran: the chip keeps what it fetched from flash (its instruction cache), and the flash
  * driver's flushinv drops the data cache's lines only: after a write there the old code and the new run mixed,
  * until a reset (seen on an FM-1, #87: tests/cache_hw_test.py; iflush, by line or by word, changed nothing:
@@ -314,6 +321,15 @@ static int ble_fits(const hb_file_t *f)          /* BLUETOOTH's RAM and RAM for 
 {
     return f->data_size <= HB_BLE_RAM_SIZE && f->bss_size <= HB_BLE_RAM_SIZE - f->data_size && f->rt_size <= HB_BLE_RT_SIZE;
 }
+static int mi_fits(const hb_file_t *f)           /* BIG SCREEN's RAM, and no code in RAM */
+{
+    return f->data_size <= HB_MI_RAM_SIZE && f->bss_size <= HB_MI_RAM_SIZE - f->data_size && !f->rt_size;
+}
+static uint32_t desc_size(const hb_file_t *f)   /* the descriptor at the start of its code, by the file's kind */
+{
+    return (f->flags & HB_F_FX) ? (uint32_t)sizeof(hb_fx_t) : (f->flags & HB_F_BLE) ? (uint32_t)sizeof(hx_api_t)
+         : (f->flags & HB_F_MIRROR) ? (uint32_t)sizeof(hb_mirror_t) : HB_DESC_MIN;
+}
 static uint32_t check_module(const hb_slot_t *sl, uint32_t lo, uint32_t hi)   /* in flash [lo, hi) */
 {
     const hb_file_t *f = (const hb_file_t *)sl->at;
@@ -332,14 +348,16 @@ static uint32_t check_module(const hb_slot_t *sl, uint32_t lo, uint32_t hi)   /*
         c = crc_upd(0, (const uint8_t *)f, head);
         return crc_upd(c, (const uint8_t *)f->base, img) == f->crc ? M_OK : M_BAD_CRC;
     }
-    if (f->desc + ((f->flags & HB_F_FX) ? (uint32_t)sizeof(hb_fx_t) : (f->flags & HB_F_BLE) ? (uint32_t)sizeof(hx_api_t)
-                   : HB_DESC_MIN) > f->code_size || (f->desc & 3u))
+    if (f->desc + desc_size(f) > f->code_size || (f->desc & 3u))
         return M_BAD_HEAD;
     if (f->flags & HB_F_FX) {                   /* an effect: its own RAM, no code in RAM */
         if (!fx_fits(f))
             return M_TOO_BIG;
     } else if (f->flags & HB_F_BLE) {           /* BLUETOOTH: its own RAM and RAM for code */
         if (!ble_fits(f))
+            return M_TOO_BIG;
+    } else if (f->flags & HB_F_MIRROR) {        /* BIG SCREEN: its own RAM */
+        if (!mi_fits(f))
             return M_TOO_BIG;
     } else if (f->data_size + f->bss_size > HB_MOD_RAM_SIZE || f->rt_size > HB_MOD_RT_SIZE)
         return M_TOO_BIG;
@@ -356,6 +374,14 @@ static uint32_t check_module(const hb_slot_t *sl, uint32_t lo, uint32_t hi)   /*
                BX_IN(x->out) && BX_IN(x->state) && BX_IN(x->kept) && BX_IN(x->stop) && BX_IN(x->diag) && BX_IN(x->tick) &&
                BX_IN(x->scan) && BX_IN(x->list) && BX_IN(x->pick) && BX_IN(x->cstatus) && BX_IN(x->rec) ? M_OK : M_BAD_HEAD;
 #undef BX_IN
+    }
+    if (f->flags & HB_F_MIRROR) {               /* BIG SCREEN's header: its magic and ABI, every call in its code */
+        const hb_mirror_t *x = (const hb_mirror_t *)(f->base + f->desc);
+        uint32_t lo = f->base, hi = f->base + f->code_size;
+#define MX_IN(p) ((uint32_t)(p) >= lo && (uint32_t)(p) < hi)
+        return x->magic == HB_MI_MAGIC && x->abi == HB_MI_ABI && MX_IN(x->init) && MX_IN(x->sysex) && MX_IN(x->px) &&
+               MX_IN(x->fill) && MX_IN(x->poll) && MX_IN(x->state) && MX_IN(x->sent) ? M_OK : M_BAD_HEAD;
+#undef MX_IN
     }
     if (f->flags & HB_F_FX) {
         const hb_fx_t *x = (const hb_fx_t *)(f->base + f->desc);
@@ -404,6 +430,18 @@ static void add_slot(const hb_slot_t *sl, uint32_t kind, uint32_t lo, uint32_t h
             ble_kind = (uint8_t)kind;
         }
         hb_log_u32("bluetooth ok", kind << 16);
+        return;
+    }
+    if (f->flags & HB_F_MIRROR) {               /* BIG SCREEN: the add-on (the deployed one before one in the image) */
+        if (e.state != M_OK) {
+            hb_log_u32("big screen refused", kind << 16 | e.state);
+            return;
+        }
+        if (!mi_file || kind == K_DEPLOYED) {
+            mi_file = f;
+            mi_kind = (uint8_t)kind;
+        }
+        hb_log_u32("big screen ok", kind << 16);
         return;
     }
     if (f->flags & HB_F_PACK) {                 /* a data pack: an added one in place of the image's of its name */
@@ -868,6 +906,28 @@ static void ble_boot(uint32_t safe)             /* after the settings, the modul
     if (ble_rec[0] && !ble_held)
         ble_start(0);                           /* ON saved: HX starts now; OFF: none of its code runs */
     hb_log_u32("BLE", ble_state());
+}
+/* BIG SCREEN: what the add-on gets of the host */
+static int mi_send(const uint8_t *p, uint32_t n) { return usb.config ? ota_wire_send(p, n) : -1; }
+static void mi_ask_redraw(void) { mi_redraw = 1; }
+static uint32_t mi_ms(void) { return fm1_ms; }
+static const hb_mirror_host_t mi_host = {mi_send, mi_ask_redraw, mi_ms};
+static void mi_boot(uint32_t safe)              /* after the module table and the boot guard */
+{
+    const hb_file_t *f = mi_file;
+    if (!f)
+        return;
+    if (bootguard.failed || safe) {             /* (as BLUETOOTH, the EQ: a way back from one that misbehaves) */
+        hb_log("BIG SCREEN held this boot");
+        return;
+    }
+    ran_mark(FL_OF((uint32_t)f), (uint32_t)((const uint8_t *)f->base - (const uint8_t *)f) + f->code_size + f->data_size);
+    memcpy((void *)HB_MI_RAM, (const uint8_t *)f->base + f->code_size, f->data_size);
+    memset((uint8_t *)HB_MI_RAM + f->data_size, 0, f->bss_size);
+    mi = (const hb_mirror_t *)(f->base + f->desc);
+    mi->init(&mi_host);
+    lcd_mi = mi;
+    hb_log("BIG SCREEN started");
 }
 static void ble_set(uint32_t on)                /* the main loop */
 {
@@ -2394,11 +2454,13 @@ static uint32_t d_commit(uint32_t *key)
         for (i = 0; i < n_pk && pkm[i].key != k; i++) ;
         if (i == PK_SLOTS)
             return D_NO_SPACE;
-    } else if (f->desc + ((f->flags & HB_F_FX) ? (uint32_t)sizeof(hb_fx_t) : (f->flags & HB_F_BLE) ?
-                          (uint32_t)sizeof(hx_api_t) : HB_DESC_MIN) > f->code_size) {
+    } else if (f->desc + desc_size(f) > f->code_size) {
         return D_BAD_HEAD;
     } else if (f->flags & HB_F_BLE) {           /* BLUETOOTH: its own RAM */
         if (!ble_fits(f))
+            return D_TOO_BIG;
+    } else if (f->flags & HB_F_MIRROR) {        /* BIG SCREEN: its own RAM */
+        if (!mi_fits(f))
             return D_TOO_BIG;
     } else if (f->flags & HB_F_FX) {            /* an effect: its own limits, and a place in their list */
         uint32_t k = name_key(f->name);
@@ -2418,7 +2480,7 @@ static uint32_t d_commit(uint32_t *key)
             return D_BAD_HEAD;
     *key = name_key(f->name);
     old = dt_find(*key);
-    if (old < dt.n && ((((const hb_file_t *)dt.s[old].at)->flags ^ f->flags) & (HB_F_PACK | HB_F_FX | HB_F_BLE)))
+    if (old < dt.n && ((((const hb_file_t *)dt.s[old].at)->flags ^ f->flags) & (HB_F_PACK | HB_F_FX | HB_F_BLE | HB_F_MIRROR)))
         return D_REFUSED;                       /* (the name is an added one's of another kind: a synth, an effect, a pack) */
     if (old == HB_SLOTS && dt.n >= HB_SLOTS)
         return D_NO_SPACE;
@@ -2657,6 +2719,8 @@ static uint32_t pr_head(uint8_t *r)             /* the result's summary, r[1..27
 
 static int hb_sysex(const uint8_t *p, uint32_t n)   /* platform_poll: a USB frame, kept for the main loop */
 {
+    if (mi && n >= 4u && p[0] == 0x7Du && p[1] == 0x42u && p[2] == 0x53u)
+        return mi->sysex(p, n);                 /* BIG SCREEN's viewer: F0 7D 42 53 (konsumer's v2) */
     if (n < 5u || n > DF_MAX || p[0] != 0x7Du || p[1] != 0x48u || p[2] != 0x42u || df_usb_n >= DF_USB_Q)
         return 0;
     memcpy(df_usb[df_usb_w % DF_USB_Q], p, n);
@@ -2768,6 +2832,15 @@ static uint32_t deploy_frame(void)
             memcpy(r + 16, ble_file->name, 24);
             d_reply(cmd, seq, r, 40);
         }
+        if (mi_file) {                          /* BIG SCREEN: place 0xE1, kind 10 (added) or 11 (in the image) */
+            memset(r, 0, sizeof r);
+            r[1] = 0xE1u; r[2] = M_OK; r[3] = mi_kind == K_DEPLOYED ? 10u : 11u;
+            wr32(r + 4, mi_file->version);
+            wr32(r + 8, mi_file->code_size + mi_file->data_size);
+            wr32(r + 12, (uint32_t)mi_file);
+            memcpy(r + 16, mi_file->name, 24);
+            d_reply(cmd, seq, r, 40);
+        }
         memset(r, 0, sizeof r);
         r[0] = D_OK; r[1] = 0xFFu;              /* the end */
         rn = 2;
@@ -2825,8 +2898,8 @@ static uint32_t deploy_frame(void)
                 hfx_keep();
             }
             rx_end(st_);
-            if (st_ == D_OK && (((const hb_file_t *)RX_BUF)->flags & HB_F_BLE)) {
-                back = rx.prev_key;             /* BLUETOOTH: set up and started at boot (its RAM, its interrupts) */
+            if (st_ == D_OK && (((const hb_file_t *)RX_BUF)->flags & (HB_F_BLE | HB_F_MIRROR))) {
+                back = rx.prev_key;             /* BLUETOOTH, BIG SCREEN: set up and started at boot (their RAM) */
                 restart_on = 1;
             }
             if (st_ == D_OK && restart_on) {    /* written where code ran: started after a restart, not now (ran_map) */
@@ -2866,9 +2939,11 @@ static uint32_t deploy_frame(void)
             uint32_t m, keep = mods[cur].key;
             for (i = m = 0; i < dt.n; i++)
                 if (i != k) e[m++] = dt.s[i];
-            int ble = (((const hb_file_t *)dt.s[k].at)->flags & HB_F_BLE) != 0;
-            if (ble)
+            int ble = (((const hb_file_t *)dt.s[k].at)->flags & (HB_F_BLE | HB_F_MIRROR)) != 0;
+            if (((const hb_file_t *)dt.s[k].at)->flags & HB_F_BLE)
                 ble_stop();                     /* (BLUETOOTH: nothing of it runs from that flash again) */
+            if (((const hb_file_t *)dt.s[k].at)->flags & HB_F_MIRROR)
+                lcd_mi = mi = 0;                /* (BIG SCREEN: the same) */
             stop_module();
             r[0] = (uint8_t)dt_write(e, m);
             hb_log("deploy: deleted");
@@ -3376,6 +3451,7 @@ static void app_main(void)
     fm1_delay_ms(60);                           /* the key scan sees what is held at power-on */
     safe = (fm1_in.buttons >> BTN_OCT_UP) & 1u;
     ble_boot(safe);
+    mi_boot(safe);
     eq_held = (uint8_t)((st.spare[2] & EQ_ON) && (bootguard.failed || safe));   /* (as the radio: a way back from an EQ that misbehaves on the chip) */
     if (eq_held)
         hb_log("EQ saved ON, held this boot");
@@ -3769,9 +3845,21 @@ static void app_main(void)
             }
         }
 
+        if (mi_redraw && !rx.on && !save_note_on) {   /* BIG SCREEN: a viewer asked for all of it: drawn again */
+            mi_redraw = 0;
+            lcd_fill(0, 0, 240, 240, C_BLACK);
+            full = 1;
+            if (picker) {
+                if (eqp == 1u) draw_eq_page(eq_row);
+                else if (eqp == 2u) draw_about(eq_row);
+                else if (eqp == 3u) draw_fx_page(eq_row);
+                else if (eqp == 4u) draw_bt_page(eq_row);
+                else draw_picker(sel);
+            }
+        }
         sel_led(picker);
         if ((!screen || picker) && (st.oct != oct_drawn || fm1_ms - t_top > 500u || full)) {
-            oct_drawn = st.oct;
+            oct_drawn = st.oct;     /* (TRANSPOSE: changed in OPTIONS, shown within 0.5 s) */
             t_top = fm1_ms;
             draw_top(st.oct);
         }
@@ -3800,6 +3888,10 @@ static void app_main(void)
         if (!picker)
             full = 0;                           /* (the picker gone: full, all of it again) */
 
+        if (mi) {                               /* BIG SCREEN: the frame's end, answers to hellos */
+            lcd_mi = mi;                        /* (again after an update that was not committed: platform.c) */
+            mi->poll();
+        }
         ble_main();
         ble_watch();
         if (st_dirty && !held_any && fm1_ms - st_changed > 2000u && fm1_ms - t_notes > 2000u)

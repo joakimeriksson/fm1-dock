@@ -1,0 +1,156 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Big Screen: an fm1-dock unit's screen in the browser (Web MIDI), from the BIG SCREEN add-on (modules/mirror).
+     Big Screen version 2, konsumer/foma bigscreen (README.md, bigscreen.h bs_view_sysex), as pfkellogg's viewers. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Big Screen</title>
+<style>
+  :root { --bg: #111214; --panel: #1b1d21; --line: #2c2f36; --fg: #e6e6e6; --dim: #8a8f98; --acc: #b9a6ff; --bad: #ff7a7a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+         min-height: 100vh; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px; }
+  header { width: min(100%, 720px); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  h1 { font-size: 15px; margin: 0 auto 0 0; letter-spacing: .08em; color: var(--acc); }
+  select, button { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+                   padding: 6px 10px; font: inherit; }
+  button:hover { border-color: var(--acc); }
+  .screen { background: #000; border: 10px solid var(--panel); border-radius: 14px; width: min(100%, 720px);
+            aspect-ratio: 1; display: grid; place-items: center; }
+  canvas { width: 100%; height: 100%; image-rendering: pixelated; }
+  .status { width: min(100%, 720px); color: var(--dim); display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  .status b { color: var(--fg); font-weight: normal; }
+  .bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>BIG SCREEN</h1>
+  <select id="port" aria-label="MIDI device"></select>
+  <button id="go">Connect</button>
+  <button id="full" title="full screen">⛶</button>
+</header>
+<div class="screen"><canvas id="c" width="240" height="240"></canvas></div>
+<div class="status" id="st">Pick the unit ("Felucca") and Connect. Chrome or Edge; it asks for MIDI with SysEx.</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const ctx = $("c").getContext("2d");
+let midi = null, inp = null, out = null, timer = null;
+let W = 240, H = 240, fb = new Uint16Array(W * H), img = ctx.createImageData(W, H);
+let ver = 0, tries = 0, seen = false, lastMsg = 0, bytes = 0, frames = 0, dirty = false, t0 = performance.now();
+
+const hash = (c) => ((c >> 11) * 3 + ((c >> 5) & 63) * 5 + (c & 31) * 7) & 63;
+
+function hello() {                               // F0 7D 42 53 00 <2> <flags: 1 all again> F7, every 0.9 s
+  if (!out) return;
+  if (ver === 0 && tries >= 3) status("no answer: is BIG SCREEN added, and the unit on fm1-dock 1.1?", true);
+  if (ver === 2 && performance.now() - lastMsg > 3000) { ver = 0; seen = false; }
+  out.send([0xF0, 0x7D, 0x42, 0x53, 0x00, 0x02, seen ? 0 : 1, 0xF7]);
+  if (ver !== 2) tries++;
+}
+
+function onMsg(e) {
+  const m = e.data;
+  if (m.length < 6 || m[0] !== 0xF0 || m[1] !== 0x7D || m[2] !== 0x42 || m[3] !== 0x53) return;
+  lastMsg = performance.now();
+  bytes += m.length;
+  const n = m.length - 1;                        // (the F7)
+  switch (m[4]) {
+    case 1:                                      // INFO: 02 w14 h14 fmt
+      if (n < 11) return;
+      ver = 2; tries = 0;
+      const w = m[6] | m[7] << 7, h = m[8] | m[9] << 7;
+      if (w !== W || h !== H) { W = w; H = h; fb = new Uint16Array(W * H); $("c").width = W; $("c").height = H;
+                                img = ctx.createImageData(W, H); }
+      break;
+    case 3: frames++; dirty = true; break;       // SYNC: a frame is complete
+    case 2: {                                    // RECT: x y w h, then the pixel code
+      if (n < 13) return;
+      const x0 = m[5] | m[6] << 7, y0 = m[7] | m[8] << 7, w = m[9] | m[10] << 7, h = m[11] | m[12] << 7;
+      const total = w * h, cache = new Uint16Array(64);
+      let i = 13, c = 0, p = 0;
+      while (i < n && p < total) {
+        const b = m[i++]; let run = 1;
+        if (b < 0x40) c = cache[b];                                  // 00iiiiii
+        else if (b < 0x60) run = (b & 31) + 1;                       // 010nnnnn
+        else if (b < 0x70) run = (((b & 15) << 7) | (i < n ? m[i++] : 0)) + 33;   // 0110nnnn b
+        else if (b < 0x74) { c = (b & 3) << 14 | (m[i] ?? 0) << 7 | (m[i + 1] ?? 0); i += 2; cache[hash(c)] = c; }
+        else break;
+        for (; run && p < total; run--, p++) {
+          const x = x0 + p % w, y = y0 + (p / w | 0);
+          if (x < W && y < H) fb[y * W + x] = c;
+        }
+      }
+      seen = true; dirty = true;
+      break;
+    }
+  }
+}
+
+function paint() {
+  if (dirty) {
+    dirty = false;
+    const d = img.data;
+    for (let i = 0; i < fb.length; i++) {
+      const c = fb[i];
+      d[4 * i] = (c >> 11) * 255 / 31; d[4 * i + 1] = (c >> 5 & 63) * 255 / 63; d[4 * i + 2] = (c & 31) * 255 / 31;
+      d[4 * i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  requestAnimationFrame(paint);
+}
+
+function status(s, bad) { $("st").innerHTML = bad ? `<span class="bad">${s}</span>` : s; }
+setInterval(() => {
+  if (!inp) return;
+  const dt = (performance.now() - t0) / 1000;
+  if (ver === 2) status(`<span>device <b>${inp.name}</b></span><span>Big Screen <b>v2</b>, <b>${W}×${H}</b></span>` +
+    `<span><b>${(bytes / dt / 1024).toFixed(1)}</b> KiB/s</span><span><b>${(frames / dt).toFixed(1)}</b> frames/s</span>`);
+  bytes = 0; frames = 0; t0 = performance.now();
+}, 1000);
+
+function ports() {
+  const sel = $("port"), was = sel.value;
+  sel.innerHTML = "";
+  for (const p of midi.inputs.values()) {
+    const o = document.createElement("option");
+    o.value = p.name; o.textContent = p.name;
+    if (/felucca|fm-?1|smk/i.test(p.name) || p.name === was) o.selected = true;
+    sel.append(o);
+  }
+}
+
+function connect() {
+  if (inp) inp.onmidimessage = null;
+  clearInterval(timer);
+  const name = $("port").value;
+  inp = [...midi.inputs.values()].find((p) => p.name === name);
+  out = [...midi.outputs.values()].find((p) => p.name === name);
+  if (!inp || !out) return status(`no MIDI in and out named ${name}`, true);
+  ver = 0; tries = 0; seen = false;
+  inp.onmidimessage = onMsg;
+  status(`asking ${name}…`);
+  hello();
+  timer = setInterval(hello, 900);
+}
+
+$("go").onclick = async () => {
+  try {
+    if (!midi) {
+      midi = await navigator.requestMIDIAccess({ sysex: true });
+      midi.onstatechange = ports;
+      ports();
+    }
+    connect();
+  } catch (e) { status(`no MIDI access: ${e.message || e}`, true); }
+};
+$("full").onclick = () => document.querySelector(".screen").requestFullscreen?.();
+if (!navigator.requestMIDIAccess) status("this browser has no Web MIDI: use Chrome or Edge", true);
+paint();
+</script>
+</body>
+</html>

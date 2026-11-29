@@ -65,6 +65,13 @@ static void lcd_window(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
 
 static uint16_t lcd_fillbuf[240];
 
+/* BIG SCREEN (hb_module.h, hb_mirror.h): the add-on that shows the screen on a computer gets each rectangle drawn.
+ * Set by the host once the add-on is started, in the main loop; 0 again where nothing may go out over USB (a crash
+ * screen, the updater) */
+#ifdef LCD_MIRROR
+static const hb_mirror_t *lcd_mi;
+#endif
+
 static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c)
 {
     uint32_t i, n, k, sw = (uint16_t)((c >> 8) | (c << 8));
@@ -84,6 +91,10 @@ static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c)
             k = n;
         lcd_data(lcd_fillbuf, k * 2u);
     }
+#ifdef LCD_MIRROR
+    if (lcd_mi)
+        lcd_mi->fill(x, y, w, h, c);
+#endif
 }
 
 static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint16_t *px)
@@ -92,6 +103,10 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
         return;
     lcd_window(x, y, x + w - 1u, y + h - 1u);
     lcd_data(px, w * h * 2u);
+#ifdef LCD_MIRROR
+    if (lcd_mi)                                 /* (read while the DMA sends them: nothing writes them until lcd_sync) */
+        lcd_mi->px(x, y, w, h, px);
+#endif
 }
 
 #if BOARD_SMK37

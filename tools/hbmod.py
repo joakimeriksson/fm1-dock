@@ -55,6 +55,8 @@ HB_F_PROBE = 0x100
 HB_F_FX = 0x800                                 # an effect (hb_module.h "Effects"): kind = effect, modules/fx.ld
 HB_F_BLE = 0x2000                               # BLUETOOTH (hb_module.h "BLUETOOTH"): kind = ble, modules/ble.ld
 BLE_RAM, BLE_RAM_SIZE, BLE_RT, BLE_RT_SIZE = 0x01C18000, 0x2000, 0x01C03F00, 0x100
+HB_F_MIRROR = 0x4000                            # BIG SCREEN (hb_module.h "BIG SCREEN"): kind = mirror, modules/mirror.ld
+MI_RAM, MI_RAM_SIZE = 0x01C17800, 0x800
 HB_F_PACK = 0x1000                              # a data pack (hb_module.h "Data packs"): data only, found by name
 PACK_MAX = MOD_RAM_SIZE                         # a .dock is received into the module RAM: a pack's file up to 272 KiB
 FX_RAM, FX_RAM_SIZE = 0x01C1A000, 0x6000
@@ -154,9 +156,9 @@ def symbols(syms):
             if re.match(r"^[0-9a-f]{8} ", ln) and len(ln.split()) >= 3}
 
 
-def link(objs, out, base, libs=(), probe=False, fx=False, ble=False):
+def link(objs, out, base, libs=(), probe=False, fx=False, ble=False, mi=False):
     ld = out / f"module_{base:08x}.ld"
-    ld.write_text((PROBES / "probe.ld" if probe else MODS / ("ble.ld" if ble else "fx.ld" if fx else "module.ld")).read_text().replace("@BASE@", f"{base:#010x}"))
+    ld.write_text((PROBES / "probe.ld" if probe else MODS / ("ble.ld" if ble else "mirror.ld" if mi else "fx.ld" if fx else "module.ld")).read_text().replace("@BASE@", f"{base:#010x}"))
     elf = out / f"module_{base:08x}.elf"
     tc_root = build.toolchain()
     paths = []
@@ -204,8 +206,9 @@ def build_module(d):
     probe = cfg["kind"] == "probe"
     fx = cfg["kind"] == "effect"
     ble = cfg["kind"] == "ble"
-    if cfg["kind"] not in ("module", "probe", "effect", "ble"):
-        raise SystemExit(f"hbmod: {d.name}: kind = {cfg['kind']}? (module, effect, ble or probe)")
+    mi = cfg["kind"] == "mirror"
+    if cfg["kind"] not in ("module", "probe", "effect", "ble", "mirror"):
+        raise SystemExit(f"hbmod: {d.name}: kind = {cfg['kind']}? (module, effect, ble, mirror or probe)")
     outdir = SRC / "build" / "probes" if probe else OUTDIR
     out = outdir / (d.stem if d.is_file() else d.name)
     out.mkdir(parents=True, exist_ok=True)
@@ -236,8 +239,8 @@ def build_module(d):
     build.tc_all(*[("cxx", *flags, *cfg["cxxflags"].split(), *own.get(s, []), "-c", s, "-o", o) if s.suffix == ".cc"
                    else ("cc", *flags, *own.get(s, []), "-c", s, "-o", o) for s, o in zip(srcs, objs)])
     libs = cfg["libs"].split()
-    elf_a, img_a, sym, syms, desc, (code, data, rt) = link(objs, out, BASE_A, libs, probe, fx, ble)
-    _, img_b, _, _, desc_b, _ = link(objs, out, BASE_B, libs, probe, fx, ble)
+    elf_a, img_a, sym, syms, desc, (code, data, rt) = link(objs, out, BASE_A, libs, probe, fx, ble, mi)
+    _, img_b, _, _, desc_b, _ = link(objs, out, BASE_B, libs, probe, fx, ble, mi)
     if any(n in sym for n in ("__init_array_start", "__ctors_start")) or ".init_array" in build.tc(
             "common/bin/objdump", "-h", elf_a):
         raise SystemExit("hbmod: static constructors (.init_array): a module has nobody to run them; "
@@ -247,9 +250,9 @@ def build_module(d):
     if desc != 0 or desc_b != 0:
         errors.append(f"the descriptor is at {desc:#x}, not at the start of the image")
     ram, ram_size = (PROBE_RAM, PROBE_RAM_SIZE) if probe else (FX_RAM, FX_RAM_SIZE) if fx else \
-        (BLE_RAM, BLE_RAM_SIZE) if ble else (MOD_RAM, MOD_RAM_SIZE)
-    if fx and rt:
-        errors.append("an effect has no .ram_text")
+        (BLE_RAM, BLE_RAM_SIZE) if ble else (MI_RAM, MI_RAM_SIZE) if mi else (MOD_RAM, MOD_RAM_SIZE)
+    if (fx or mi) and rt:
+        errors.append(f"{'an effect' if fx else 'BIG SCREEN'} has no .ram_text")
     if sym["_hb_data_start"] != ram:
         errors.append(".data does not start the module RAM")
     if sym["_hb_rt_start"] != (BLE_RT if ble else MOD_RT):
@@ -275,7 +278,7 @@ def build_module(d):
     if errors:
         raise SystemExit("hbmod: checks failed")
     # (RAM addresses are fixed, HB_MOD_RAM: only flash addresses are relocated, in .data's image too)
-    h = {"magic": HB_MAGIC, "abi": HB_ABI, "flags": HB_F_PROBE if probe else HB_F_FX if fx else HB_F_BLE if ble else 0, "name": cfg["name"],
+    h = {"magic": HB_MAGIC, "abi": HB_ABI, "flags": HB_F_PROBE if probe else HB_F_FX if fx else HB_F_BLE if ble else HB_F_MIRROR if mi else 0, "name": cfg["name"],
          "version": int(cfg["version"]), "code_size": code, "data_size": data, "bss_size": ram_end - ram - data,
          "rt_size": rt, "worst_cycles": 0, "desc": desc, "base": BASE_A, "n_relocs": len(relocs), "reserved": 0, "crc": 0}
     blob = pack(h, relocs, img_a)

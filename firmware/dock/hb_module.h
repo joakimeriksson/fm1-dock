@@ -330,6 +330,16 @@ typedef struct hb_fx {
                                                  * inside the window code may run from (dock.c hb_pc_limits) */
 #define HB_BLE_RT_SIZE  0x100u
 
+/* BIG SCREEN: the screen shown on a computer or phone (Big Screen v2, konsumer/foma bigscreen, the viewers
+ * pfkellogg/fm1-mirror and its Android one), as an add-on: an hb_file_t flagged HB_F_MIRROR (tools/hbmod.py
+ * `kind = mirror`, modules/mirror.ld, modules/mirror), at most one in the dock. Its descriptor is hb_mirror_t
+ * (firmware/dock/hb_mirror.h) at the start of its image; it runs in place from flash, in the main loop only, with RAM
+ * of its own at HB_MI_RAM; no RAM for code. The host hands it every rectangle drawn (lcd.c), while a viewer looks;
+ * added or removed, the unit restarts. */
+#define HB_F_MIRROR     0x4000u                 /* hb_file_t.flags */
+#define HB_MI_RAM       0x01C17800u             /* its .data + .bss: the last 2 KiB of the host's RAM (app.ld) */
+#define HB_MI_RAM_SIZE  0x800u
+
 /* (0.9 and before: the boot slot, a whole firmware fm1-dock started at power-on, flagged HB_F_BOOT; removed. A file
  * with these flags is refused, and a table entry for one is forgotten) */
 #define HB_F_BOOT       0x200u                  /* hb_file_t.flags */
