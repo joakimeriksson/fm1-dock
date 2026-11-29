@@ -561,6 +561,9 @@ typedef struct {
 #define OPT_AT_MASK (3u << OPT_AT_SHIFT)
 #define OPT_PADS_SHIFT 15u                      /* (SMK-37) PADS in bits 15..18: NOTES, OFF, CHORDS in C .. B (2..13) */
 #define OPT_PADS_MASK (15u << OPT_PADS_SHIFT)
+#define OPT_TR_SHIFT 19u                        /* TRANSPOSE in bits 19..23: -12 .. +12 semitones, two's complement (0: none,
+                                                 * as the settings of before were) */
+#define OPT_TR_MASK (31u << OPT_TR_SHIFT)
 #define PADS_N 14u
 static st_t st;
 static uint32_t st_dirty, st_changed;
@@ -651,6 +654,11 @@ static uint32_t opt_ch(void)
  * 2 as CC 1 (the mod wheel), 3 as CC 74 (the filter, brilliance on most modules). For the modules that do nothing
  * with pressure: what they have for the wheel or the cutoff follows the keys. The MIDI the keys send out stays poly. */
 static uint32_t opt_at(void) { return (st.spare[1] & OPT_AT_MASK) >> OPT_AT_SHIFT; }
+static int32_t opt_tr(void)                     /* TRANSPOSE: the keys' notes, and what they send, this many semitones */
+{
+    int32_t t = (int32_t)((st.spare[1] & OPT_TR_MASK) << (27u - OPT_TR_SHIFT)) >> 27;
+    return t < -12 ? -12 : t > 12 ? 12 : t;
+}
 #if BOARD_SMK37
 static uint32_t opt_pads(void) { uint32_t v = (st.spare[1] & OPT_PADS_MASK) >> OPT_PADS_SHIFT; return v < PADS_N ? v : 0u; }
 #endif
@@ -1708,17 +1716,32 @@ static int din_get(uint8_t *st_, uint8_t *d1, uint8_t *d2)
 }
 
 /* ---- the screen: the host's line at the top, the picker */
+static char *put_u(char *p, uint32_t v)         /* v in decimal; the end */
+{
+    if (v >= 10u) p = put_u(p, v / 10u);
+    *p++ = (char)('0' + v % 10u);
+    *p = 0;
+    return p;
+}
 static void draw_top(int32_t oct)
 {
-    char s[12] = "OCT +0", c[12] = "1CPU  0%";   /* (2CPU: the second core runs, or is being screened) */
+    char s[16] = "OCT +0", c[12] = "1CPU  0%";   /* (2CPU: the second core runs, or is being screened) */
     uint32_t pct = hb_nv.stats.last * 100u / BLOCK_TICKS;
+    int32_t tr = opt_tr();
     if (pct > 99u) pct = 99u;
     s[4] = oct < 0 ? '-' : '+';
     s[5] = (char)('0' + (oct < 0 ? -oct : oct));
+    if (tr) {                                   /* TRANSPOSE: OCT +1 TR -3, in the CPU's place (no room for both) */
+        char *p = s + 6;
+        *p++ = ' '; *p++ = 'T'; *p++ = 'R'; *p++ = ' '; *p++ = tr < 0 ? '-' : '+';
+        put_u(p, (uint32_t)(tr < 0 ? -tr : tr));
+    }
     if (cpu1_state == CPU1_OK || cpu1_state == CPU1_SCREENING)
         c[0] = '2';
     c[5] = pct >= 10u ? (char)('0' + pct / 10u) : ' ';
     c[6] = (char)('0' + pct % 10u);
+    if (tr)
+        c[0] = 0;                               /* (no CPU then: a long name and both do not fit) */
     cv_begin(240, 20, C_BLACK);
     cv_text(4, 2, &FONT_S, mods[cur].name, C_ACC);
     cv_text(236 - text_w(&FONT_S, s) - 12 - text_w(&FONT_S, c), 2, &FONT_S, c, C_OFF);
@@ -1741,28 +1764,22 @@ static const char *fx_state(void)               /* what OPTIONS says of it */
     return !n_fx ? "NONE" : i == n_fx ? "OFF" : fx_held ? "HELD" : fx_shed ? "TOO SLOW" : fxm[i].file->name;
 }
 /* the list, then OPTIONS (past the last module): the host's, ABOUT, then BLUETOOTH (the last line, as it was) */
-enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU };
-#define N_OPTS_HOST 10u
+enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR };
+#define N_OPTS_HOST 11u
 #define O_PADS O_THRU                           /* (the SMK-37 has no DIN jack, so no MIDI THRU: PADS in its place) */
 #define O_ABOUT (N_OPTS_HOST - 1u)              /* the host's last: its page (draw_about) */
 #define N_OPTS (N_OPTS_HOST + hx_built)
-#define OPT_H 15u                               /* (eleven lines above the footer) */
+#define OPT_H 15u                               /* (eleven lines above the footer: more scroll) */
+#define OPT_ROWS 11u
 #define OPT_Y(i) (44u + (i) * OPT_H)
 static const char *const BLE_ST[] = {"OFF", "NO CAL", "HELD", "ON", "LINKED", "READY"};
-static char *put_u(char *p, uint32_t v)         /* v in decimal; the end */
-{
-    if (v >= 10u) p = put_u(p, v / 10u);
-    *p++ = (char)('0' + v % 10u);
-    *p = 0;
-    return p;
-}
 static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
 {
     static const char *const NAME[] = {"CC7 VOLUME", "MASTER CC7", "MIDI CH", "LOCAL", "EQ", "KNOBS CC", "AFTERTOUCH", "EFFECT",
 #if BOARD_SMK37
-                                       "PADS"};
+                                       "PADS", "TRANSPOSE"};
 #else
-                                       "MIDI THRU"};
+                                       "MIDI THRU", "TRANSPOSE"};
 #endif
     char v[12] = "OFF";
     uint32_t lit = 0, opt = st.spare[1];
@@ -1816,6 +1833,12 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
 #else
     case O_THRU: if ((lit = opt & OPT_THRU) != 0) v[0] = 'O', v[1] = 'N', v[2] = 0; break;
 #endif
+    case O_TR: {                                /* 0, +3, -5 (semitones) */
+        int32_t t = opt_tr();
+        lit = t != 0;
+        if (t) { v[0] = t < 0 ? '-' : '+'; put_u(v + 1, (uint32_t)(t < 0 ? -t : t)); }
+        else v[0] = '0', v[1] = 0;
+        break; }
     default: break;
     }
     col = (o == O_EQ && eq_failed) || (o == O_FX && fx_shed) ? C_BAD : lit ? C_ACC : C_OFF;
@@ -2088,8 +2111,11 @@ static void draw_picker(uint32_t sel)
     lcd_fill(0, HB_TOP, 240, 240 - HB_TOP, C_BLACK);
     if (sel >= n_mods) {                        /* OPTIONS */
         draw_text_box(0, 30, 240, &FONT_S, "OPTIONS", C_OFF, 1);
-        for (i = 0; i < N_OPTS; i++)
-            draw_opt_line(i, OPT_Y(i), sel == n_mods + i);
+        {
+            uint32_t o = sel - n_mods, top = o >= OPT_ROWS ? o - OPT_ROWS + 1u : 0;   /* (more than fit: they scroll) */
+            for (i = top; i < N_OPTS && i < top + OPT_ROWS; i++)
+                draw_opt_line(i, OPT_Y(i - top), sel == n_mods + i);
+        }
 #if BOARD_SMK37
         draw_text_box(0, 212, 240, &FONT_S, "SCALE: CHANGE    PATCH: BACK", C_OFF, 1);
 #else
@@ -3480,7 +3506,7 @@ static void app_main(void)
         start_module(0);
 
     for (;;) {
-        uint32_t keys, down, up, rel, b, e, base = (uint32_t)(KEY0 + 12 * st.oct), panel, screen, sensed;
+        uint32_t keys, down, up, rel, b, e, base = (uint32_t)(KEY0 + 12 * st.oct + opt_tr()), panel, screen, sensed;
         uint32_t local, kpanel, och, from;
         uint8_t s, d1, d2;
         const hb_module_t *m;
@@ -3515,7 +3541,7 @@ static void app_main(void)
         kpanel = panel && local;                /* the module plays its keys (LOCAL OFF: the host sends them) */
         och = opt_ch() ? opt_ch() - 1u : 0;     /* the channel the keys send on (MIDI CH; ALL: 1) */
         if (panel && !local && mod_key0)
-            base = mod_key0;                    /* (LOCAL OFF: the OCT buttons are the module's, so the keys send in its octave) */
+            base = (uint32_t)((int32_t)mod_key0 + opt_tr());   /* (LOCAL OFF: the OCT buttons are the module's, so the keys send in its octave) */
 
         keys = fm1_in.notes;                    /* bit k: key k (0 = F3 .. 26 = G5) */
         down = keys & ~prev;
@@ -3734,7 +3760,7 @@ static void app_main(void)
                 eq_row = 0;
                 bt_page_open(1);
                 draw_bt_page(0);
-            } else if (sel >= n_mods && ((b & (1u << BTN_SEL | 1u << BTN_PLAY)) || (turn && (sel == n_mods + O_CH || (BOARD_SMK37 && sel == n_mods + O_PADS))))) {
+            } else if (sel >= n_mods && ((b & (1u << BTN_SEL | 1u << BTN_PLAY)) || (turn && (sel == n_mods + O_CH || sel == n_mods + O_TR || (BOARD_SMK37 && sel == n_mods + O_PADS))))) {
                 uint32_t o = sel - n_mods;      /* an option changed; OPTIONS stays */
                 if (o == O_LOCAL || o == O_CH)  /* the keys held: let go as they were played */
                     for (k = 0; k < 27u; k++)
@@ -3782,6 +3808,10 @@ static void app_main(void)
                 } else if (o == O_THRU) {
                     st.spare[1] ^= OPT_THRU;
 #endif
+                } else if (o == O_TR) {         /* a knob: a semitone a click; SEL: back to 0 (held keys end as they began) */
+                    int32_t t = turn ? opt_tr() + turn : 0;
+                    t = t < -12 ? -12 : t > 12 ? 12 : t;
+                    st.spare[1] = (st.spare[1] & ~OPT_TR_MASK) | ((uint32_t)t & 31u) << OPT_TR_SHIFT;
                 }
                 if (o < N_OPTS_HOST)
                     store_touch();
