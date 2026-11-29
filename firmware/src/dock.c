@@ -93,6 +93,7 @@ static int hb_analog_drive(uint32_t col, uint32_t rowbit);
 #include "ble/hx.h"                             /* BLUETOOTH's interface (the add-on, hb_module.h "BLUETOOTH") */
 #include "sense.c"
 #include "eq.c"
+#include "input.h"                              /* the input path's event (input.c) */
 
 /* ---- clock and transport, on time. They used to reach the module from the main loop, which goes round only
  * between screen frames: late and in bursts, so a module stepping on MIDI clock lost steps (ATEK303's 16ths from a
@@ -561,14 +562,12 @@ typedef struct {
 #define OPT_AT_MASK (3u << OPT_AT_SHIFT)
 #define OPT_PADS_SHIFT 15u                      /* (SMK-37) PADS in bits 15..18: NOTES, OFF, CHORDS in C .. B (2..13) */
 #define OPT_PADS_MASK (15u << OPT_PADS_SHIFT)
-#define OPT_TR_SHIFT 19u                        /* TRANSPOSE in bits 19..23: -12 .. +12 semitones, two's complement (0: none,
-                                                 * as the settings of before were) */
-#define OPT_TR_MASK (31u << OPT_TR_SHIFT)
 #define PADS_N 14u
 static st_t st;
 static uint32_t st_dirty, st_changed;
 
 #define BLE_KEY 0x454C4248u                     /* "HBLE": BLE-MIDI's record (ble_rec), never a module's key */
+#define IN_KEY_REC 0x4E494248u                  /* "HBIN": the input path's record (input.c in_rec), never a module's */
 #define BLED_KEY 0x444C4248u                    /* "HBLD": BLUETOOTH's DEVICES (hx.h HX_DEVREC: LAST, the choice) */
 /* In flash: the record 0.9 and before have, as they have it (the first ST_RECS_OLD module records, its own length and
  * CRC: going back to one of them keeps it), then the further records with a CRC of theirs, in the same sector. */
@@ -654,11 +653,6 @@ static uint32_t opt_ch(void)
  * 2 as CC 1 (the mod wheel), 3 as CC 74 (the filter, brilliance on most modules). For the modules that do nothing
  * with pressure: what they have for the wheel or the cutoff follows the keys. The MIDI the keys send out stays poly. */
 static uint32_t opt_at(void) { return (st.spare[1] & OPT_AT_MASK) >> OPT_AT_SHIFT; }
-static int32_t opt_tr(void)                     /* TRANSPOSE: the keys' notes, and what they send, this many semitones */
-{
-    int32_t t = (int32_t)((st.spare[1] & OPT_TR_MASK) << (27u - OPT_TR_SHIFT)) >> 27;
-    return t < -12 ? -12 : t > 12 ? 12 : t;
-}
 #if BOARD_SMK37
 static uint32_t opt_pads(void) { uint32_t v = (st.spare[1] & OPT_PADS_MASK) >> OPT_PADS_SHIFT; return v < PADS_N ? v : 0u; }
 #endif
@@ -718,7 +712,7 @@ static void master_cc7(uint32_t ch)
         mcc7 = k >> 3;
     } else if (k + 4u < mcc7 * 8u || k > mcc7 * 8u + 11u) {
         mcc7 = k >> 3;
-        midi_send(0xB0u | ch, 7u, mcc7);
+        in_send(IN_MASTER, 0xB0u, 7u, mcc7, IN_NOKEY, ch);
     }
 }
 
@@ -738,7 +732,7 @@ static uint8_t knobs_told;                      /* KNOBS CC said once since powe
 static const uint8_t KNOB_CC[4] = {74u, 71u, 73u, 72u};
 static uint8_t knob_v[4] = {64u, 64u, 64u, 64u};
 static uint32_t knob_ms[4];
-static void knobs_cc(const hb_module_t *m, uint32_t ch, uint32_t local)
+static void knobs_cc(uint32_t ch)
 {
     uint32_t e;
     for (e = 0; e < 4u; e++) {
@@ -758,9 +752,7 @@ static void knobs_cc(const hb_module_t *m, uint32_t ch, uint32_t local)
         if ((uint32_t)v == knob_v[e])
             continue;
         knob_v[e] = (uint8_t)v;
-        midi_send(0xB0u | ch, KNOB_CC[e], (uint32_t)v);
-        if (local && m && m->midi) m->midi(0xB0u, KNOB_CC[e], (uint32_t)v);
-        else if (local && m && m->cc) m->cc(0, KNOB_CC[e], (uint32_t)v);
+        in_send(IN_KNOB, 0xB0u, KNOB_CC[e], (uint32_t)v, e, ch);   /* (out, then the synth: it is not its knob now) */
     }
 }
 
@@ -785,7 +777,7 @@ static void rec_save(uint32_t k, const void *p, uint32_t n)
     for (i = 0; i < ST_RECS && pick == ST_RECS; i++)   /* a free record, else the first that is not a module's here */
         if (!st.rec[i].key) pick = i;
     for (i = 0; i < ST_RECS && pick == ST_RECS; i++) {
-        uint32_t m, used = st.rec[i].key == BLE_KEY || st.rec[i].key == HFX_KEY;
+        uint32_t m, used = st.rec[i].key == BLE_KEY || st.rec[i].key == HFX_KEY || st.rec[i].key == IN_KEY_REC;
         for (m = 0; m < n_mods; m++)
             used |= st.rec[i].key == mods[m].key;
         if (!used) pick = i;
@@ -1727,7 +1719,7 @@ static void draw_top(int32_t oct)
 {
     char s[16] = "OCT +0", c[12] = "1CPU  0%";   /* (2CPU: the second core runs, or is being screened) */
     uint32_t pct = hb_nv.stats.last * 100u / BLOCK_TICKS;
-    int32_t tr = opt_tr();
+    int32_t tr = in_tr();
     if (pct > 99u) pct = 99u;
     s[4] = oct < 0 ? '-' : '+';
     s[5] = (char)('0' + (oct < 0 ? -oct : oct));
@@ -1834,7 +1826,7 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
     case O_THRU: if ((lit = opt & OPT_THRU) != 0) v[0] = 'O', v[1] = 'N', v[2] = 0; break;
 #endif
     case O_TR: {                                /* 0, +3, -5 (semitones) */
-        int32_t t = opt_tr();
+        int32_t t = in_tr();
         lit = t != 0;
         if (t) { v[0] = t < 0 ? '-' : '+'; put_u(v + 1, (uint32_t)(t < 0 ? -t : t)); }
         else v[0] = '0', v[1] = 0;
@@ -3214,6 +3206,8 @@ static void play_note(uint32_t ch, uint32_t key, uint32_t vel)
     if (!vel) at_note_off(m, ch, key);
 }
 
+#include "input.c"                              /* the input path: the stages and the sinks */
+
 #if BOARD_SMK37
 /* ---- the SMK-37's extras, as MIDI to the module and out over USB (as the keys' notes): the 10 outer keys extend
  * the keyboard (the notes below F3 and above G5, with the octave), the 16 pads play notes 36..51 on channel 10
@@ -3222,38 +3216,18 @@ static void play_note(uint32_t ch, uint32_t key, uint32_t vel)
  * port's do (its smk_wheel.h, not taught): the pitch wheel's first reading is its centre, which follows a slow
  * drift while it rests, and its ends widen to what it reaches; the mod wheel's bottom and top likewise. */
 #define SMK_PAD_NOTE(p) ((p) < 8u ? 44u + (p) : 36u + (p) - 8u)
-static uint8_t smk_outer[SMK_NKEY], smk_outer_ch[SMK_NKEY], smk_fad[4], smk_mod, smk_live;
+static uint8_t smk_fad[4], smk_mod, smk_live;
 static int32_t smk_bend;
 static struct { int32_t pc, plo, phi; uint32_t drift_ms; } smk_pw;
 static struct { int32_t lo, hi; } smk_mw;
 
-static uint8_t smk_local = 1, smk_ch;           /* LOCAL, and the channel the keys send on, this pass */
+static uint8_t smk_ch;                          /* the channel the keys send on, this pass */
 static void smk_send_ch(const hb_module_t *m, uint32_t st_, uint32_t d1, uint32_t d2, uint32_t ch)
-{                                               /* to the module on channel 1 (a pad's: 10), out on ch */
-    if (!smk_local) {
-        /* LOCAL OFF: MIDI only, as the middle keys (#53, #61, #88) */
-    } else if (m && m->midi) {
-        m->midi(st_, d1, d2);
-    } else if ((st_ & 0xF0u) == 0x90u || (st_ & 0xF0u) == 0x80u) {
-        play_note(st_ & 15u, d1, (st_ & 0xF0u) == 0x90u ? d2 : 0u);
-    } else if ((st_ & 0xF0u) == 0xB0u && m && m->cc) {
-        m->cc(st_ & 15u, d1, d2);
-    }
-    midi_send((st_ & 15u) == 9u ? st_ : st_ | ch, d1, d2);   /* (the pads keep channel 10) */
+{                                               /* to the synth on channel 1 (a pad's: 10), out on ch (input.c) */
+    (void)m;
+    in_send((st_ & 0xE0u) == 0x80u ? IN_PAD : IN_CTRL, st_, d1, d2, IN_NOKEY, ch);
 }
 static void smk_send(const hb_module_t *m, uint32_t st_, uint32_t d1, uint32_t d2) { smk_send_ch(m, st_, d1, d2, smk_ch); }
-static void smk_outer_up(const hb_module_t *m, uint32_t code)   /* what the key started, where it started it */
-{
-    if (smk_outer[code])
-        smk_send_ch(m, 0x80u, smk_outer[code], 0, smk_outer_ch[code]);
-    smk_outer[code] = 0;
-}
-static void smk_let_go(const hb_module_t *m)    /* before LOCAL or MIDI CH changes: what is held ends as it began */
-{
-    uint32_t i;
-    for (i = 0; i < SMK_NKEY; i++)
-        smk_outer_up(m, i);
-}
 static int32_t smk_pitch(int32_t p, uint32_t now)   /* the pitch wheel's reading -> the bend, -8192..8191 */
 {
     int32_t d, b, up, dn;
@@ -3343,13 +3317,13 @@ static void smk_pad_hit(const hb_module_t *m, uint32_t p, uint32_t vel, uint32_t
         smk_send(m, 0x90u, d, vel);
     }
 }
-static void smk_pads_let_go(const hb_module_t *m)   /* as smk_let_go: before LOCAL, MIDI CH or PADS changes */
+static void smk_pads_let_go(const hb_module_t *m)   /* as the outer keys': before LOCAL, MIDI CH or PADS changes */
 {
     uint32_t i;
     for (i = 0; i < 16u; i++)
         smk_pad_up(m, i);
 }
-static void smk_extras(const hb_module_t *m, uint32_t base)
+static void smk_extras(const hb_module_t *m, uint32_t base, int32_t tr)   /* base: the middle keys' F3; tr: TRANSPOSE */
 {
     int32_t x, b;
     uint32_t i, v;
@@ -3357,20 +3331,10 @@ static void smk_extras(const hb_module_t *m, uint32_t base)
         uint32_t code = (uint32_t)x >> 8, vel = (uint32_t)x & 0x7Fu;
         if (code >= SMK_EXT_PAD) {              /* a pad */
             uint32_t p = code - SMK_EXT_PAD;
-            if (vel) smk_pad_hit(m, p, vel, base);
+            if (vel) smk_pad_hit(m, p, vel, base + (uint32_t)tr);
             else smk_pad_up(m, p);
-        } else if (code < SMK_NKEY) {           /* an outer key: the note it started stops */
-            if (vel) {
-                uint32_t note = base + code - SMK_KEY_F3;
-                if (note > 127u)                /* (past MIDI's notes, either way: no note, not another one) */
-                    continue;
-                smk_outer_up(m, code);          /* (struck again without a let-go) */
-                smk_outer[code] = (uint8_t)note;
-                smk_outer_ch[code] = smk_ch;
-                smk_send(m, 0x90u, note, vel);
-            } else {
-                smk_outer_up(m, code);
-            }
+        } else if (code < SMK_NKEY) {           /* an outer key (input.c HELD: its end is the note it started) */
+            in_note(IN_OUTER, code, (int32_t)base + tr + (int32_t)code - (int32_t)SMK_KEY_F3, vel, smk_ch);
         }
     }
     if (smk_pads_shown != opt_pads()) {         /* (at power-on, and when PADS changes) */
@@ -3404,14 +3368,14 @@ static void smk_extras(const hb_module_t *m, uint32_t base)
 
 static void app_main(void)
 {
-    uint32_t prev = 0, k, full = 1, picker = 0, sel = 0, t_top = 0, held_any = 0, t_notes = 0, safe = 0;
+    uint32_t prev = 0, k, full = 1, picker = 0, sel = 0, t_top = 0, held_any = 0, safe = 0;
     uint32_t home_t0 = 0, home_alone = 0, home_eaten = 0;   /* HOME held alone 1.5 s: the picker (HB_F_PANEL) */
     uint32_t ble_drawn = HX_S_MISSING + 1u, cc7_drawn = 127u;   /* (the OPTIONS lines as drawn) */
     uint32_t eqp = 0, eq_row = 0, eq_said = 0;  /* a page open (1 the EQ's, 2 ABOUT, 3 the effect's, 4 BLUETOOTH's), its line; the EQ's failure logged */
     uint32_t fx_said = 0;                       /* the effect dropped, logged */
     uint32_t sheld = 0, t_press = 0;            /* the sensed keys held (bit k); the pressure's last round */
     int32_t oct_drawn = 99;
-    uint8_t held[27] = {0}, press_sent[27] = {0};
+    uint8_t press_sent[27] = {0};
     sense_ev_t se;
 
     hb_pc_limits(PC_RAM_HI);                    /* (the deployed modules' code may run: see there) */
@@ -3453,6 +3417,7 @@ static void app_main(void)
         hb_log_u32("last crash pc", hb_nv.crash.pc);
 
     store_load();
+    in_load();                                  /* (the input path's settings: TRANSPOSE) */
     if (st.oct < -2 || st.oct > 2) st.oct = 0;
 #if BOARD_SMK37
     ble_capture();                              /* (the stock VM's region: before anything writes it) */
@@ -3506,8 +3471,9 @@ static void app_main(void)
         start_module(0);
 
     for (;;) {
-        uint32_t keys, down, up, rel, b, e, base = (uint32_t)(KEY0 + 12 * st.oct + opt_tr()), panel, screen, sensed;
+        uint32_t keys, down, up, rel, b, e, base = (uint32_t)(KEY0 + 12 * st.oct), panel, screen, sensed;
         uint32_t local, kpanel, och, from;
+        int32_t tr;
         uint8_t s, d1, d2;
         const hb_module_t *m;
         platform_poll();
@@ -3541,7 +3507,8 @@ static void app_main(void)
         kpanel = panel && local;                /* the module plays its keys (LOCAL OFF: the host sends them) */
         och = opt_ch() ? opt_ch() - 1u : 0;     /* the channel the keys send on (MIDI CH; ALL: 1) */
         if (panel && !local && mod_key0)
-            base = (uint32_t)((int32_t)mod_key0 + opt_tr());   /* (LOCAL OFF: the OCT buttons are the module's, so the keys send in its octave) */
+            base = mod_key0;                    /* (LOCAL OFF: the OCT buttons are the module's, so the keys send in its octave) */
+        tr = in_tr();                           /* TRANSPOSE: the host's keys (and the outer keys and chords beside them) */
 
         keys = fm1_in.notes;                    /* bit k: key k (0 = F3 .. 26 = G5) */
         down = keys & ~prev;
@@ -3549,9 +3516,8 @@ static void app_main(void)
         prev = keys;
 #if BOARD_SMK37
         smk_sense_keys(down, up);               /* (as the FM-1's sensed keys, with the velocity) */
-        smk_local = (uint8_t)local;
         smk_ch = (uint8_t)(kpanel ? mod_ch : och);   /* (as the middle keys: the module's own, or MIDI CH) */
-        smk_extras(m, kpanel && mod_key0 ? mod_key0 : base);   /* (the outer keys go on from the middle ones') */
+        smk_extras(m, kpanel && mod_key0 ? mod_key0 : base, kpanel ? 0 : tr);   /* (the outer keys go on from the middle ones') */
 #endif
         sensed = h_sense_keys();
         for (k = 0; k < 27u; k++) {
@@ -3568,15 +3534,10 @@ static void app_main(void)
                 if (up >> k & 1u) m->ui(HB_EV_KEY_UP | k, 0);
                 continue;
             }
-            if (down >> k & 1u) {
-                held[k] = (uint8_t)(base + k);
-                if (local) play_note(0, held[k], 100);
-                midi_send(0x90u | och, held[k], 100);
-            }
-            if (up >> k & 1u) {                 /* a key stops the note it started */
-                if (local) play_note(0, held[k], 0);
-                midi_send(0x80u | och, held[k], 0);
-            }
+            if (down >> k & 1u)                 /* (input.c: LOCAL, MIDI CH's channel out, HELD) */
+                in_note(IN_KEY, k, (int32_t)(base + k) + tr, 100, och);
+            if (up >> k & 1u)                   /* a key stops the note it started */
+                in_note(IN_KEY, k, 0, 0, och);
             fm1_led_key(KEY_LED(k), keys >> k & 1u);
         }
         while (sense_take(&se)) {               /* the sensed keys: landed (with a velocity), lifted */
@@ -3593,9 +3554,7 @@ static void app_main(void)
 #endif
                     m->ui(HB_EV_KEY_DOWN | k, (int32_t)v);
                 } else {
-                    held[k] = (uint8_t)(base + k);
-                    if (local) play_note(0, held[k], v);
-                    midi_send(0x90u | och, held[k], v);
+                    in_note(IN_KEY, k, (int32_t)(base + k) + tr, v, och);
                 }
             } else if (se.type == EV_OFF && sheld >> k & 1u) {
                 sheld &= ~(1u << k);
@@ -3603,8 +3562,7 @@ static void app_main(void)
                     m->ui(HB_EV_KEY_UP | k, 0);
                     at_note_off(m, 0, k);       /* (AFTERTOUCH: its pressure goes with it) */
                 } else {
-                    if (local) play_note(0, held[k], 0);
-                    midi_send(0x80u | och, held[k], 0);
+                    in_note(IN_KEY, k, 0, 0, och);
                 }
             }
         }
@@ -3615,8 +3573,7 @@ static void app_main(void)
                     m->ui(HB_EV_KEY_UP | k, 0);
                     at_note_off(m, 0, k);       /* (AFTERTOUCH: its pressure goes with it) */
                 } else {
-                    if (local) play_note(0, held[k], 0);
-                    midi_send(0x80u | och, held[k], 0);
+                    in_note(IN_KEY, k, 0, 0, och);
                 }
             }
         if (sheld && fm1_ms - t_press >= 10u) {  /* their pressure, ~100 times a second */
@@ -3631,9 +3588,7 @@ static void app_main(void)
                 } else if (kpanel) {
                     m->ui(HB_EV_KEY_PRESSURE | k, (int32_t)pr);
                 } else {
-                    if (local && m && opt_at()) at_route(m, 0xA0u, held[k], pr);
-                    else if (local && m && m->midi) m->midi(0xA0, held[k], pr);
-                    midi_send(0xA0u | och, held[k], pr);
+                    in_send(IN_KEY, 0xA0u, 0, pr, k, och);   /* (on the note the key plays: HELD's) */
                 }
             }
         }
@@ -3646,28 +3601,8 @@ static void app_main(void)
             mcc7 = 128u;                        /* (switched on: from where the knob is then) */
 
         while ((from = rt_late_get(&s, &d1, &d2) ? 3u : midi_get(&s, &d1, &d2) ? 1u : din_get(&s, &d1, &d2) ? 2u : 0) != 0) {   /* clock for a module without HB_F_MIDI_RT, USB / BLE-MIDI, the DIN jack */
-            uint32_t ch;
-            if (from == 2u && (st.spare[1] & OPT_THRU))
-                midi_send(s, d1, d2);           /* MIDI THRU: on to USB and BLE as it came */
-            if (opt_ch() && s < 0xF0u) {        /* MIDI CH: that channel only, to the module as channel 1 */
-                if ((s & 15u) != opt_ch() - 1u)
-                    continue;
-                s &= 0xF0u;
-            }
-            ch = s & 15u;
-            if ((s & 0xE0u) == 0x80u) t_notes = fm1_ms;
-            if ((s & 0xF0u) == 0xB0u && d1 == 7u && (st.spare[1] & OPT_CC7)) { cc7_set(d2); continue; }   /* CC7 VOLUME: the host's */
-            if (opt_at() && ((s & 0xF0u) == 0xA0u || (s & 0xF0u) == 0xD0u)) { at_route(m, s, d1, d2); continue; }
-            if ((s & 0xF0u) == 0x80u || ((s & 0xF0u) == 0x90u && !d2)) {
-                if (m && m->midi) { m->midi(s, d1, d2); at_note_off(m, ch, d1); continue; }
-            }
-            if (m && m->midi) { m->midi(s, d1, d2); continue; }
-            switch (s & 0xF0u) {
-            case 0x90: play_note(ch, d1, d2); break;
-            case 0x80: play_note(ch, d1, 0); break;
-            case 0xB0: if (m && m->cc) m->cc(ch, d1, d2); break;
-            default: break;
-            }
+            in_ev_t ev = {(uint8_t)(from == 2u ? IN_DIN : IN_MIDI), s, d1, d2, IN_NOKEY, 0};
+            in_put(ev);                         /* (input.c: MIDI THRU, MIDI CH, CC7 VOLUME, AFTERTOUCH, the synth) */
         }
 
         if (restart_on) {                       /* (no frame, button or note meanwhile: the list is of before) */
@@ -3711,7 +3646,7 @@ static void app_main(void)
                 fm1_enc_take(e);
         }
         if (!picker && (st.spare[1] & OPT_KNOBS))
-            knobs_cc(m, och, local);            /* (before the module's: they are not its knobs then) */
+            knobs_cc(och);                      /* (before the module's: they are not its knobs then) */
         if (!panel || picker) {
             if (b & (1u << BTN_OCT_DOWN) && st.oct > -2) { st.oct--; store_touch(); }
             if (b & (1u << BTN_OCT_UP) && st.oct < 2) { st.oct++; store_touch(); }
@@ -3762,21 +3697,20 @@ static void app_main(void)
                 draw_bt_page(0);
             } else if (sel >= n_mods && ((b & (1u << BTN_SEL | 1u << BTN_PLAY)) || (turn && (sel == n_mods + O_CH || sel == n_mods + O_TR || (BOARD_SMK37 && sel == n_mods + O_PADS))))) {
                 uint32_t o = sel - n_mods;      /* an option changed; OPTIONS stays */
-                if (o == O_LOCAL || o == O_CH)  /* the keys held: let go as they were played */
-                    for (k = 0; k < 27u; k++)
-                        if ((prev | sheld) >> k & 1u) {
-                            if (kpanel) {
+                if (o == O_LOCAL || o == O_CH) {   /* the keys held: let go as they were played */
+                    if (kpanel) {
+                        for (k = 0; k < 27u; k++)
+                            if ((prev | sheld) >> k & 1u)
                                 m->ui(HB_EV_KEY_UP | k, 0);
-                            } else {
-                                if (local) play_note(0, held[k], 0);
-                                midi_send(0x80u | och, held[k], 0);
-                            }
-                        }
+                    } else {
+                        in_let_go(IN_KEY);
+                    }
+                }
                 if (o == O_LOCAL || o == O_CH)
                     sheld = 0;
 #if BOARD_SMK37
                 if (o == O_LOCAL || o == O_CH || o == O_PADS) {
-                    smk_let_go(m);              /* (the outer keys and the pads too) */
+                    in_let_go(IN_OUTER);        /* (the outer keys and the pads too) */
                     smk_pads_let_go(m);
                 }
 #endif
@@ -3809,9 +3743,7 @@ static void app_main(void)
                     st.spare[1] ^= OPT_THRU;
 #endif
                 } else if (o == O_TR) {         /* a knob: a semitone a click; SEL: back to 0 (held keys end as they began) */
-                    int32_t t = turn ? opt_tr() + turn : 0;
-                    t = t < -12 ? -12 : t > 12 ? 12 : t;
-                    st.spare[1] = (st.spare[1] & ~OPT_TR_MASK) | ((uint32_t)t & 31u) << OPT_TR_SHIFT;
+                    in_tr_set(turn ? in_tr() + turn : 0);
                 }
                 if (o < N_OPTS_HOST)
                     store_touch();
@@ -3924,7 +3856,7 @@ static void app_main(void)
         }
         ble_main();
         ble_watch();
-        if (st_dirty && !held_any && fm1_ms - st_changed > 2000u && fm1_ms - t_notes > 2000u)
+        if (st_dirty && !held_any && fm1_ms - st_changed > 2000u && fm1_ms - in_t_notes > 2000u)
             store_flush();                      /* (interrupts are off while the flash is busy: no module code runs) */
     }
 }
