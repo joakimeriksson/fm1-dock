@@ -381,8 +381,9 @@ A synth of parts plays several synths at once, each on its own MIDI channel; the
   kept in lanes, one a channel (up to 4, 48 steps among them, chords of 4): a part's keys record into its lane, all the
   lanes play at once, each over its own length (3 against 4 goes round in 12), and STEPS, a rest and TRANSPOSE are the
   front part's lane's. Any other synth has one lane of up to 48 steps (it was 32). The record is PLP3, 232 bytes.
-- **The tracker** (pack.c, the page after the parts): a track for each of the first four parts, 8 patterns of up to 16
-  rows, a song of up to 16 patterns, a cell a note or chord of 3, OFF, its velocity and a CC (FX). It plays in the
+- **The tracker** (pack.c, the page after the parts): a track for each of the first four parts, 16 patterns of up to 16
+  rows, a song of up to 128 patterns (PKS2, 7448 bytes; a PKS1 song is converted at load; it may carry 24 lines of
+  words that the pack hands to one part's data() at its start: VOCODER's song words), a cell a note or chord of 3, OFF, its velocity and a CC (FX). It plays in the
   audio interrupt on a 32-frame grid (0.7 ms: a row's hits land 22048 samples apart where 22050 is exact); MIDI clock
   (HB_F_MIDI_RT: in the audio interrupt) paces it at 6 clocks a row while it comes, start and stop too. Its notes go
   out over MIDI from the main loop, up to a block (5.8 ms) after they sound. The song is the pack's bank (SAVE).
