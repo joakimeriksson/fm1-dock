@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* CS-1: twochannels' CS-80-style synthesizer (github.com/twochannels/CS-1, 0.3.2, 4e0ebe3) as a
- * fm1-dock module: its own app, cs1/cs1.c, unchanged but for one line (its platform include, now
- * cs1_platform.h), with its voice, effects, sounds, pages, user presets and MIDI. The host runs
+ * fm1-dock module: its own app, cs1/cs1.c, unchanged but for its platform include (now cs1_platform.h) and
+ * its keys' notes, asked of the host (hb_key_note: TRANSPOSE, PLAY), with its voice, effects, sounds, pages, user presets and MIDI. The host runs
  * CS-1's app_init() at init and its app_loop() from draw(); the voice renders in the host's
  * audio interrupt; the keys' sensing is the host's (cs1_platform.h). What a module cannot have:
  * cs1_platform.h (the second core, ...). HOME held 1.5 s alone opens fm1-dock's module list (a short
@@ -47,10 +47,17 @@ static void note(uint32_t ch, uint32_t key, uint32_t vel)
 }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
 
+static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
+{
+    if (vel) { note_on(note, vel); midi_send(0x90, note, vel); }
+    else { note_off(note); midi_send(0x80, note, 0); }
+}
+
 static int init(const hb_host_t *h)
 {
     H = h;
     app_init();
+    hb_play_entry(H, key_play);
     H->log("cs1: CS-1 " APP_VER);
     return 0;
 }
@@ -62,4 +69,4 @@ static void release(void)
         voices[v].gate = 0;
 }
 
-HB_DESC = {HB_ABI, "CS-1", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+HB_DESC = {HB_ABI, "CS-1", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};

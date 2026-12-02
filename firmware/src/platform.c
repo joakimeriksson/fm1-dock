@@ -334,6 +334,7 @@ static void platform_poll(void)
 #ifdef LCD_MIRROR
         lcd_mi = 0;                             /* (BIG SCREEN: nothing of it between the updater's frames) */
 #endif
+        lcd_yield = 0;
         if (flash_ok)
             ota_session();                      /* returns only if nothing was committed */
     }
@@ -341,6 +342,7 @@ static void platform_poll(void)
 #ifdef LCD_MIRROR
         lcd_mi = 0;
 #endif
+        lcd_yield = 0;
         fm1_audio_stop();
         lcd_fill(0, 0, 240, 240, C_BLACK);
         draw_text_box(0, 110, 240, &FONT_S, "UBOOT (USB)", C_WHITE, 1);
@@ -380,6 +382,7 @@ static void fm1_fault(const fm1_crash_t *c)
 #ifdef LCD_MIRROR
     lcd_mi = 0;                                 /* (BIG SCREEN: not from here; it may be what crashed) */
 #endif
+    lcd_yield = 0;                              /* (nor PLAY's tick) */
 #ifdef APP_FAULT_HOOK
     APP_FAULT_HOOK(c);
 #endif

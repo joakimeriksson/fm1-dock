@@ -1235,8 +1235,11 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         up = prev & ~keys;
         prev = keys;
         for (k = 0; k < 27u; k++) {
-            if (down >> k & 1u) { key_note[k] = (uint8_t)(base + k); play(key_note[k]); midi_send(0x90u, key_note[k], 100); }
-            if (up >> k & 1u) { stop(key_note[k]); midi_send(0x80u, key_note[k], 0); }
+            if (down >> k & 1u) {
+                key_note[k] = (uint8_t)hb_key_note(H, base + k, k, 100u);   /* (fm1-dock: TRANSPOSE, PLAY; 255 none) */
+                if (key_note[k] != 255u) { play(key_note[k]); midi_send(0x90u, key_note[k], 100); }
+            }
+            if (up >> k & 1u && key_note[k] != 255u) { stop(key_note[k]); midi_send(0x80u, key_note[k], 0); }
         }
 
         b = fm1_input_edges(&rel);

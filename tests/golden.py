@@ -47,7 +47,7 @@ SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC / "tools"))
 import hbmod  # noqa: E402
 
-NOT_SYNTHS = {"ble", "mirror", "sine"}          # (and every fx*: effects)
+NOT_SYNTHS = {"ble", "mirror", "play", "sine"}  # (and every fx*: effects)
 
 
 def tapper(s, t):
@@ -188,7 +188,7 @@ class Board:
             if p.stem in NOT_SYNTHS or p.stem.startswith("fx"):
                 continue
             h, _, _ = hbmod.parse(p.read_bytes())
-            if h["flags"] & (hbmod.HB_F_FX | hbmod.HB_F_BLE | hbmod.HB_F_MIRROR | hbmod.HB_F_PACK):
+            if h["flags"] & (hbmod.HB_F_FX | hbmod.HB_F_BLE | hbmod.HB_F_MIRROR | hbmod.HB_F_STAGE | hbmod.HB_F_PACK):
                 continue
             out.setdefault(h["name"], p)
         return out
@@ -213,24 +213,35 @@ class Board:
                 b = bytes.fromhex(m.group(2).replace(" ", "").replace("\t", ""))
                 if b[:1] == b"\xf0":            # (a SysEx: the deploy's answers)
                     continue
-                for i in range(0, len(b) - len(b) % 3, 3):
-                    mo.append([int(m.group(1)), b[i], b[i + 1], b[i + 2]])
+                i = 0
+                while i < len(b):               # (by each message's length: a program change is two bytes)
+                    n = 1 if b[i] >= 0xF8 else 2 if b[i] & 0xF0 in (0xC0, 0xD0) else 3
+                    if i + n > len(b):
+                        break
+                    if n > 1:                   # (clock and transport left out, as the references have them)
+                        mo.append([int(m.group(1)), b[i], b[i + 1], b[i + 2] if n > 2 else 0])
+                    i += n
             ram = Path(wd) / "ram.bin"
-            log = dock.read_log(ram.read_bytes()) if ram.exists() else ""
+            self.last_ram = ram.read_bytes() if ram.exists() else b""   # (a test reads the host's state from it)
+            log = dock.read_log(self.last_ram) if self.last_ram else ""
             return (Path(wd) / "usb.raw").read_bytes(), mo, log
 
-    def flash_for(self, dock_):
-        """a flash file with dock_ deployed (and started), kept by the .dock's hash"""
+    def flash_for(self, dock_, started=r"started 0000000[1-9a-f]|active module [1-9]", base=None):
+        """a flash file with dock_ deployed (and started: the next power-on's log has `started`), kept by the .dock's
+        hash; base: deployed onto that flash file (another's flash_for: PLAY, then BAND)"""
         import hbdeploy
         blob = dock_.read_bytes()
-        f = self.work / "flash" / f"{dock_.stem}-{hashlib.sha256(blob).hexdigest()[:12]}.bin"
+        key = hashlib.sha256(blob + (Path(base).read_bytes() if base else b"")).hexdigest()[:12]
+        f = self.work / "flash" / f"{dock_.stem}{'-on-' + Path(base).stem if base else ''}-{key}.bin"
         if f.exists():
             return f
         f.parent.mkdir(parents=True, exist_ok=True)
-        for old in f.parent.glob(f"{dock_.stem}-*.bin"):
+        for old in f.parent.glob(f"{dock_.stem}{'-on-' + Path(base).stem.rsplit('-', 1)[0] if base else ''}-*.bin"):
             old.unlink()
         with tempfile.TemporaryDirectory() as wd:
             tmp = Path(wd) / "flash.bin"
+            if base:
+                shutil.copy(base, tmp)
             if self.deploy_by == "din":
                 entries, done = hbdeploy.din_script(blob, 1000)
                 _, _, log = self.live(int(done) + 8000, ",".join(entries), tmp)
@@ -246,7 +257,7 @@ class Board:
             if "deploy: done" not in log:
                 raise RuntimeError(f"{dock_.name}: the deploy did not finish:\n{log[-800:]}")
             _, _, log = self.live(4000, "", tmp)  # (it starts at power-on: its settings were written)
-            if not re.search(r"started 0000000[1-9a-f]|active module [1-9]", log):
+            if not re.search(started, log):
                 raise RuntimeError(f"{dock_.name}: deployed, but the next power-on did not start it:\n{log[-800:]}")
             shutil.copy(tmp, f)
         return f

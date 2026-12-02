@@ -1579,6 +1579,8 @@ static void keys_in(uint32_t notes_only)
                     pat_edited = 1;
                     dirty_page = dirty_steps = dirty_scope = 1;
                 }
+                held_key[k] = (uint8_t)hb_key_note(H, held_key[k], k, KEY_VEL(k) ? (uint32_t)KEY_VEL(k) : 1u);   /* fm1-dock: */
+                if (held_key[k] == HB_NO_NOTE) continue;   /* TRANSPOSE, PLAY; none: the key plays nothing (take.py) */
                 play_note(1, held_key[k], KEY_VEL(k)); midi_send(0x90, held_key[k], KEY_VEL(k));
                 if (rec_keys()) rec_note(1, held_key[k], KEY_VEL(k));
                 pen_add(held_key[k]);
@@ -1594,6 +1596,7 @@ static void keys_in(uint32_t notes_only)
             if (key_step[k] == 2u) erase_on[(uint32_t)clampi((int32_t)held_key[k] - pat.trk[seq_trk].transp, 1, 127)] = 0;
             else if (key_step[k] == 1u) seq_key_up(k);
             else if (key_step[k] == 0u) {
+                if (held_key[k] == HB_NO_NOTE) continue;   /* fm1-dock (take.py) */
                 play_note(0, held_key[k], 0); midi_send(0x80, held_key[k], 0);
                 if (rec_keys()) rec_note(0, held_key[k], 0);
                 if (notes_down) notes_down--;

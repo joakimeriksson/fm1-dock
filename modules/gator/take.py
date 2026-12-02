@@ -4,9 +4,10 @@
 the panel), its voice (macro.cc: the modulation matrix, the envelope, the LFOs around Plaits' Voice), Emilie Gillet's
 Plaits and stmlib (MIT, third_party/eurorack, with GATOR's PATCHES.md), and of its platform (Felucca by way of ORBIT)
 the app's interface (fw.h, fw_rate.h), the drawing (gfx.c), libc.c's string helpers and the C++ shims (cxx/), all
-unchanged. The font (felucca_font.h) is made by GATOR's tools/gen_font.py (Pillow) from Terminus, its FONT_S cut to
-ASCII 32..126 (12 KiB less; the app writes nothing else, the rest shows as '?'). The platform under it is fm1-dock's:
-gator_platform.inc; the .pool section goes with GATOR's own FW_HOST switch (module.cfg). Run it again on a new GATOR:
+unchanged but for app.c's keys, which ask the host for their note (hb_key_note). The font (felucca_font.h) is made by
+GATOR's tools/gen_font.py (Pillow) from Terminus, its FONT_S cut to ASCII 32..126 (12 KiB less; the app writes
+nothing else, the rest shows as '?'). The platform under it is fm1-dock's: gator_platform.inc; the .pool section goes
+with GATOR's own FW_HOST switch (module.cfg). Run it again on a new GATOR:
     modules/gator/take.py ~/src/fm1-gator [FONT_H]        (GATOR 0.6, 92f923e)
 FONT_H: gen_font.py's output made elsewhere, when this Python has no Pillow."""
 import re
@@ -62,6 +63,18 @@ t = t.replace(old, "static const felucca_font_t FONT_S = { 16, 2, 32, 126, 0,")
 first = t.index("\n")
 t = t[:first] + "\n/* fm1-dock: FONT_S cut to ASCII 32..126 by modules/gator/take.py, the rest shows as '?' */" + t[first:]
 font.write_text(t)
+
+# app.c's keys ask fm1-dock's host for their note (hb_key_note: TRANSPOSE, PLAY; HB_NO_NOTE: the key plays nothing)
+app = out / "app.c"
+t = app.read_text()
+old = """        key_note[k] = (uint8_t)clampi((int32_t)(FW_KEY_BASE_NOTE + k) + octave * 12, 0, 127);
+        key_held |= FW_BIT(k);"""
+assert t.count(old) == 1, "app.c's key note"
+t = t.replace(old, """        key_note[k] = (uint8_t)hb_key_note(H, (uint32_t)clampi((int32_t)(FW_KEY_BASE_NOTE + k) + octave * 12, 0, 127), k, KEY_VELOCITY);   /* (fm1-dock: TRANSPOSE, PLAY) */
+        if (key_note[k] == HB_NO_NOTE)
+            continue;
+        key_held |= FW_BIT(k);""")
+app.write_text(t)
 
 POOL = '__attribute__((section(".pool")))'
 for f in out.rglob("*.[ch]*"):              # (only as fw.h's FW_POOL and macro.cc's MACRO_POOL: empty with FW_HOST)

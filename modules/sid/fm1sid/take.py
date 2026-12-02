@@ -54,6 +54,25 @@ synth2 = sub(synth2, """    running = 0;
     block_wait();                           /* fm1-dock: the block that may be running ends */
     mode = 1;
     rs_init(model, 985248.0, (double)FS_HZ);""")
+synth2 = sub(synth2, """            int32_t n = 53 + (int32_t)i + 12 * octave;
+            key_note[i] = (uint8_t)n;
+            key_tgt[i] = (uint8_t)tgt;
+            syn_cmd(CMD_ON, (uint32_t)n, tgt);
+            if (rec && tgt < NTRK)
+                record((uint32_t)n);
+        }
+        if ((held & ~cur & bit) || (taps & bit))
+            syn_cmd(CMD_OFF, key_note[i], key_tgt[i]);""", """            int32_t n = (int32_t)hb_key_note(H, (uint32_t)(53 + (int32_t)i + 12 * octave), i, 100u);   /* fm1-dock: TRANSPOSE, PLAY */
+            key_note[i] = (uint8_t)n;
+            if (n != (int32_t)HB_NO_NOTE) {     /* (HB_NO_NOTE: the key plays nothing) */
+                key_tgt[i] = (uint8_t)tgt;
+                syn_cmd(CMD_ON, (uint32_t)n, tgt);
+                if (rec && tgt < NTRK)
+                    record((uint32_t)n);
+            }
+        }
+        if (((held & ~cur & bit) || (taps & bit)) && key_note[i] != HB_NO_NOTE)
+            syn_cmd(CMD_OFF, key_note[i], key_tgt[i]);""")
 
 head = (HERE / "head.c").read_text()
 tail = (HERE / "tail.c").read_text()

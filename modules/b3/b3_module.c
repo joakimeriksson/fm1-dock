@@ -18,6 +18,12 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); 
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
 
+static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
+{
+    if (note >= NOTE0 && note < NOTE0 + NK)
+        key_set(&pk_lo, &pk_hi, note - NOTE0, vel ? 1 : 0);
+}
+
 static void draw(uint32_t full)
 {
     if (full) {                                 /* (back from the module list: the screen and the LEDs again) */
@@ -38,10 +44,11 @@ static int init(const hb_host_t *h)
     H = h;
     app_init();
     b3_leds_resend();
+    hb_play_entry(H, key_play);
     H->log("b3: B3 ORGAN " APP_VER);
     return 0;
 }
 
 static void release(void) { pk_lo = pk_hi = mk_lo = mk_hi = 0; }   /* (the host has stopped its render: no key held) */
 
-HB_DESC = {HB_ABI, "B3 ORGAN", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+HB_DESC = {HB_ABI, "B3 ORGAN", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};

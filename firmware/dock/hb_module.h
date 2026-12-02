@@ -35,6 +35,9 @@
                                                  * in the audio interrupt, just before render(): at most a block late,
                                                  * whatever the main loop is doing (drawing). Without the flag they come
                                                  * in the main loop, as before */
+#define HB_F_ASK    32u                         /* a panel module whose keys play pitches asks the host for each key's
+                                                 * note (hb_key_note, "Keys and notes" below): TRANSPOSE, PLAY's scale
+                                                 * lock reach its keys. Without it the host leaves them alone */
 #define HB_F_XBTN   8u                          /* the SMK-37's own buttons reach ui() too, as HB_BTN_KNOB_BANK ..
                                                  * HB_BTN_RIGHT (never on an FM-1); their LEDs are HB_LED_XBTN(id) */
 
@@ -65,7 +68,12 @@ enum { HB_BTN_KNOB_BANK = 14, HB_BTN_FADER_BANK = 15, HB_BTN_LEFT = 16, HB_BTN_R
 
 /* the descriptor: at the start of the module's image (modules/module.ld) */
 #ifndef HB_DESC
+#ifdef HB_PART                                  /* a part of a pack (modules/lib/pack.c): its descriptor by the name
+                                                 * HB_PART (-DHB_PART=pack_arp2600), the module's own is the pack's */
+#define HB_DESC const hb_module_t HB_PART __attribute__((used))
+#else
 #define HB_DESC const hb_module_t hb_module __attribute__((section(".hb_desc"), used))
+#endif
 #endif
 /* a call from flash into the module's .ram_text: through a pointer the compiler cannot fold */
 static inline void *hb_far(void *p) { void *volatile q = p; return q; }
@@ -159,6 +167,18 @@ typedef struct hb_host {
      * place from flash as the module's own code is, and *size their length; 0: no such pack here. What it returns
      * holds until release(): a pack added or deleted restarts the module playing (a module checks size first) */
     const void *(*pack_find)(const char *name, uint32_t *size);
+    /* Keys and notes (1.1; a module checks size first: hb_key_note, hb_play_entry below). key_note: key k (0..26) of
+     * an HB_F_ASK module goes down (vel > 0) or up (0) and would play note: the note to play (TRANSPOSE, PLAY's scale
+     * lock), or HB_NO_NOTE (none: PLAY's arpeggio took the key, or past MIDI's notes). At key up it answers what it
+     * gave at key down, whatever changed since. play_entry: the module's own "a key plays this note" (vel 0: lets go),
+     * what its key down / up do once they have their note (its voices, its own MIDI out); the host's arpeggio and
+     * sequencer play it from the main loop, never from the audio interrupt. From init(), once */
+    uint32_t (*key_note)(uint32_t note, uint32_t k, uint32_t vel);
+    void (*play_entry)(void (*play)(uint32_t note, uint32_t vel));
+    /* a module of parts, each on its own MIDI channel (a pack, modules/lib/pack.c): the channel (0..15) the unit's keys play it on
+     * from now, and PLAY's arpeggio and steps from the next one they start (each keeps the channel it began on; 0 at
+     * the module's start). MIDI out follows it when MIDI CH is ALL (a module checks size first) */
+    void (*key_ch)(uint32_t ch);
 } hb_host_t;
 enum { HB_BOARD_FM1 = 0, HB_BOARD_SMK37 = 1 };
 /* the host has field f of hb_host_t (an older one ends before it) */
@@ -169,6 +189,18 @@ static inline void hb_key0(const hb_host_t *h, int32_t note)
 {
     if (HB_HOST_HAS(h, key_base) && note > 0 && note < 128)
         h->key_base((uint32_t)note);
+}
+#define HB_NO_NOTE 0xFFu                        /* key_note: no note for this key */
+/* key k (0..26) goes down (vel > 0) or up (0) and would play note: the note it plays (an older host: note itself).
+ * In the one place a key becomes a note: note = hb_key_note(H, 53 + 12 * oct + k, k, vel); at key up too */
+static inline uint32_t hb_key_note(const hb_host_t *h, uint32_t note, uint32_t k, uint32_t vel)
+{
+    return HB_HOST_HAS(h, key_note) ? h->key_note(note, k, vel) : note;
+}
+static inline void hb_play_entry(const hb_host_t *h, void (*play)(uint32_t note, uint32_t vel))   /* from init() */
+{
+    if (HB_HOST_HAS(h, play_entry))
+        h->play_entry(play);
 }
 #define HB_BANK_MAX 8176u
 #define HB_BANK_IDX_MAX 255u
@@ -339,6 +371,15 @@ typedef struct hb_fx {
 #define HB_F_MIRROR     0x4000u                 /* hb_file_t.flags */
 #define HB_MI_RAM       0x01C17800u             /* its .data + .bss: the last 2 KiB of the host's RAM (app.ld) */
 #define HB_MI_RAM_SIZE  0x800u
+
+/* Input stages: an add-on in the input path (docs/INPUT-PLAN.md 10), PLAY's arpeggiator, sequencer and scale lock: an
+ * hb_file_t flagged HB_F_STAGE (tools/hbmod.py `kind = stage`, modules/stage.ld), at most one in the dock. Its
+ * descriptor is hb_stage_t (firmware/dock/hb_stage.h) at the start of its image; it runs in place from flash, in the
+ * main loop only, with RAM of its own at HB_ST_RAM; no RAM for code. OPTIONS shows its line (its name) and draws its
+ * page from its params; added or removed, the unit restarts. */
+#define HB_F_STAGE      0x8000u                 /* hb_file_t.flags */
+#define HB_ST_RAM       0x01C17400u             /* its .data + .bss: 1 KiB below BIG SCREEN's (app.ld) */
+#define HB_ST_RAM_SIZE  0x400u
 
 /* (0.9 and before: the boot slot, a whole firmware fm1-dock started at power-on, flagged HB_F_BOOT; removed. A file
  * with these flags is refused, and a table entry for one is forgotten) */

@@ -13,7 +13,10 @@ ATEK303's own sources and off in its own build (its package stays byte for byte 
   - no .pool section (a module's RAM is one region, cleared by the host);
   - the plate reverb's lines in 16 bits (FX_RV_Q: a float's 4 bytes to 2, as its delay already keeps them);
   - the screen's canvas 240 x 124 instead of 240 x 144 (APP_CANVAS_PX: the tallest band ATEK303 draws but its splash,
-    which a module does not show)."""
+    which a module does not show).
+And for fm1-dock's PLAY (hb_module.h "Keys and notes"), in app.c's input(): a key of the play layer asks the host for
+its note (TRANSPOSE, PLAY's scale lock; none: it plays nothing), and a key's key up ends the note its key down played
+(it was worked out again at the octave of the moment)."""
 import shutil
 import subprocess
 import sys
@@ -48,6 +51,14 @@ POOL = '__attribute__((section(".pool")))'
 sub("plat.h", "#define PLAT_POOL " + POOL, "#define PLAT_POOL                      /* fm1-dock: one RAM region (take.py) */")
 sub("dsp/fx.c", "#define FX_POOL " + POOL, "#define FX_POOL                        /* fm1-dock: one RAM region (take.py) */")
 sub("gfx.c", "static uint16_t cv_px[CV_MAX] " + POOL + ";", "static uint16_t cv_px[CV_MAX];   /* fm1-dock: one RAM region (take.py) */")
+# the keys (app.c input()): the play layer's note asked of the host (hb_key_note: TRANSPOSE, PLAY; HB_NO_NOTE: the key
+# plays nothing), and each key's note kept from its key down for its key up (not worked out again at the octave now)
+sub("app.c", 'static void input(void)\n{\n    uint32_t keys, btn = plat_buttons(), k;',
+    'static uint8_t key_held[NKEYS];               /* fm1-dock: the note each key played at key down (0xFF none; take.py) */\nstatic void input(void)\n{\n    uint32_t keys, btn = plat_buttons(), k;')
+sub("app.c", '            continue;                          /* (its release: a note off for nothing, harmless) */\n        }',
+    '            key_held[k] = (uint8_t)note;       /* fm1-dock (take.py) */\n            continue;                          /* (its release: a note off for nothing, harmless) */\n        }')
+sub("app.c", '            } else\n                post(EV_NOTE_ON, (uint32_t)note, v);\n            midi_note_out(note, v ? v : 1u);\n        } else if (!(keys & bit) && (ui.keys & bit)) {\n',
+    '            } else {                           /* fm1-dock: the note asked of the host (TRANSPOSE, PLAY; take.py) */\n                note = (int32_t)hb_key_note(H, (uint32_t)note, k, v ? v : 1u);\n                if (note == (int32_t)HB_NO_NOTE) {\n                    key_held[k] = 0xFFu;\n                    continue;\n                }\n                post(EV_NOTE_ON, (uint32_t)note, v);\n            }\n            key_held[k] = (uint8_t)note;\n            midi_note_out(note, v ? v : 1u);\n        } else if (!(keys & bit) && (ui.keys & bit)) {\n            if (key_held[k] == 0xFFu)          /* fm1-dock: no note at key down: none to end; else the one played */\n                continue;\n            note = key_held[k];\n')
 for f in list(out.glob("*.[ch]")) + list(out.glob("dsp/*.[ch]")):
     assert POOL not in f.read_text(), f
 rev = subprocess.run(["git", "-C", str(src), "describe", "--tags", "--always"], capture_output=True, text=True).stdout.strip()

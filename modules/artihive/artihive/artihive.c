@@ -489,7 +489,10 @@ static uint32_t arp_mask, arp_next_ms, arp_off_ms, arp_fraction;
 static uint8_t arp_running, arp_step, arp_direction, arp_display_step, arp_event_count;
 static uint8_t arp_learn_step, arp_learn_mask, arp_learn_active;
 static uint8_t vvel[NV];
-static int8_t poly_key_voice[27], poly_voice_key[NV];
+static int8_t poly_key_voice[28], poly_voice_key[NV];   /* (fm1-dock: key 27, the host's PLAY: key_play) */
+static int16_t poly_voice_note[NV], poly_voice_dn[NV];   /* (fm1-dock: the note voice v's key down sent, and the host's
+                                                         * shift of it, hb_key_note: TRANSPOSE, PLAY) */
+static uint8_t poly_played;                             /* (fm1-dock: key_play played: the next pass redraws) */
 static uint32_t poly_age[NV], poly_clock;
 static uint8_t poly_root, poly_octave=3u, poly_detune;
 static int8_t ui_transpose;
@@ -498,9 +501,10 @@ static char msg[24];
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 static uint8_t clamp8(int32_t v) { return (uint8_t)clampi(v, 0, 127); }
 static void gates(void);
-static void poly_set_pitch(uint32_t v,uint32_t key){int32_t note=12*((int32_t)poly_octave+1)+(int32_t)poly_root+(int32_t)key;int32_t spread=((int32_t)v*2-7)*(int32_t)poly_detune/8;a_inc[v]=inc_of(note*256+spread);}
+static int32_t poly_note(uint32_t v){return poly_voice_key[v]<27?12*((int32_t)poly_octave+1)+(int32_t)poly_root+(int32_t)poly_voice_key[v]+poly_voice_dn[v]:poly_voice_note[v];}   /* (fm1-dock) */
+static void poly_set_pitch(uint32_t v){int32_t note=poly_note(v);int32_t spread=((int32_t)v*2-7)*(int32_t)poly_detune/8;a_inc[v]=inc_of(note*256+spread);}
 static void poly_reset(void){uint32_t i;touch_mask=latch_mask=arp_mask=0;for(i=0;i<27u;i++)poly_key_voice[i]=-1;for(i=0;i<NV;i++){poly_voice_key[i]=-1;vvel[i]=0;}gates();}
-static void poly_retune(void){uint32_t v;for(v=0;v<NV;v++)if(poly_voice_key[v]>=0)poly_set_pitch(v,(uint32_t)poly_voice_key[v]);}
+static void poly_retune(void){uint32_t v;for(v=0;v<NV;v++)if(poly_voice_key[v]>=0)poly_set_pitch(v);}
 /* Held-note editing targets the newest still-held voice; no held note means ALL. */
 static int32_t poly_env_target(void){uint32_t v,best=0,age=0;if(!touch_mask)return -1;for(v=0;v<NV;v++)if((touch_mask&(1u<<v))&&poly_age[v]>=age){age=poly_age[v];best=v;}return (int32_t)best;}
 static uint32_t poly_alloc(uint32_t key){uint32_t v,best=0;for(v=0;v<NV;v++)if(poly_voice_key[v]<0)return v;for(v=1;v<NV;v++)if(poly_age[v]<poly_age[best])best=v;if(poly_voice_key[best]>=0)poly_key_voice[(uint32_t)poly_voice_key[best]]=-1;touch_mask&=~(1u<<best);(void)key;return best;}
@@ -752,7 +756,7 @@ static void draw_voices(void)
             char n[2]; n[0]=(char)('1'+v);n[1]=0;cv_text(x+(24-text_w(&FONT_S,n))/2,0,&FONT_S,n,sel?C_HI:C_GRAY);
             note_name(t,p.tune[v]);cv_text(x+(24-text_w(&FONT_S,t))/2,52,&FONT_S,t,sel?C_HI:C_GRAY);
         }else if(poly_voice_key[v]>=0){
-            int32_t note=12*((int32_t)poly_octave+1)+(int32_t)poly_root+poly_voice_key[v];
+            int32_t note=poly_note(v);
             note_name(t,(uint16_t)(note*256));cv_text(x+(24-text_w(&FONT_S,t))/2,52,&FONT_S,t,C_HI);
         }
     }
@@ -1673,9 +1677,10 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         prev_keys = keys;
         learning = ui.page == PG_ARP && p.arp_order == 8u && !arp_running;
         if(a_poly){
+            if(poly_played){poly_played=0;redraw=1;}   /* (fm1-dock) */
             for(k=0;k<27u;k++){
-                if(down&(1u<<k)){uint32_t v=poly_alloc(k);poly_key_voice[k]=(int8_t)v;poly_voice_key[v]=(int8_t)k;poly_age[v]=++poly_clock;vvel[v]=127u;touch_mask|=1u<<v;poly_set_pitch(v,k);ui.voice=(uint8_t)v;ui.pair=(uint8_t)(v>>1);midi_send(0x90u|(ui.ch?ui.ch-1u:0u),(uint8_t)(12u*(poly_octave+1u)+poly_root+k),127u);redraw=1;}
-                if(up&(1u<<k)){int32_t v=poly_key_voice[k];if(v>=0){touch_mask&=~(1u<<(uint32_t)v);vvel[(uint32_t)v]=0;poly_voice_key[(uint32_t)v]=-1;poly_key_voice[k]=-1;midi_send(0x80u|(ui.ch?ui.ch-1u:0u),(uint8_t)(12u*(poly_octave+1u)+poly_root+k),0);}}
+                if(down&(1u<<k)){uint32_t n0=12u*(poly_octave+1u)+poly_root+k,n=hb_key_note(H,n0,k,127u);if(n!=HB_NO_NOTE){uint32_t v=poly_alloc(k);poly_key_voice[k]=(int8_t)v;poly_voice_key[v]=(int8_t)k;poly_voice_note[v]=(int16_t)n;poly_voice_dn[v]=(int16_t)((int32_t)n-(int32_t)n0);poly_age[v]=++poly_clock;vvel[v]=127u;touch_mask|=1u<<v;poly_set_pitch(v);ui.voice=(uint8_t)v;ui.pair=(uint8_t)(v>>1);midi_send(0x90u|(ui.ch?ui.ch-1u:0u),(uint8_t)n,127u);redraw=1;}}   /* (fm1-dock: its note asked of the host, HB_NO_NOTE none) */
+                if(up&(1u<<k)){int32_t v=poly_key_voice[k];if(v>=0){touch_mask&=~(1u<<(uint32_t)v);vvel[(uint32_t)v]=0;poly_voice_key[(uint32_t)v]=-1;poly_key_voice[k]=-1;midi_send(0x80u|(ui.ch?ui.ch-1u:0u),(uint8_t)poly_voice_note[(uint32_t)v],0);}}   /* (fm1-dock: the note its key down sent) */
             }
         }else{
         for (k = 0; k < 8u; k++) {              /* the lower eight white keys: the sensors */

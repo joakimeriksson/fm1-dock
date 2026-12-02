@@ -2165,7 +2165,8 @@ static void fm106_app_frame(void)
 
         for (k = 0; k < 27u; k++) {
             if (down >> k & 1u) {
-                held[k] = (uint8_t)(base + k);
+                held[k] = (uint8_t)hb_key_note(H, base + k, k, 100u);   /* (fm1-dock: TRANSPOSE, PLAY; 255 none) */
+                if (held[k] == 255u) continue;
                 if (g_synth.midi_local) fm106_key_on(&g_synth, held[k], 100);
                 midi_send(0x90u | ((g_synth.midi_out_ch - 1u) & 0x0Fu), held[k], 100);
                 if (g_ui_mode == UI_MODE_NORMAL && g_current_page == PAGE_SEQ) {
@@ -2173,7 +2174,7 @@ static void fm106_app_frame(void)
                     dirty_screen = 1;
                 }
             }
-            if (up >> k & 1u) {
+            if (up >> k & 1u && held[k] != 255u) {
                 if (g_synth.midi_local) fm106_key_off(&g_synth, held[k]);
                 midi_send(0x80u | ((g_synth.midi_out_ch - 1u) & 0x0Fu), held[k], 0);
                 seq_note_release(held[k]); /* live-rec: stamp held length as gate */

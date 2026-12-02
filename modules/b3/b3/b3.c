@@ -166,7 +166,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         prev = keys;
         for (k = 0; k < 27u; k++) {             /* a key stops the note it started, whatever the octave is now */
             if (down >> k & 1u) {
-                int32_t key = (int32_t)(53 + 12 * oct + (int32_t)k) - (int32_t)NOTE0;
+                int32_t key = (int32_t)hb_key_note(H, (uint32_t)(53 + 12 * oct + (int32_t)k), k, 100u) - (int32_t)NOTE0;   /* (fm1-dock: TRANSPOSE, PLAY; HB_NO_NOTE is past NK) */
                 if (key >= 0 && key < (int32_t)NK) { held[k] = (uint8_t)key; key_set(&pk_lo, &pk_hi, (uint32_t)key, 1); }
             }
             if (up >> k & 1u && held[k] != 255) { key_set(&pk_lo, &pk_hi, held[k], 0); held[k] = 255; }

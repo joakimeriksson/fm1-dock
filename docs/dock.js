@@ -11,12 +11,12 @@ export const STATUS = ["done", "bad CRC", "bad header", "too big", "no space", "
   "data missing", "not started", "not found", "bad message", "refused"];
 export const STATE = ["ok", "bad CRC", "bad header", "too big", "crashed", "init failed", "too slow"];
 export const KIND = ["built in", "image", "deployed", "boot", "effect", "effect (image)", "pack", "pack (image)",
-  "bluetooth", "bluetooth (image)", "big screen", "big screen (image)"];
+  "bluetooth", "bluetooth (image)", "big screen", "big screen (image)", "play", "play (image)"];
 // (4, 5: effects, their places 0x80 up; 6, 7: data packs, theirs 0xC0 up; 8, 9: BLUETOOTH, 0xE0, from 1.1;
-// 10, 11: BIG SCREEN, 0xE1)
+// 10, 11: BIG SCREEN, 0xE1; 12, 13: an input stage, PLAY, 0xE2)
 // a module the player added (a synth, an effect or a data pack: hb_module.h "Effects", "Data packs"): it can be
 // removed, and takes the add-ons' room
-export const isAdded = (m) => m.kind === "deployed" || m.kind === "effect" || m.kind === "pack" || m.kind === "bluetooth" || m.kind === "big screen";
+export const isAdded = (m) => m.kind === "deployed" || m.kind === "effect" || m.kind === "pack" || m.kind === "bluetooth" || m.kind === "big screen" || m.kind === "play";
 export const PROBE_STATE = ["none", "running", "done", "crashed", "hung"];
 const MAN = [0x7d, 0x48, 0x42];
 const CHUNK = 256;

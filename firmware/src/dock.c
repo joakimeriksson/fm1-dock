@@ -90,9 +90,13 @@ static int hb_analog_drive(uint32_t col, uint32_t rowbit);
 #include "smk_midi_out.h"                    /* the 3.5 mm jack: MIDI out (Vector37's), the same stream as USB and BLE */
 #endif
 #include "hb_module.h"
+/* code that runs seldom and is not timed (the slot table at boot, a page of OPTIONS, ABOUT): compiled for its size,
+ * so the host fits the room before its slot table (0x02014000) with the SMK-37's extras */
+#define COLD __attribute__((minsize))
 #include "ble/hx.h"                             /* BLUETOOTH's interface (the add-on, hb_module.h "BLUETOOTH") */
 #include "sense.c"
 #include "eq.c"
+#include "hb_stage.h"                           /* an input stage's interface (the add-on, hb_module.h "Input stages") */
 #include "input.h"                              /* the input path's event (input.c) */
 
 /* ---- clock and transport, on time. They used to reach the module from the main loop, which goes round only
@@ -104,12 +108,19 @@ static int hb_analog_drive(uint32_t col, uint32_t rowbit);
 #define RTQ 64u
 static volatile uint8_t rt_q[RTQ], rt_late[RTQ];
 static volatile uint32_t rt_w, rt_r, rl_w, rl_r;
+static volatile uint8_t st_q[RTQ];              /* the same again for the input stage (PLAY's tempo), in the main loop */
+static volatile uint32_t st_w, st_r;
 static void rt_in(uint32_t st)                  /* TIMER5 */
 {
     if (rt_w - rt_r < RTQ) {
         rt_q[rt_w % RTQ] = (uint8_t)st;
         RING_PUBLISH();
         rt_w++;
+    }
+    if (st_w - st_r < RTQ) {
+        st_q[st_w % RTQ] = (uint8_t)st;
+        RING_PUBLISH();
+        st_w++;
     }
 }
 static int rt_late_get(uint8_t *st_, uint8_t *d1, uint8_t *d2)   /* main loop */
@@ -285,6 +296,11 @@ static const hb_file_t *mi_file;
 static uint8_t mi_kind;
 static const hb_mirror_t *mi;                   /* started: lcd.c's lcd_mi is it, in the main loop */
 static uint8_t mi_redraw;                       /* a viewer asked for all of the screen: drawn again next loop */
+/* an input stage (hb_module.h "Input stages": the file flagged HB_F_STAGE, at most one; PLAY): started at boot */
+static const hb_file_t *st_file;
+static uint8_t st_kind;
+static const hb_stage_t *stg;                   /* started: the input path calls it (input.c), OPTIONS shows its line */
+static uint8_t st_redraw;                       /* its values changed by themselves: its page again */
 /* Code written where code ran: the chip keeps what it fetched from flash (its instruction cache), and the flash
  * driver's flushinv drops the data cache's lines only: after a write there the old code and the new run mixed,
  * until a reset (seen on an FM-1, #87: tests/cache_hw_test.py; iflush, by line or by word, changed nothing:
@@ -326,12 +342,17 @@ static int mi_fits(const hb_file_t *f)           /* BIG SCREEN's RAM, and no cod
 {
     return f->data_size <= HB_MI_RAM_SIZE && f->bss_size <= HB_MI_RAM_SIZE - f->data_size && !f->rt_size;
 }
+static int st_fits(const hb_file_t *f)           /* an input stage's RAM, and no code in RAM */
+{
+    return f->data_size <= HB_ST_RAM_SIZE && f->bss_size <= HB_ST_RAM_SIZE - f->data_size && !f->rt_size;
+}
 static uint32_t desc_size(const hb_file_t *f)   /* the descriptor at the start of its code, by the file's kind */
 {
     return (f->flags & HB_F_FX) ? (uint32_t)sizeof(hb_fx_t) : (f->flags & HB_F_BLE) ? (uint32_t)sizeof(hx_api_t)
-         : (f->flags & HB_F_MIRROR) ? (uint32_t)sizeof(hb_mirror_t) : HB_DESC_MIN;
+         : (f->flags & HB_F_MIRROR) ? (uint32_t)sizeof(hb_mirror_t) : (f->flags & HB_F_STAGE) ? (uint32_t)sizeof(hb_stage_t)
+         : HB_DESC_MIN;
 }
-static uint32_t check_module(const hb_slot_t *sl, uint32_t lo, uint32_t hi)   /* in flash [lo, hi) */
+COLD static uint32_t check_module(const hb_slot_t *sl, uint32_t lo, uint32_t hi)   /* in flash [lo, hi) */
 {
     const hb_file_t *f = (const hb_file_t *)sl->at;
     uint32_t io, img, c, head = (uint32_t)((const uint8_t *)&f->crc - (const uint8_t *)f);
@@ -360,6 +381,9 @@ static uint32_t check_module(const hb_slot_t *sl, uint32_t lo, uint32_t hi)   /*
     } else if (f->flags & HB_F_MIRROR) {        /* BIG SCREEN: its own RAM */
         if (!mi_fits(f))
             return M_TOO_BIG;
+    } else if (f->flags & HB_F_STAGE) {         /* an input stage: its own RAM */
+        if (!st_fits(f))
+            return M_TOO_BIG;
     } else if (f->data_size + f->bss_size > HB_MOD_RAM_SIZE || f->rt_size > HB_MOD_RT_SIZE)
         return M_TOO_BIG;
     c = crc_upd(0, (const uint8_t *)f, head);
@@ -384,6 +408,17 @@ static uint32_t check_module(const hb_slot_t *sl, uint32_t lo, uint32_t hi)   /*
                MX_IN(x->fill) && MX_IN(x->poll) && MX_IN(x->state) && MX_IN(x->sent) ? M_OK : M_BAD_HEAD;
 #undef MX_IN
     }
+    if (f->flags & HB_F_STAGE) {                /* an input stage's header: its magic and ABI, every call in its code */
+        const hb_stage_t *x = (const hb_stage_t *)(f->base + f->desc);
+        uint32_t lo = f->base, hi = f->base + f->code_size, pa = (uint32_t)x->params;
+#define SX_IN(p) ((uint32_t)(p) >= lo && (uint32_t)(p) < hi)
+        return x->magic == HB_ST_MAGIC && x->abi == HB_ST_ABI && SX_IN(x->name) && x->n_params >= 1u &&
+               x->n_params <= HB_ST_PARAMS && SX_IN(pa) && hi - pa >= x->n_params * sizeof(hb_fx_param_t) && !(pa & 3u) &&
+               SX_IN(x->init) && SX_IN(x->get) && SX_IN(x->set) && (!x->sel || SX_IN(x->sel)) && (!x->show || SX_IN(x->show)) &&
+               SX_IN(x->key) && SX_IN(x->tick) && SX_IN(x->clock) && SX_IN(x->stop) && (!x->toggle || SX_IN(x->toggle))
+               ? M_OK : M_BAD_HEAD;
+#undef SX_IN
+    }
     if (f->flags & HB_F_FX) {
         const hb_fx_t *x = (const hb_fx_t *)(f->base + f->desc);
         uint32_t lo = f->base, hi = f->base + f->code_size, pa = (uint32_t)x->params;
@@ -401,7 +436,7 @@ static uint32_t check_module(const hb_slot_t *sl, uint32_t lo, uint32_t hi)   /*
 }
 
 /* one slot into the list; a deployed module that is fine stands in for the image's of the same name */
-static void add_slot(const hb_slot_t *sl, uint32_t kind, uint32_t lo, uint32_t hi)
+COLD static void add_slot(const hb_slot_t *sl, uint32_t kind, uint32_t lo, uint32_t hi)
 {
     hb_entry_t e;
     const hb_file_t *f = (const hb_file_t *)sl->at;
@@ -443,6 +478,18 @@ static void add_slot(const hb_slot_t *sl, uint32_t kind, uint32_t lo, uint32_t h
             mi_kind = (uint8_t)kind;
         }
         hb_log_u32("big screen ok", kind << 16);
+        return;
+    }
+    if (f->flags & HB_F_STAGE) {                /* an input stage: the add-on (the deployed one before one in the image) */
+        if (e.state != M_OK) {
+            hb_log_u32("stage refused", kind << 16 | e.state);
+            return;
+        }
+        if (!st_file || kind == K_DEPLOYED) {
+            st_file = f;
+            st_kind = (uint8_t)kind;
+        }
+        hb_log_u32("stage ok", kind << 16);
         return;
     }
     if (f->flags & HB_F_PACK) {                 /* a data pack: an added one in place of the image's of its name */
@@ -499,7 +546,7 @@ static uint32_t crc_fast(uint32_t c, const uint8_t *p, uint32_t n)   /* crc_upd'
     while (n--) c = t[(c ^ *p++) & 0xFFu] ^ (c >> 8);
     return ~c;
 }
-static void scan_slots(void)
+COLD static void scan_slots(void)
 {
     const hb_slot_t *t = (const hb_slot_t *)FM1_XIP(HB_TABLE_AT);
     uint32_t i;
@@ -567,6 +614,7 @@ static st_t st;
 static uint32_t st_dirty, st_changed;
 
 #define BLE_KEY 0x454C4248u                     /* "HBLE": BLE-MIDI's record (ble_rec), never a module's key */
+#define ST_KEY_REC 0x54534248u                  /* "HBST": an input stage's own record (its values, PLAY's pattern) */
 #define IN_KEY_REC 0x4E494248u                  /* "HBIN": the input path's record (input.c in_rec), never a module's */
 #define BLED_KEY 0x444C4248u                    /* "HBLD": BLUETOOTH's DEVICES (hx.h HX_DEVREC: LAST, the choice) */
 /* In flash: the record 0.9 and before have, as they have it (the first ST_RECS_OLD module records, its own length and
@@ -712,7 +760,7 @@ static void master_cc7(uint32_t ch)
         mcc7 = k >> 3;
     } else if (k + 4u < mcc7 * 8u || k > mcc7 * 8u + 11u) {
         mcc7 = k >> 3;
-        in_send(IN_MASTER, 0xB0u, 7u, mcc7, IN_NOKEY, ch);
+        in_event(IN_MASTER, 0xB0u, 7u, mcc7, IN_NOKEY, ch);
     }
 }
 
@@ -752,7 +800,7 @@ static void knobs_cc(uint32_t ch)
         if ((uint32_t)v == knob_v[e])
             continue;
         knob_v[e] = (uint8_t)v;
-        in_send(IN_KNOB, 0xB0u, KNOB_CC[e], (uint32_t)v, e, ch);   /* (out, then the synth: it is not its knob now) */
+        in_event(IN_KNOB, 0xB0u, KNOB_CC[e], (uint32_t)v, e, ch);   /* (out, then the synth: it is not its knob now) */
     }
 }
 
@@ -777,7 +825,8 @@ static void rec_save(uint32_t k, const void *p, uint32_t n)
     for (i = 0; i < ST_RECS && pick == ST_RECS; i++)   /* a free record, else the first that is not a module's here */
         if (!st.rec[i].key) pick = i;
     for (i = 0; i < ST_RECS && pick == ST_RECS; i++) {
-        uint32_t m, used = st.rec[i].key == BLE_KEY || st.rec[i].key == HFX_KEY || st.rec[i].key == IN_KEY_REC;
+        uint32_t m, used = st.rec[i].key == BLE_KEY || st.rec[i].key == HFX_KEY || st.rec[i].key == IN_KEY_REC ||
+                       st.rec[i].key == ST_KEY_REC;
         for (m = 0; m < n_mods; m++)
             used |= st.rec[i].key == mods[m].key;
         if (!used) pick = i;
@@ -1344,7 +1393,7 @@ static const hb_host_t HOST = {
     h_fill, h_text, h_cv_begin, cv_rect, cv_line, h_cv_pixel, h_cv_text, h_cv_blit,
     h_led, h_rand, mod_load, mod_save, h_midi_send, h_master, h_blit, h_text_w, h_bank_load, h_bank_save,
     h_sense_keys, h_key_sense, sense_cfg_set, h_bank_load_n, h_bank_save_n, h_bank_free, h_c1_run, h_c1_wait,
-    BOARD_SMK37 ? HB_BOARD_SMK37 : HB_BOARD_FM1, h_key_base, h_pack_find,
+    BOARD_SMK37 ? HB_BOARD_SMK37 : HB_BOARD_FM1, h_key_base, h_pack_find, h_key_note, h_play_entry, h_key_ch,
 };
 
 /* ---- the sound: the module renders (and the EQ filters), the host measures */
@@ -1422,6 +1471,7 @@ static int start_module(uint32_t i)
 {
     hb_entry_t *e = &mods[i];
     const hb_file_t *f = e->file;
+    in_stage_halt();                            /* (the stage's notes end in the synth that had them) */
     stop_module();
     eq_clear = 1;                               /* (the EQ from silence: nothing of the last module rings on) */
 #if BOARD_SMK37
@@ -1440,6 +1490,7 @@ static int start_module(uint32_t i)
     hb_over = 0;
     sense_defaults();                           /* (what the module before set is gone) */
     mod_key0 = 0;
+    in_module_start();                          /* (ASK's held keys, the play entry: the last module's are gone) */
 #if BOARD_SMK37
     mod_ch = 0;
     given_k = 0;
@@ -1715,6 +1766,8 @@ static char *put_u(char *p, uint32_t v)         /* v in decimal; the end */
     *p = 0;
     return p;
 }
+static uint32_t st_note_t, st_note_drawn, st_note_top;   /* HOME held + a quick control: what it did, for a moment: */
+static char st_note[12];                        /* in the top line (it is the host's), else over the module's screen */
 static void draw_top(int32_t oct)
 {
     char s[16] = "OCT +0", c[12] = "1CPU  0%";   /* (2CPU: the second core runs, or is being screened) */
@@ -1735,7 +1788,7 @@ static void draw_top(int32_t oct)
     if (tr)
         c[0] = 0;                               /* (no CPU then: a long name and both do not fit) */
     cv_begin(240, 20, C_BLACK);
-    cv_text(4, 2, &FONT_S, mods[cur].name, C_ACC);
+    cv_text(4, 2, &FONT_S, st_note_t && st_note_top ? st_note : mods[cur].name, st_note_t && st_note_top ? C_WHITE : C_ACC);
     cv_text(236 - text_w(&FONT_S, s) - 12 - text_w(&FONT_S, c), 2, &FONT_S, c, C_OFF);
     cv_text(236 - text_w(&FONT_S, s), 2, &FONT_S, s, C_OFF);
     if (ble_state() == HX_S_LINK || ble_state() == HX_S_READY)   /* a central connected */
@@ -1760,7 +1813,8 @@ enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_
 #define N_OPTS_HOST 11u
 #define O_PADS O_THRU                           /* (the SMK-37 has no DIN jack, so no MIDI THRU: PADS in its place) */
 #define O_ABOUT (N_OPTS_HOST - 1u)              /* the host's last: its page (draw_about) */
-#define N_OPTS (N_OPTS_HOST + hx_built)
+#define O_STAGE (N_OPTS_HOST + hx_built)      /* an input stage's line (PLAY), after BLUETOOTH's, while one runs */
+#define N_OPTS (O_STAGE + (stg != 0))
 #define OPT_H 15u                               /* (eleven lines above the footer: more scroll) */
 #define OPT_ROWS 11u
 #define OPT_Y(i) (44u + (i) * OPT_H)
@@ -1777,6 +1831,15 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
     uint32_t lit = 0, opt = st.spare[1];
     uint16_t col;
     cv_begin(240, OPT_H, on_it ? RGB(40, 30, 60) : C_BLACK);
+    if (stg && o == O_STAGE) {                  /* the input stage: its name, what it says of itself (SEL: its page) */
+        v[0] = 0;
+        if (stg->show) { stg->show(HB_ST_LINE, 0, v); v[11] = 0; }
+        if (!v[0]) v[0] = '>', v[1] = 0;
+        cv_text(12, 2, &FONT_S, stg->name, on_it ? C_ACC : C_WHITE);
+        cv_text(150, 2, &FONT_S, v, v[0] == 'O' && v[1] == 'F' ? C_OFF : C_ACC);
+        cv_blit(0, y);
+        return;
+    }
     if (o >= N_OPTS_HOST) {                     /* BLUETOOTH and HX's state */
         uint32_t b = ble_state();
         cv_text(12, 2, &FONT_S, "BLUETOOTH", on_it ? C_ACC : C_WHITE);
@@ -1830,6 +1893,11 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
         lit = t != 0;
         if (t) { v[0] = t < 0 ? '-' : '+'; put_u(v + 1, (uint32_t)(t < 0 ? -t : t)); }
         else v[0] = '0', v[1] = 0;
+        if (t && mods[cur].desc && (mods[cur].desc->flags & HB_F_PANEL) && !in_asks(mods[cur].desc) && in_local()) {
+            char *p = v + (t <= -10 || t >= 10 ? 3 : 2);   /* a panel synth that does not ask: its keys stay (N/A) */
+            p[0] = ' '; p[1] = 'N'; p[2] = '/'; p[3] = 'A'; p[4] = 0;
+            lit = 0;
+        }
         break; }
     default: break;
     }
@@ -1842,7 +1910,7 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
 /* the EQ's page (OPTIONS, EQ): its ON line, then the bands. SELECT / PRESETS pick a line, ALGORITHM changes it
  * (KNOB1..3: a band each, on the FM-1), SEL: ON / OFF, a band back to 0 dB; HOME: OPTIONS again */
 static const char *const EQ_NAME[EQ_BANDS] = {"LOW   150 Hz", "MID     1 kHz", "HIGH   6 kHz"};
-static void draw_eq_page(uint32_t row)
+COLD static void draw_eq_page(uint32_t row)
 {
     uint32_t r;
     lcd_fill(0, HB_TOP, 240, 240 - HB_TOP, C_BLACK);
@@ -1918,7 +1986,7 @@ static uint32_t eq_page_input(uint32_t *row, const int32_t *en, uint32_t b)   /*
 /* the effect's page (OPTIONS, EFFECT): which effect, then its values, as its params say. SELECT / PRESETS pick a
  * line, ALGORITHM changes it (KNOB1..4: a value each); SEL on the first: the next effect of those in the dock (and
  * OFF), or the same again when it was held or dropped; SEL on a value: back to where it starts. HOME: OPTIONS. */
-static void draw_fx_page(uint32_t row)
+COLD static void draw_fx_page(uint32_t row)
 {
     const hb_fx_t *x = fx_cur < n_fx ? fxm[fx_cur].desc : 0;
     uint32_t r, n = x ? x->n_params : 0;
@@ -2005,6 +2073,107 @@ static uint32_t fx_page_input(uint32_t *row, const int32_t *en, uint32_t b)   /*
     }
     if (any)
         draw_fx_page(*row);
+    return 0;
+}
+
+/* the input stage's page (OPTIONS, its line): its values, as its params say, five lines at a time. SELECT / PRESETS
+ * pick a line, ALGORITHM changes it; SEL: what the stage says (sel(), REC's rest), else the value back to its
+ * start. HOME: OPTIONS */
+#define ST_ROWS 5u
+static void draw_st_note(void)                  /* (the box over a screen module's; else draw_top says it) */
+{
+    if (st_note_top) {
+        draw_top(st.oct);
+        st_note_drawn = fm1_ms;
+        return;
+    }
+    cv_begin(200, 44, C_BLACK);
+    cv_rect(0, 0, 200, 2, C_ACC);
+    cv_rect(0, 42, 200, 2, C_ACC);
+    cv_text(100 - text_w(&FONT_L, st_note) / 2, 8, &FONT_L, st_note, C_WHITE);
+    cv_blit(20, 98);
+    st_note_drawn = fm1_ms;
+}
+/* HOME held + ARP / REC / PLAY / SEQ: the stage's quick controls (HB_ST_T_*); -1 none */
+static int32_t st_quick(uint32_t b)
+{
+    if (!stg || !stg->toggle || !(fm1_in.buttons >> BTN_HOME & 1u))
+        return -1;
+    return b >> BTN_ARP & 1u ? HB_ST_T_ARP : b >> BTN_REC & 1u ? HB_ST_T_REC : b >> BTN_PLAY & 1u ? HB_ST_T_PLAY
+         : b >> BTN_SEQ & 1u ? HB_ST_T_REST : -1;
+}
+static uint32_t st_quick_bit(uint32_t what)
+{
+    return 1u << (what == HB_ST_T_ARP ? BTN_ARP : what == HB_ST_T_REC ? BTN_REC : what == HB_ST_T_PLAY ? BTN_PLAY : BTN_SEQ);
+}
+static void st_toggle(uint32_t what, uint32_t screen)   /* done, and said on the screen for a moment */
+{
+    st_note_top = !screen;
+    st_note[0] = 0;
+    stg->toggle(what, st_note);
+    st_note[11] = 0;
+    if (!st_note[0])
+        return;
+    st_note_t = fm1_ms | 1u;
+    draw_st_note();
+}
+
+static void draw_st_page(uint32_t row)
+{
+    uint32_t r, n = stg ? stg->n_params : 0, top = row >= ST_ROWS ? row - ST_ROWS + 1u : 0;
+    lcd_fill(0, HB_TOP, 240, 240 - HB_TOP, C_BLACK);
+    draw_text_box(0, 30, 240, &FONT_S, stg ? stg->name : "", C_OFF, 1);
+    for (r = top; r < n && r < top + ST_ROWS; r++) {
+        const hb_fx_param_t *q = &stg->params[r];
+        char d[16], *p = d;
+        int32_t val;
+        uint32_t i = 0;
+        val = stg->get(r);
+        d[0] = 0;
+        if (stg->show) { stg->show(r, val, d); d[11] = 0; }
+        if (!d[0]) {
+            if (val < 0) { *p++ = '-'; val = -val; }
+            p = put_u(p, (uint32_t)val);
+            if (q->unit && q->unit[0]) {
+                *p++ = ' ';
+                while (i < 4u && q->unit[i]) *p++ = q->unit[i++];
+            }
+            *p = 0;
+        }
+        cv_begin(240, 28, r == row ? RGB(40, 30, 60) : C_BLACK);
+        cv_text(12, 6, &FONT_S, q->name, r == row ? C_ACC : C_WHITE);
+        cv_text(134, 6, &FONT_S, d, C_ACC);
+        cv_blit(0, 52u + (r - top) * 30u);
+    }
+#if BOARD_SMK37
+    draw_text_box(0, 212, 240, &FONT_S, "SCALE: SET    PATCH: BACK", C_OFF, 1);
+#else
+    draw_text_box(0, 212, 240, &FONT_S, "SEL: SET    HOME: BACK", C_OFF, 1);
+#endif
+}
+static uint32_t st_page_input(uint32_t *row, const int32_t *en, uint32_t b)   /* 1: back to OPTIONS */
+{
+    int32_t mv = en[ENC_SELECT] + en[ENC_PRESETS], t = en[ENC_ALGORITHM];
+    uint32_t n = stg ? stg->n_params : 0, sel = (b & (1u << BTN_SEL | 1u << BTN_PLAY)) != 0;
+    if ((b & (1u << BTN_HOME)) || !n)
+        return 1;
+    if (mv) {
+        int32_t r = (int32_t)*row + mv;
+        *row = r < 0 ? 0 : r >= (int32_t)n ? n - 1u : (uint32_t)r;
+    }
+    if (t || sel) {
+        const hb_fx_param_t *q = &stg->params[*row];
+        if (t) {
+            int32_t v = stg->get(*row) + t * (q->step > 0 ? q->step : 1);
+            stg->set(*row, v < q->min ? q->min : v > q->max ? q->max : v);
+        } else if (stg->sel) {
+            stg->sel(*row);
+        } else {
+            stg->set(*row, q->def);
+        }
+    }
+    if (mv || t || sel)
+        draw_st_page(*row);
     return 0;
 }
 
@@ -2282,7 +2451,7 @@ static uint32_t dp_room(uint32_t at)            /* the free bytes from at (4 KiB
 /* where a module of need bytes goes, 0: nowhere; *largest, *total: the free room. The areas in the plain window first,
  * each first fit from its start (no update ever writes there); the image's room last and from its top down, so that
  * what is there stays as far as it can from the image's end (a package with more built-ins covers less) */
-static uint32_t dp_place(uint32_t need, uint32_t *largest, uint32_t *total)
+COLD static uint32_t dp_place(uint32_t need, uint32_t *largest, uint32_t *total)
 {
     uint32_t i, a, at = 0, at_a = DP_N, r;
     *largest = *total = 0;
@@ -2333,7 +2502,7 @@ enum { IN_FMT = 1, IN_BOARD, IN_CPU1, IN_RST, IN_BT, IN_ADDR, IN_FLASH = 12, IN_
        IN_LEN = 96 };                           /* (IN_ROOM: every add-on area's bytes; IN_END: the image's end, 0 unknown) */
 typedef char in_fits[sizeof APP_VER <= 16u && sizeof APP_BUILD <= 12u && sizeof AB_BOARD <= 16u ? 1 : -1];
 static char *put_s(char *p, const char *s) { while ((*p = *s++) != 0) p++; return p; }
-static void info_fill(uint8_t *b)               /* [0] the status, then the record (IN_*) */
+COLD static void info_fill(uint8_t *b)               /* [0] the status, then the record (IN_*) */
 {
     uint32_t big, all;
     const hb_file_t *f = mods[cur].file;
@@ -2371,7 +2540,7 @@ static void info_fill(uint8_t *b)               /* [0] the status, then the reco
 #define AB_ROWS 10u                             /* on the screen at once, 18 px each */
 static char *put_x(char *p, uint32_t v, uint32_t n) { while (n--) *p++ = "0123456789ABCDEF"[v >> 4u * n & 15u]; *p = 0; return p; }
 static char *put_kib(char *p, const char *s, uint32_t v) { return put_u(put_s(p, s), v >> 10); }
-static void draw_about(uint32_t top)
+COLD static void draw_about(uint32_t top)
 {
     uint8_t in[IN_LEN];
     uint32_t i, k, id;
@@ -2480,6 +2649,9 @@ static uint32_t d_commit(uint32_t *key)
     } else if (f->flags & HB_F_MIRROR) {        /* BIG SCREEN: its own RAM */
         if (!mi_fits(f))
             return D_TOO_BIG;
+    } else if (f->flags & HB_F_STAGE) {         /* an input stage: its own RAM */
+        if (!st_fits(f))
+            return D_TOO_BIG;
     } else if (f->flags & HB_F_FX) {            /* an effect: its own limits, and a place in their list */
         uint32_t k = name_key(f->name);
         for (i = 0; i < n_fx && fxm[i].key != k; i++) ;
@@ -2498,7 +2670,7 @@ static uint32_t d_commit(uint32_t *key)
             return D_BAD_HEAD;
     *key = name_key(f->name);
     old = dt_find(*key);
-    if (old < dt.n && ((((const hb_file_t *)dt.s[old].at)->flags ^ f->flags) & (HB_F_PACK | HB_F_FX | HB_F_BLE | HB_F_MIRROR)))
+    if (old < dt.n && ((((const hb_file_t *)dt.s[old].at)->flags ^ f->flags) & (HB_F_PACK | HB_F_FX | HB_F_BLE | HB_F_MIRROR | HB_F_STAGE)))
         return D_REFUSED;                       /* (the name is an added one's of another kind: a synth, an effect, a pack) */
     if (old == HB_SLOTS && dt.n >= HB_SLOTS)
         return D_NO_SPACE;
@@ -2859,6 +3031,15 @@ static uint32_t deploy_frame(void)
             memcpy(r + 16, mi_file->name, 24);
             d_reply(cmd, seq, r, 40);
         }
+        if (st_file) {                          /* an input stage: place 0xE2, kind 12 (added) or 13 (in the image) */
+            memset(r, 0, sizeof r);
+            r[1] = 0xE2u; r[2] = M_OK; r[3] = st_kind == K_DEPLOYED ? 12u : 13u;
+            wr32(r + 4, st_file->version);
+            wr32(r + 8, st_file->code_size + st_file->data_size);
+            wr32(r + 12, (uint32_t)st_file);
+            memcpy(r + 16, st_file->name, 24);
+            d_reply(cmd, seq, r, 40);
+        }
         memset(r, 0, sizeof r);
         r[0] = D_OK; r[1] = 0xFFu;              /* the end */
         rn = 2;
@@ -2916,8 +3097,8 @@ static uint32_t deploy_frame(void)
                 hfx_keep();
             }
             rx_end(st_);
-            if (st_ == D_OK && (((const hb_file_t *)RX_BUF)->flags & (HB_F_BLE | HB_F_MIRROR))) {
-                back = rx.prev_key;             /* BLUETOOTH, BIG SCREEN: set up and started at boot (their RAM) */
+            if (st_ == D_OK && (((const hb_file_t *)RX_BUF)->flags & (HB_F_BLE | HB_F_MIRROR | HB_F_STAGE))) {
+                back = rx.prev_key;             /* BLUETOOTH, BIG SCREEN, a stage: set up and started at boot (their RAM) */
                 restart_on = 1;
             }
             if (st_ == D_OK && restart_on) {    /* written where code ran: started after a restart, not now (ran_map) */
@@ -2957,11 +3138,13 @@ static uint32_t deploy_frame(void)
             uint32_t m, keep = mods[cur].key;
             for (i = m = 0; i < dt.n; i++)
                 if (i != k) e[m++] = dt.s[i];
-            int ble = (((const hb_file_t *)dt.s[k].at)->flags & (HB_F_BLE | HB_F_MIRROR)) != 0;
+            int ble = (((const hb_file_t *)dt.s[k].at)->flags & (HB_F_BLE | HB_F_MIRROR | HB_F_STAGE)) != 0;
             if (((const hb_file_t *)dt.s[k].at)->flags & HB_F_BLE)
                 ble_stop();                     /* (BLUETOOTH: nothing of it runs from that flash again) */
             if (((const hb_file_t *)dt.s[k].at)->flags & HB_F_MIRROR)
                 lcd_mi = mi = 0;                /* (BIG SCREEN: the same) */
+            if (((const hb_file_t *)dt.s[k].at)->flags & HB_F_STAGE)
+                in_stage_off();                 /* (a stage: what it plays ends; none of its code runs again) */
             stop_module();
             r[0] = (uint8_t)dt_write(e, m);
             hb_log("deploy: deleted");
@@ -3225,7 +3408,7 @@ static uint8_t smk_ch;                          /* the channel the keys send on,
 static void smk_send_ch(const hb_module_t *m, uint32_t st_, uint32_t d1, uint32_t d2, uint32_t ch)
 {                                               /* to the synth on channel 1 (a pad's: 10), out on ch (input.c) */
     (void)m;
-    in_send((st_ & 0xE0u) == 0x80u ? IN_PAD : IN_CTRL, st_, d1, d2, IN_NOKEY, ch);
+    in_event((st_ & 0xE0u) == 0x80u ? IN_PAD : IN_CTRL, st_, d1, d2, IN_NOKEY, ch);
 }
 static void smk_send(const hb_module_t *m, uint32_t st_, uint32_t d1, uint32_t d2) { smk_send_ch(m, st_, d1, d2, smk_ch); }
 static int32_t smk_pitch(int32_t p, uint32_t now)   /* the pitch wheel's reading -> the bend, -8192..8191 */
@@ -3369,9 +3552,10 @@ static void smk_extras(const hb_module_t *m, uint32_t base, int32_t tr)   /* bas
 static void app_main(void)
 {
     uint32_t prev = 0, k, full = 1, picker = 0, sel = 0, t_top = 0, held_any = 0, safe = 0;
-    uint32_t home_t0 = 0, home_alone = 0, home_eaten = 0;   /* HOME held alone 1.5 s: the picker (HB_F_PANEL) */
+    uint32_t home_t0 = 0, home_alone = 0, home_eaten = 0, q_eat = 0;
+    int32_t q;   /* HOME held alone 1.5 s: the picker (HB_F_PANEL) */
     uint32_t ble_drawn = HX_S_MISSING + 1u, cc7_drawn = 127u;   /* (the OPTIONS lines as drawn) */
-    uint32_t eqp = 0, eq_row = 0, eq_said = 0;  /* a page open (1 the EQ's, 2 ABOUT, 3 the effect's, 4 BLUETOOTH's), its line; the EQ's failure logged */
+    uint32_t eqp = 0, eq_row = 0, eq_said = 0;  /* a page open (1 the EQ's, 2 ABOUT, 3 the effect's, 4 BLUETOOTH's, 5 the stage's), its line; the EQ's failure logged */
     uint32_t fx_said = 0;                       /* the effect dropped, logged */
     uint32_t sheld = 0, t_press = 0;            /* the sensed keys held (bit k); the pressure's last round */
     int32_t oct_drawn = 99;
@@ -3443,6 +3627,7 @@ static void app_main(void)
     safe = (fm1_in.buttons >> BTN_OCT_UP) & 1u;
     ble_boot(safe);
     mi_boot(safe);
+    in_stage_boot(safe);
     eq_held = (uint8_t)((st.spare[2] & EQ_ON) && (bootguard.failed || safe));   /* (as the radio: a way back from an EQ that misbehaves on the chip) */
     if (eq_held)
         hb_log("EQ saved ON, held this boot");
@@ -3517,7 +3702,7 @@ static void app_main(void)
 #if BOARD_SMK37
         smk_sense_keys(down, up);               /* (as the FM-1's sensed keys, with the velocity) */
         smk_ch = (uint8_t)(kpanel ? mod_ch : och);   /* (as the middle keys: the module's own, or MIDI CH) */
-        smk_extras(m, kpanel && mod_key0 ? mod_key0 : base, kpanel ? 0 : tr);   /* (the outer keys go on from the middle ones') */
+        smk_extras(m, kpanel && mod_key0 ? mod_key0 : base, kpanel && !in_asks(m) ? 0 : tr);   /* (the outer keys go on from the middle ones') */
 #endif
         sensed = h_sense_keys();
         for (k = 0; k < 27u; k++) {
@@ -3531,7 +3716,7 @@ static void app_main(void)
                 if (down >> k & 1u) key_given(k);
 #endif
                 if (down >> k & 1u) m->ui(HB_EV_KEY_DOWN | k, 0);
-                if (up >> k & 1u) m->ui(HB_EV_KEY_UP | k, 0);
+                if (up >> k & 1u) { m->ui(HB_EV_KEY_UP | k, 0); in_ask_up(k); }
                 continue;
             }
             if (down >> k & 1u)                 /* (input.c: LOCAL, MIDI CH's channel out, HELD) */
@@ -3560,6 +3745,7 @@ static void app_main(void)
                 sheld &= ~(1u << k);
                 if (kpanel) {
                     m->ui(HB_EV_KEY_UP | k, 0);
+                    in_ask_up(k);
                     at_note_off(m, 0, k);       /* (AFTERTOUCH: its pressure goes with it) */
                 } else {
                     in_note(IN_KEY, k, 0, 0, och);
@@ -3571,6 +3757,7 @@ static void app_main(void)
                 sheld &= ~(1u << k);
                 if (kpanel) {
                     m->ui(HB_EV_KEY_UP | k, 0);
+                    in_ask_up(k);
                     at_note_off(m, 0, k);       /* (AFTERTOUCH: its pressure goes with it) */
                 } else {
                     in_note(IN_KEY, k, 0, 0, och);
@@ -3588,7 +3775,7 @@ static void app_main(void)
                 } else if (kpanel) {
                     m->ui(HB_EV_KEY_PRESSURE | k, (int32_t)pr);
                 } else {
-                    in_send(IN_KEY, 0xA0u, 0, pr, k, och);   /* (on the note the key plays: HELD's) */
+                    in_event(IN_KEY, 0xA0u, 0, pr, k, och);   /* (on the note the key plays: HELD's) */
                 }
             }
         }
@@ -3602,8 +3789,9 @@ static void app_main(void)
 
         while ((from = rt_late_get(&s, &d1, &d2) ? 3u : midi_get(&s, &d1, &d2) ? 1u : din_get(&s, &d1, &d2) ? 2u : 0) != 0) {   /* clock for a module without HB_F_MIDI_RT, USB / BLE-MIDI, the DIN jack */
             in_ev_t ev = {(uint8_t)(from == 2u ? IN_DIN : IN_MIDI), s, d1, d2, IN_NOKEY, 0};
-            in_put(ev);                         /* (input.c: MIDI THRU, MIDI CH, CC7 VOLUME, AFTERTOUCH, the synth) */
+            in_route(ev);                         /* (input.c: MIDI THRU, MIDI CH, CC7 VOLUME, AFTERTOUCH, the synth) */
         }
+        in_stage_poll();                        /* (input.c: the input stage's clock and its tick) */
 
         if (restart_on) {                       /* (no frame, button or note meanwhile: the list is of before) */
             fm1_wdt_feed();
@@ -3651,6 +3839,19 @@ static void app_main(void)
             if (b & (1u << BTN_OCT_DOWN) && st.oct > -2) { st.oct--; store_touch(); }
             if (b & (1u << BTN_OCT_UP) && st.oct < 2) { st.oct++; store_touch(); }
         }
+        if (rel & q_eat) {                      /* (HOME + a quick control: its release is not the module's either) */
+            uint32_t eaten = rel & q_eat;
+            q_eat &= ~eaten;
+            rel &= ~eaten;
+        }
+        if (picker && !eqp && (q = st_quick(b)) >= 0) {   /* HOME (it opened the list) still held + ARP / REC / PLAY / SEQ */
+            picker = 0;
+            full = 1;
+            lcd_fill(0, 0, 240, 240, C_BLACK);
+            b &= ~st_quick_bit((uint32_t)q);
+            q_eat |= st_quick_bit((uint32_t)q);
+            st_toggle((uint32_t)q, screen);
+        }
         if (picker) {
             int32_t en[7], mv, turn = 0;
             for (e = 0; e < 7u; e++)
@@ -3660,7 +3861,8 @@ static void app_main(void)
                 turn += en[e];                  /* (the module's knobs: MIDI CH's value, else nothing meanwhile) */
             if (eqp) {                          /* the page takes them all */
                 if (eqp == 2u ? about_input(&eq_row, en, b) : eqp == 3u ? fx_page_input(&eq_row, en, b)
-                    : eqp == 4u ? bt_page_input(&eq_row, en, b) : eq_page_input(&eq_row, en, b)) {
+                    : eqp == 4u ? bt_page_input(&eq_row, en, b) : eqp == 5u ? st_page_input(&eq_row, en, b)
+                    : eq_page_input(&eq_row, en, b)) {
                     eqp = 0;
                     draw_picker(sel);
                 }
@@ -3671,6 +3873,11 @@ static void app_main(void)
                 int32_t ns = (int32_t)sel + mv;
                 sel = ns < 0 ? 0 : ns > (int32_t)(n_mods + N_OPTS - 1u) ? n_mods + N_OPTS - 1u : (uint32_t)ns;   /* (then OPTIONS) */
                 draw_picker(sel);
+            }
+            if (st_redraw) {                    /* the stage's values changed by themselves (REC's steps) */
+                st_redraw = 0;
+                if (eqp == 5u) draw_st_page(eq_row);
+                else if (sel >= n_mods && !eqp) draw_picker(sel);
             }
             if (ble_state() != ble_drawn || cc7 != cc7_drawn) {
                 ble_drawn = ble_state();
@@ -3686,6 +3893,10 @@ static void app_main(void)
                 eqp = 3;                        /* the effect's page */
                 eq_row = 0;
                 draw_fx_page(0);
+            } else if (stg && sel == n_mods + O_STAGE && (b & (1u << BTN_SEL | 1u << BTN_PLAY))) {
+                eqp = 5;                        /* the input stage's page */
+                eq_row = 0;
+                draw_st_page(0);
             } else if (sel == n_mods + O_ABOUT && (b & (1u << BTN_SEL | 1u << BTN_PLAY))) {
                 eqp = 2;                        /* ABOUT */
                 eq_row = 0;
@@ -3697,11 +3908,15 @@ static void app_main(void)
                 draw_bt_page(0);
             } else if (sel >= n_mods && ((b & (1u << BTN_SEL | 1u << BTN_PLAY)) || (turn && (sel == n_mods + O_CH || sel == n_mods + O_TR || (BOARD_SMK37 && sel == n_mods + O_PADS))))) {
                 uint32_t o = sel - n_mods;      /* an option changed; OPTIONS stays */
+                if (o == O_LOCAL || o == O_CH)
+                    in_stage_halt();            /* (what the stage plays ends where it played it) */
                 if (o == O_LOCAL || o == O_CH) {   /* the keys held: let go as they were played */
                     if (kpanel) {
                         for (k = 0; k < 27u; k++)
-                            if ((prev | sheld) >> k & 1u)
+                            if ((prev | sheld) >> k & 1u) {
                                 m->ui(HB_EV_KEY_UP | k, 0);
+                                in_ask_up(k);
+                            }
                     } else {
                         in_let_go(IN_KEY);
                     }
@@ -3768,6 +3983,15 @@ static void app_main(void)
                 }
             }
         } else if (panel) {                     /* every button and encoder is the module's */
+            if ((q = st_quick(b)) >= 0) {       /* HOME held + ARP / REC / PLAY / SEQ: the stage's quick controls; */
+                b &= ~st_quick_bit((uint32_t)q);   /* the module sees HOME let go, never the button */
+                q_eat |= st_quick_bit((uint32_t)q);
+                if (b >> BTN_HOME & 1u) b &= ~(1u << BTN_HOME);   /* (both at once: it never saw HOME) */
+                else if (!home_eaten) m->ui(HB_EV_BTN_UP | BTN_HOME, 0);
+                home_eaten = 1;
+                home_alone = 0;
+                st_toggle((uint32_t)q, screen);
+            }
             if (b >> BTN_HOME & 1u) { home_t0 = fm1_ms; home_alone = 1; home_eaten = 0; }
             if ((b & ~(1u << BTN_HOME)) || (keys && b >> BTN_HOME & 1u))
                 home_alone = 0;
@@ -3816,6 +4040,7 @@ static void app_main(void)
                 else if (eqp == 2u) draw_about(eq_row);
                 else if (eqp == 3u) draw_fx_page(eq_row);
                 else if (eqp == 4u) draw_bt_page(eq_row);
+                else if (eqp == 5u) draw_st_page(eq_row);
                 else draw_picker(sel);
             }
         }
@@ -3845,7 +4070,19 @@ static void app_main(void)
             }
         }
         scr_hidden = (uint8_t)(picker ? 1u : save_note_on ? 2u : 0u);
+        if (st_note_t && (picker || fm1_ms - st_note_t >= 900u)) {   /* the notice gone: the screen again */
+            st_note_t = 0;
+            if (st_note_top)
+                draw_top(st.oct);               /* (the top line: the module's screen was never touched) */
+            else if (!picker) {
+                lcd_fill(20, 98, 200, 44, C_BLACK);   /* (only where it was: the module draws all again) */
+                full = 1;
+            }
+        }
         if (m && m->draw) m->draw(picker ? 0 : full);
+        if (st_note_t && !st_note_top && fm1_ms - st_note_drawn >= 100u)
+            draw_st_note();                     /* (over what the module drew meanwhile) */
+        in_ask_settle();                        /* (the keys let go: what they held is over, once the module saw it) */
         scr_hidden = (uint8_t)(save_note_on ? 2u : 0u);   /* (under the note: what its ui() and midi() draw too) */
         if (!picker)
             full = 0;                           /* (the picker gone: full, all of it again) */

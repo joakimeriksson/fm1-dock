@@ -12,6 +12,9 @@
 
 static uint8_t lcd_small[64];
 static uint8_t lcd_busy;           /* a lcd_data DMA may still run; CS is low */
+/* while a transfer goes out, the main loop's timing goes on (the input stage's tick, dock.c: a full screen takes
+ * a few hundred ms); 0 where nothing else may run (the updater, a crash screen) */
+static void (*lcd_yield)(void);
 
 static void lcd_spin(uint32_t n)
 {
@@ -23,6 +26,8 @@ static void lcd_sync(void)          /* finish the running transfer (before touch
 {
     if (!lcd_busy)
         return;
+    if (lcd_yield)
+        lcd_yield();
     fm1_lcd_wait();
     fm1_lcd_deselect();
     lcd_busy = 0;

@@ -4,7 +4,8 @@
  * performance moves on the black ones, bodies, buzzers and the sound hole's wah, grains, a ping-pong delay, a plate,
  * tape and lo-fi, mbira patterns. Its app on fm1-dock's host (fimba_platform.inc: its platform calls); its engine
  * renders in the host's audio interrupt, as on its own firmware (one core), with the FPU as FiMba-1 builds it
- * (module.cfg). HOME held 1.5 s alone opens fm1-dock's module list. */
+ * (module.cfg). Its Keyboard layout's keys ask the host for their notes (key_ask: TRANSPOSE, PLAY). HOME held 1.5 s
+ * alone opens fm1-dock's module list. */
 #include "fimba_platform.inc"
 #include "project.c"
 #include "ui.c"
@@ -58,9 +59,39 @@ static void fimba_frame(void)
     ui.frame++;
 }
 
+/* PLAY's arpeggio and sequence: a note as a key plays one, once it has its note (key_ask): a tine plucked, its MIDI out;
+ * with the pattern on, toward its chord. Let go: damped when Release is Damp (km_played: the notes plucked, held) */
+static uint32_t km_played[4];
+static void fimba_key_play(uint32_t note, uint32_t vel)
+{
+    int c;
+    uint32_t b;
+    if (note > 127u)
+        return;
+    c = tune(100 * (int)note);
+    b = 1u << (note & 31u);
+    if (vel) {
+        if (ui.pat_on) {
+            pool_hold(c, ui.pool_fresh);
+            ui.pool_fresh = 0;
+            return;
+        }
+        vel = vel > 127u ? 127u : vel;
+        km_pluck(c, (int)vel, midi_pan(c), 0);
+        note_out(1, (uint8_t)note, (uint8_t)vel);
+        km_played[note >> 5] |= b;
+    } else if (km_played[note >> 5] & b) {
+        km_played[note >> 5] &= ~b;
+        if (proj.par[P_RELEASE])
+            km_damp(c);
+        note_out(0, (uint8_t)note, 0);
+    }
+}
+
 static uint32_t om_last_frame;
 static void fimba_draw(uint32_t full)
 {
+    hb_key0(H, 53 + proj.par[P_TRANSPOSE] + 12 * octave_now());   /* (the SMK-37's outer keys go on from this octave) */
     if (full) {                             /* (back from the module list: the whole screen and the lights again) */
         lcd_fill(0, 0, 240, 240, K_BG);
         ui.sig[0] ^= 1u;
@@ -83,6 +114,7 @@ static int fimba_init(const hb_host_t *h)
     project_load();                         /* defaults when nothing (or another format) is saved */
     project_apply();
     ui_init();
+    hb_play_entry(H, fimba_key_play);
     om_lights(1);
     H->log("fimba: FiMba-1 (jadamsowers/fm1-fimba 0485ed0)");
     return 0;
@@ -91,4 +123,4 @@ static int fimba_init(const hb_host_t *h)
 static void fimba_release(void) { km_panic(); }
 
 HB_DESC = {HB_ABI, "FIMBA", fimba_init, fimba_release, fimba_note, fimba_cc, fimba_render, fimba_ui, fimba_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL, fimba_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, fimba_midi};

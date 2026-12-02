@@ -28,6 +28,11 @@ static void ui(uint32_t ev, int32_t arg)
     hbf_event(ev, arg);
 }
 static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
+static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
+{
+    if (vel) { note_on(note, vel); midi_send(0x90, note, vel); }
+    else { note_off(note); midi_send(0x80, note, 0); }
+}
 static void draw(uint32_t full)
 {
     if (full)                                   /* (back from the module list: everything again) */
@@ -46,6 +51,7 @@ static int init(const hb_host_t *h)
 {
     H = h;
     app_init();
+    hb_play_entry(H, key_play);
     H->log("scintilla: " APP_NAME);
     return 0;
 }
@@ -54,4 +60,4 @@ static void release(void)
     sc_post(&syn, SC_EV_ALL_OFF, 0, 0);
 }
 
-HB_DESC = {HB_ABI, "SCINTILLA", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_XBTN, midi};
+HB_DESC = {HB_ABI, "SCINTILLA", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_XBTN | HB_F_ASK, midi};

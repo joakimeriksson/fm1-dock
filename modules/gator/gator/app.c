@@ -768,7 +768,9 @@ static void handle_keys(const fw_input_t *in)
             dirty |= FW_BIT(D_HEADER) | 0x1Eu;
             continue;
         }
-        key_note[k] = (uint8_t)clampi((int32_t)(FW_KEY_BASE_NOTE + k) + octave * 12, 0, 127);
+        key_note[k] = (uint8_t)hb_key_note(H, (uint32_t)clampi((int32_t)(FW_KEY_BASE_NOTE + k) + octave * 12, 0, 127), k, KEY_VELOCITY);   /* (fm1-dock: TRANSPOSE, PLAY) */
+        if (key_note[k] == HB_NO_NOTE)
+            continue;
         key_held |= FW_BIT(k);
         note_on(key_note[k], KEY_VELOCITY);
     }

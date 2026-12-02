@@ -15,7 +15,8 @@ MEMORY
 {
     XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x13EE0
     RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x3F00   /* (its last 256 B: BLUETOOTH's .ram_text, HB_BLE_RT) */
-    RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 62K   /* (to 0x01C17800: then BIG SCREEN's RAM, HB_MI_RAM, 2 KiB,
+    RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 61K   /* (to 0x01C17400: then an input stage's RAM, HB_ST_RAM, 1 KiB,
+                                                        * BIG SCREEN's, HB_MI_RAM, 2 KiB,
                                                         * BLUETOOTH's, HB_BLE_RAM, 8 KiB, and an
                                                         * effect's, HB_FX_RAM, 24 KiB) */
     POOL   (rw)  : ORIGIN = 0x01C20000, LENGTH = 0x10000

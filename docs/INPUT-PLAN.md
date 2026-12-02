@@ -237,8 +237,8 @@ where a key plays a pitch; in their other layers a key is UI and is not asked ab
 ## 8. Decisions (2026-11-29)
 
 1. TRANSPOSE's default sources: KEYS (the unit's keys and what they send); ALL (MIDI in too) is an OPTIONS choice.
-2. ASK is the panel synths' contract. PUSH only later, and only if a panel synth needs chords / arpeggios from the
-   host.
+2. ASK is the panel synths' contract, with PUSH from the start (decided later the same day: the arpeggiator and the
+   sequencer play every synth, section 10): each ASK synth also gives the host its play entry.
 3. All synths move in the next release: it ships when every ASK synth passes its golden trace (at TRANSPOSE 0, and
    transposed at +3 / -5).
 4. The bugs in 7.2 are fixed in the same step as each synth's move.
@@ -257,4 +257,182 @@ where a key plays a pitch; in their other layers a key is UI and is not asked ab
   C6 let go as note 0: the outer keys are keybed numbers 0..4, 32..36).
 - One change in behaviour, on purpose: a key let go by an OPTIONS change (LOCAL, MIDI CH) no longer sends a second
   note off when it is lifted.
-- Next: step 3, the `key_note` contract.
+- Steps 1 and 2 committed (branch `bigscreen`: BIG SCREEN, TRANSPOSE, the golden traces with this plan, the input
+  path, four commits); fm1-emu `adc-quiet` is PR #248.
+- Next: step 3, the `key_note` contract with the play entry (section 10).
+
+## 10. PLAY: arpeggiator, sequencer, scale lock (decided 2026-11-29)
+
+The user's choices: the arpeggiator and a simple sequencer play **every synth** (not only those the host plays), and
+they live in **one add-on**, PLAY, with scale lock, behind **one new add-on kind for input stages** (chord, other
+MIDI effects later: no new kind each). Whoever does not add PLAY keeps the room.
+
+### 10.1 What a synth does (step 3 grows by one line)
+
+```c
+/* hb_host_t, at its end (a synth checks size first: the inline helpers below do) */
+uint32_t (*key_note)(uint32_t note, uint32_t k, uint32_t vel);  /* ASK: key k goes down (vel > 0) or up (0); the note
+                                                 * to play, or HB_NO_NOTE: the host took the key (an arpeggio's) */
+void (*play_entry)(void (*play)(uint32_t note, uint32_t vel));  /* PUSH: the synth's own "a key plays this note" */
+```
+
+- `hb_key_note(H, note, k, vel)` wraps the key-to-note expression, at key down and at key up. At key up the host
+  answers with what it gave at key down (the held-key memory), whatever changed since.
+- `hb_play_entry(H, fn)` in `init()`: `fn(note, vel)` does what the synth's key down (vel > 0) or key up (0) does
+  after it has its note: its voice or mono stack, its LEDs if it wants, its own MIDI out on its own channel. The
+  host calls it from the main loop only (as `ui()`), never from the audio interrupt. A synth without it is ASK
+  only: TRANSPOSE and scale lock reach it, the arpeggio and the sequencer do not (PLAY says NOT IN THIS SYNTH).
+- NOTES synths need neither: the host plays them. RAW synths call neither.
+
+### 10.2 The stage kind
+
+An `hb_file_t` flagged `HB_F_STAGE` (tools/hbmod.py `kind = stage`, modules/stage.ld), at most one in the dock (1.x:
+PLAY is the only one). It runs in place from flash in the main loop, with RAM of its own: `HB_ST_RAM`, 1 KiB below
+BIG SCREEN's (the host's RAM shrinks to 61 KiB; the SMK-37 host's .bss ends 12 KiB short of it). Descriptor
+`hb_stage_t` (firmware/dock/hb_stage.h):
+
+```c
+typedef struct {
+    uint32_t magic, abi;
+    const char *name;
+    uint32_t n_params; const hb_fx_param_t *params;    /* its page, drawn by the host as EFFECT's is */
+    const char *(*label)(uint32_t k);                   /* (as an effect's: optional) */
+    void (*show)(uint32_t k, int32_t v, char *out);
+    int  (*init)(const hb_stage_host_t *h);
+    void (*set)(uint32_t k, int32_t v);                 /* value k (the host keeps them, as EFFECT's) */
+    int32_t (*key)(uint32_t note, uint32_t vel, uint32_t src);   /* a note of the unit's own goes down / up: the
+                                                         * note to play (scale lock), or -1: taken (the arpeggio's) */
+    void (*tick)(uint32_t ms);                          /* the main loop, every pass */
+    void (*clock)(uint32_t st);                         /* MIDI clock and transport (F8 FA FB FC), from the main loop */
+    void (*stop)(void);                                 /* end every note it plays (the synth changes, LOCAL, ...) */
+} hb_stage_t;
+typedef struct {
+    void (*play)(uint32_t note, uint32_t vel);          /* to the synth (note(), or its play entry) and MIDI out */
+    uint32_t (*ms)(void);
+    int  (*load)(void *p, uint32_t n); void (*save)(const void *p, uint32_t n);   /* its record (the pattern) */
+    uint32_t (*can_play)(void);                         /* 0: the synth takes no notes from the host (RAW) */
+} hb_stage_host_t;
+```
+
+Where it sits: after TRANSPOSE, before HELD, for the unit's own notes (the keys, the SMK-37's outer keys, an ASK
+synth's keys). MIDI in does not go through it in 1.x (a DAW has its own). Pads and channel 10 never.
+
+### 10.3 PLAY's page (OPTIONS, PLAY; the host draws it, as EFFECT's)
+
+| Line | Values |
+|---|---|
+| ARP | OFF, UP, DOWN, UP-DOWN, ORDER (as played), RANDOM |
+| RATE | 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 |
+| OCTAVES | 1..4 |
+| GATE | 10..100 % |
+| LATCH | OFF, ON (the notes keep going when the keys let go; a new chord replaces them) |
+| SEQ | OFF, REC, PLAY |
+| STEPS | 0..32 (what is recorded; turned down: steps cut from the end; 0 clears) |
+| SEQ RATE | as RATE |
+| SEQ KEYS | PLAY (the keys play over it), TRANSPOSE (a key moves it, from its first note) |
+| SCALE | OFF, MAJOR, MINOR, DORIAN, MIXOLYD, PENTA, MIN PENTA, BLUES, HARM MIN |
+| ROOT | C .. B |
+| TEMPO | 40..240 BPM; MIDI clock in, while it runs, sets it instead (the line says MIDI) |
+
+- **REC**: each key press is a step (keys pressed together, up to 4: one step); SEL on the SEQ line adds a rest.
+  The pattern is the add-on's record (32 steps x 4 notes + its length: 132 bytes), kept over power-off.
+- **PLAY** loops from step 1 at SEQ RATE; MIDI start (FA) restarts it, stop (FC) stops it while clock is in use.
+- Order: SCALE first (a key's note is snapped down to the scale), then the arpeggio, the sequencer's recording
+  after both. The sequencer's notes go straight to the synth (not arpeggiated in 1.x).
+
+### 10.4 Timing
+
+The stage runs in the main loop (a synth's play entry and `ui()` must never meet). The loop goes round between
+screen frames, so an arpeggio's steps can come a few ms late; measured in the emulator from MIDI out's timestamps
+before release, and if it is too much the stage gets a tick from TIMER5 that only sets "a step is due" (the
+playing stays in the main loop). Clock in: `rt_in` counts F8 and keeps FA / FB / FC for the main loop.
+
+### 10.5 Order of work (replaces steps 3 to 6 of section 6)
+
+3. `key_note` + `play_entry` in the host, the held-key memory, NOT IN THIS SYNTH; rename `in_put` -> `in_route`.
+4. The stage kind and PLAY (arp, sequencer, scale lock), first for the synths the host plays (SINE...): tested in
+   the emulator with scripted keys and MIDI out timestamps.
+5. VARIA moved to ASK + PUSH, then every other ASK synth (7.1), each passing its golden trace at 0, +3, -5, and an
+   arpeggio check. 7.2's bugs fixed on the way.
+6. MIDI mapping (MAP tables, the page).
+
+## 11. Channels: several synths at once (packs, 2026-12-01)
+
+A synth of parts plays several synths at once, each on its own MIDI channel; the host still runs one module.
+
+- **A pack is a config file.** `modules/band/module.cfg` says `parts = ensemble:1 arp2600:2 minipops:10 fxbox:11`;
+  tools/hbmod.py builds each part from its own directory with its own module.cfg's flags, the file with its
+  descriptor under its own name (`-DHB_PART=pack_arp2600`, hb_module.h), and the module itself is
+  `modules/lib/pack.c` with the list (`pack_parts.h`, in the build directory). A part with code in RAM, float flags
+  (FM6) builds the same. The pack routes notes, CCs and MIDI in by channel, renders every part into the block, and is
+  the host to its parts: the part in front draws and gets the knobs and buttons (the knobs' CCs too: the host sends
+  them on `key_ch`'s channel), the others get a host whose drawing, LEDs, settings and banks do nothing. SEL (the
+  SMK-37's SCALE) puts the next part in front; after the last comes the tracker's page. The SMK-37's pads (channel 10)
+  play the part on 10.
+- **Notes reach a part in the audio interrupt.** note(), cc() and MIDI in queue what they get (256 deep); render()
+  hands it to the parts before they render, where the tracker's notes are given too. A note given from the main loop
+  only sounds at the next render anyway, so this costs no time, and a part never gets a note in the middle of
+  another (the main loop's in its note() while the interrupt gives it the tracker's).
+- **The keys' channel** (`hb_host_t.key_ch`): the module says which channel the unit's keys play it on; HELD keeps
+  each key's (a key let go ends where it began), and MIDI out follows it when MIDI CH is ALL. 0 for every other synth:
+  nothing changes for them.
+- **PLAY across parts** (stage ABI 3: `hb_stage_host_t.ch`, `play_ch`): the arpeggio belongs to the part it was
+  switched on in (it takes that part's keys and plays there; the other parts' keys play as they are). The steps are
+  kept in lanes, one a channel (up to 4, 48 steps among them, chords of 4): a part's keys record into its lane, all the
+  lanes play at once, each over its own length (3 against 4 goes round in 12), and STEPS, a rest and TRANSPOSE are the
+  front part's lane's. Any other synth has one lane of up to 48 steps (it was 32). The record is PLP3, 232 bytes.
+- **The tracker** (pack.c, the page after the parts): a track for each of the first four parts, 8 patterns of up to 16
+  rows, a song of up to 16 patterns, a cell a note or chord of 3, OFF, its velocity and a CC (FX). It plays in the
+  audio interrupt on a 32-frame grid (0.7 ms: a row's hits land 22048 samples apart where 22050 is exact); MIDI clock
+  (HB_F_MIDI_RT: in the audio interrupt) paces it at 6 clocks a row while it comes, start and stop too. Its notes go
+  out over MIDI from the main loop, up to a block (5.8 ms) after they sound. The song is the pack's bank (SAVE).
+  Controls: the comment at the top of pack.c.
+- **Timing under the screen**: a full screen takes a few hundred ms to draw, and the stage ran only between draws.
+  The host now runs the stage's tick while the main loop waits for a screen transfer (`lcd_yield`, once a ms, never
+  from within the input path or the stage).
+- **Room**: the SMK-37's host image is 140 bytes from its limit (the slot table at 0x02014000); boot, OPTIONS pages
+  and ABOUT are compiled for size (`COLD`). The CC from PLAY's steps (a `play_cc`) was left out for it: the tracker
+  gives its CCs to the parts itself.
+
+Found on the way:
+- ARP 2600's sequencer page wrote the step line past its 24 bytes (`p += 3` after a two-letter note name: on into
+  whatever the stack held), over the saved registers: a crash or not by what ran before it. Fixed; it is in the
+  module on its own too.
+- The tests on the SMK-37: fm1-live numbers its encoders by knob (K1 0 .. K8 7: SELECT e1, ALGORITHM e2, PRESETS e3,
+  not the FM-1's e0, e1, e6), and the SMK-37's decoder (the stock one's) misses the first detent of a turn from rest
+  or the other way. `Play.turn` turns one more there. PLAY's page tests pass on the SMK-37 now (they never did).
+- The SMK-37's main loop can be 100 ms and more in a screen's drawing; a button pressed in the same pass as HOME is
+  handled before HOME opened the list, so HOME + a button wants the button a moment after HOME (the tests: 300 ms).
+
+- **FXBOX** (modules/fxbox, 2026-12-02): ORRERY's effects box (orrery-fm1 `instruments/electronic_fx.c` and the
+  headers it takes, copied unchanged into `modules/fxbox/md/`) behind a module wrapper, `fxbox.c`, played as ORRERY's
+  PARTS page plays it: from F3, the white keys are its eight gestures (RISE, FALL, ARC, SPARKLE, DROPS UP, DROPS DOWN,
+  METAL FALL, BUBBLE RISE: hits through the minor pentatonic two octaves up from the key, orrery.c's runs), the first
+  F# the wind's gust while held, the other black keys its thirteen sounds one hit each; notes outside those three
+  octaves the ALGORITHM sound at their pitch. SELECT the gestures' speed. The gestures step in FXBOX's render, to the
+  sample (ORRERY steps them in its main loop; a pack runs only the front part's), so they play from the tracker with
+  the tracker in front; notes, CCs and knobs reach the instrument through two queues the render takes (each with one
+  writer: notes and CCs come from the audio interrupt in a pack, the knobs from the main loop). On its own (10 KB,
+  its render 4 KB in RAM) and BAND's fourth part on channel 11: the tracker's fourth track. The first part not
+  written for fm1-dock: what a part needs is a descriptor, nothing of the pack's.
+- **The tracker is the parts' clock** (2026-12-02): on its own tempo it counts in MIDI clocks, six a row, and gives
+  each clock (F8) to the parts with HB_F_MIDI_RT, start (FA) with PLAY and stop (FC) with its stop; by MIDI clock the
+  parts have the clock's, as before. A part's own sequencer then runs with the tracker.
+- **Program change in the tracker** (2026-12-02): a cell's FX is no CC, CC 1..127, or PC (KNOB3 left from none),
+  KNOB4 the CC's value or the program. A row gives its CC or PC to the part before its notes, so the notes play the
+  new sound (or, for the VOCODER's CC 75, the new phrase). tests/golden.py reads USB MIDI out by each message's
+  length (a program change is two bytes; clock and transport stay out, as the references have them).
+- **KLINGKLANG** (modules/klingklang): fm1-klingklang's MINIMOOG 1, VOCODER 2, POLYMOOG 3 and ROBODRUMS 10 as a
+  pack, their sources read from a checkout beside this one (`parts = ../../../fm1-klingklang/modules/...`,
+  fm1-klingklang main from 9051a2d, where their sequencers follow MIDI clock; hbmod took a part's path as it was). 57 KB of
+  code, 12 KB of RAM; all four playing, with the two sequencers on clock, the vocoder speaking and a six-note chord,
+  the worst block is 60 % of its time in fm1-emu with VOCODER v2 (53 % with v1; BAND 13 %), none of its code in RAM. Played by the tracker at 120
+  and 90 BPM, ROBODRUMS' and MINIMOOG's steps fall on its sixteenths within 1 ms (SMK-37 2 ms); stopped, silent.
+  Their sum can reach full scale: a pack has no levels yet.
+- With four parts, SEL to the tracker is four presses; on the SMK-37 they want 400 ms each (a part's full screen is
+  slow to draw there), as in the tests.
+
+Tests: tests/band_test.py (parts, the arpeggio and the lanes across parts, the tracker: rows and channels, its time in
+the sound, MIDI clock; FXBOX: a gesture, a hit, the gust, a note by MIDI; its track's time; a gesture from the tracker) and tests/play_test.py pass on both boards, the FM-1 also with `FM1_LCD_TIMED=1`.
+
+Not yet: a part's own settings and presets (each starts from its defaults), a mixer (levels per part), more packs.

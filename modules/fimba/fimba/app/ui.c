@@ -219,6 +219,17 @@ static int keyboard(void) { return proj.par[P_LAYOUT] == LAY_KEYBOARD; }
 static int tonic_now(void) { return keyboard() ? 6000 + 100 * proj.par[P_TRANSPOSE] : km_tonic_cents(proj.par[P_KEY], 0); }
 static int tune(int c) { return proj.par[P_TUNING] == TUNE_JUST ? km_just_cents(c, tonic_now()) : c; }
 static int key_cents(int k) { return tune(km_keyboard_cents(proj.par[P_TRANSPOSE], octave_now(), k)); }
+/* fm1-dock: the Keyboard layout's key k going down: key_cents, its note asked of the host first (hb_key_note:
+ * TRANSPOSE, PLAY); 0: none, the key plays nothing (take.py) */
+static int key_ask(int k, int *c)
+{
+    uint32_t n = hb_key_note(H, (uint32_t)(53 + k + proj.par[P_TRANSPOSE] + 12 * octave_now()), (uint32_t)k,
+                             (uint32_t)fimba_key_vel(k, 100));
+    if (n == HB_NO_NOTE)
+        return 0;
+    *c = tune(100 * (int)n);
+    return 1;
+}
 static int key_pan(int k) { return (k - 13) * 100 / 13; }       /* across the keyboard, left to right */
 static int white_equal(int w)                       /* (before the tuning: a Sharps key adds its semitone here) */
 {
@@ -330,22 +341,28 @@ static void pool_hold(int cents, int first)
 
 static void white_down(int w)
 {
+    int c = 0;
+    if (keyboard() && !key_ask(WHITE_K[w], &c))     /* fm1-dock: its note asked (take.py) */
+        return;
     if (ui.pat_on && keyboard()) {                   /* Keyboard: the keys held are the pattern's chord */
-        pool_hold(white_cents(w), ui.pool_fresh);
+        pool_hold(c, ui.pool_fresh);
         ui.pool_fresh = 0;
         return;
     }
-    key_pluck(WHITE_K[w], white_cents(w), 100, white_pan(w), 0);
+    key_pluck(WHITE_K[w], keyboard() ? c : white_cents(w), 100, white_pan(w), 0);
 }
 
 static void black_down(int b)
 {
     int k = BLACK_K[b];
     if (keyboard()) {                                /* its own note (or, with the pattern, toward its chord) */
+        int c;
+        if (!key_ask(k, &c))                         /* fm1-dock: its note asked (take.py) */
+            return;
         if (ui.pat_on)
-            pool_hold(key_cents(k), ui.pool_fresh), ui.pool_fresh = 0;
+            pool_hold(c, ui.pool_fresh), ui.pool_fresh = 0;
         else
-            key_pluck(k, key_cents(k), 100, key_pan(k), 0);
+            key_pluck(k, c, 100, key_pan(k), 0);
         return;
     }
     switch (proj.par[P_BLACK]) {

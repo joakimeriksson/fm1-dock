@@ -17,6 +17,7 @@ enum { BTN_OCT_DOWN = 0, BTN_OCT_UP = 1, BTN_FX = 2, BTN_SEL = 3, BTN_ENV = 4, B
 enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB3 = 4, ENC_KNOB4 = 5, ENC_PRESETS = 6 };
 #define KEY_LED(k) (14u + (k))
 #define KEY_BASE(n) do { if (HB_HOST_HAS(H, key_base)) H->key_base(n); } while (0)   /* the SMK's outer keys */
+#define KEY_NOTE(n, k, vel) hb_key_note(H, n, k, vel)   /* the note key k plays: TRANSPOSE, PLAY (255 none) */
 #define KNOB_FIRST (HB_HOST_HAS(H, board) && H->board == HB_BOARD_SMK37 ? 5u : 1u)   /* the editor's K1..K4: K5..K8 */
 static void platform_poll(void) {}
 

@@ -914,5 +914,23 @@
   "kind": "big screen",
   "accent": "#e0a030",
   "alt": "BIG SCREEN, the FM-1's screen on a computer or phone"
+ },
+ "play": {
+  "file": "play.dock",
+  "version": "1",
+  "source": "modules/play: fm1-dock's input stage, for fm1-dock 1.1",
+  "by": "Joakim Eriksson",
+  "songs": "",
+  "title": "PLAY",
+  "module": "PLAY",
+  "links": [{"label": "source", "url": "https://github.com/joakimeriksson/fm1-dock/tree/main/modules/play"}],
+  "license": "GPL-3.0-only",
+  "voices": "Arpeggiator, sequencer and scale lock: not a synth",
+  "description": "An arpeggiator (UP, DOWN, UP-DOWN, as played, random; rate, octaves, gate, latch), a simple step sequencer (record from the keys, a rest with SEL, up to 48 steps of up to 4 notes, play over it or transpose it from the keys; in a pack each part records its own lane, up to four, each looping at its own length) and scale lock (nine scales, any root), for every synth that plays its keys as pitches. Tempo from its own setting or MIDI clock. OPTIONS, PLAY opens its page. 1 KiB of the host's RAM; the unit restarts when it is added or removed.",
+  "save": "Its settings and the sequence are kept over power-off.",
+  "tags": ["arpeggiator", "sequencer", "scale"],
+  "kind": "play",
+  "accent": "#40c0a0",
+  "alt": "PLAY, an arpeggiator, step sequencer and scale lock"
  }
 }
