@@ -237,6 +237,13 @@ def link(objs, out, base, libs=(), probe=False, fx=False, ble=False, mi=False, s
     return elf, bytes(img), sym, syms, sym["hb_module"] - base, [len(p) for p in parts]
 
 
+def inc_flag(p):
+    """-I's directory as the toolchain sees it: relative to SRC inside it (Docker mounts SRC at /work), else
+    absolute (a directory of another repository: HB_MOUNT mounts it at the same path)"""
+    p = Path(p).resolve()
+    return f"-I{p.relative_to(SRC) if p.is_relative_to(SRC) else p}"
+
+
 def pack_parts(d, cfg, out):
     """A pack (module.cfg `parts = ensemble:1 arp2600:2 minipops:10`): each part is a module directory of modules/
     and the MIDI channel it answers on. Its files build with its own module.cfg's flags, the one with its descriptor
@@ -253,8 +260,7 @@ def pack_parts(d, cfg, out):
             raise SystemExit(f"hbmod: {d.name}: part {pdir} is not a synth")
         files = sorted([*pd.glob("*.c"), *pd.glob("*.cc")]) + [(pd / s).resolve() for s in pc["sources"].split()]
         per = {(pd / k.split(None, 1)[1]).resolve(): v.split() for k, v in pc.items() if k.startswith("cflags ")}
-        base = [f"-I{pd.relative_to(SRC) if pd.is_relative_to(SRC) else pd}",
-                *[f"-I{(pd / i).resolve()}" for i in pc["includes"].split()], *pc["cflags"].split()]
+        base = [inc_flag(pd), *[inc_flag(pd / i) for i in pc["includes"].split()], *pc["cflags"].split()]
         sym = "pack_" + re.sub(r"\W", "_", pd.name)
         found = 0
         for f in files:
@@ -298,8 +304,7 @@ def build_module(d):
     srcs = [d] if d.is_file() else sorted([*d.glob("*.c"), *d.glob("*.cc")])
     base_dir = d.parent if d.is_file() else d
     srcs = srcs + [(base_dir / s).resolve() for s in cfg["sources"].split()] + [MODS / "lib" / "hb_lib.c"]
-    inc_dir = base_dir.relative_to(SRC) if base_dir.is_relative_to(SRC) else base_dir
-    flags = [*CFLAGS, f"-I{inc_dir}", *[f"-I{(base_dir / i).resolve()}" for i in cfg["includes"].split()], "-Iprobes",
+    flags = [*CFLAGS, inc_flag(base_dir), *[inc_flag(base_dir / i) for i in cfg["includes"].split()], "-Iprobes",
              *cfg["cflags"].split()]
     if cfg["libs"].split():                     # libc / libm: their headers too
         inc = "/opt/jieli/pi32v2/include" if build.use_docker() else str(build.toolchain() / "pi32v2/include")
@@ -326,7 +331,7 @@ def build_module(d):
         objs += [out / (oname(s) + ".o") for s in psrcs]
         own.update(pown)
         libs += [x for x in plibs if x not in libs]
-        flags += [f"-I{out}"]
+        flags += [inc_flag(out)]                     # (pack_parts.h)
     build.tc_all(*[("cxx", *flags, *cfg["cxxflags"].split(), *own.get(s, []), "-c", s, "-o", o) if s.suffix == ".cc"
                    else ("cc", *flags, *own.get(s, []), "-c", s, "-o", o) for s, o in zip(srcs, objs)])
     elf_a, img_a, sym, syms, desc, (code, data, rt) = link(objs, out, BASE_A, libs, probe, fx, ble, mi, stg)
