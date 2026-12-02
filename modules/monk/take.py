@@ -17,7 +17,9 @@ things are kept, not what they hold, so the voice is sample for sample MONK-1's 
     new singer goes in three bands of 80 rows instead of two of 120), and the mouth's coverage and clip buffers in
     the canvas after the region they draw over (the face uses both at once only while it draws the mouth);
   - the mouth rasterizer's tables to what the twelve characters use, measured over every pose (24 vowels, 5
-    loudnesses, eyes open and closed): 776 edges and 75 points at most, the largest region 12971 pixels."""
+    loudnesses, eyes open and closed): 776 edges and 75 points at most, the largest region 12971 pixels.
+And the keys ask fm1-dock's host for their notes (ui.c key_down: hb_key_note, TRANSPOSE, PLAY), each key's kept for
+its key up, with slots in the stack for the host's own notes (key_play: PLAY's arpeggio and sequence)."""
 import re
 import shutil
 import subprocess
@@ -89,6 +91,58 @@ sub("app/ui.c", """        scene_rows(0, 120);
         cv_blit(0, 80);
         scene_rows(160, 80);
         cv_blit(0, 160);""")
+# the keys' notes, asked of fm1-dock's host (hb_key_note: TRANSPOSE, PLAY's scale lock) and kept for their key up,
+# and slots in the stack for the host's own notes (monk_module.c's key_play)
+sub("app/ui.c", """static int note_of(uint32_t key) { return 53 + 12 * ((int)proj.octave - 2) + (int)key; }
+""",
+    """static int note_of(uint32_t key) { return 53 + 12 * ((int)proj.octave - 2) + (int)key; }
+/* fm1-dock (take.py): what each slot of the stack plays. A key's is the note the host gave it at its key down
+ * (hb_key_note: TRANSPOSE, PLAY's scale lock; HB_NO_NOTE: none, the key plays nothing), kept whatever the octave
+ * does while it is held; after the keys, MK_PLAY slots for the host's own notes (PLAY's arpeggio and sequence) */
+#define MK_PLAY 16u
+static uint8_t mk_note[NKEYS + MK_PLAY] = {[0 ... NKEYS + MK_PLAY - 1u] = HB_NO_NOTE};
+""")
+sub("app/ui.c", """static void key_down(uint32_t key, uint32_t vel)
+{
+    int n = note_of(key);
+    stack_remove(key);
+""",
+    """static void key_on(uint32_t key, int n, uint32_t vel)   /* fm1-dock: slot key plays note n (key_down, take.py) */
+{
+    mk_note[key] = (uint8_t)n;
+    stack_remove(key);
+""")
+sub("app/ui.c", """    sing_on(n, vel);
+}
+
+static int key_held_note""",
+    """    sing_on(n, vel);
+}
+static void key_down(uint32_t key, uint32_t vel)
+{
+    int n = (int)hb_key_note(H, (uint32_t)note_of(key), key, vel);   /* fm1-dock: TRANSPOSE, PLAY (take.py) */
+    mk_note[key] = HB_NO_NOTE;
+    if (n != (int)HB_NO_NOTE)
+        key_on(key, n, vel);
+}
+
+static int key_held_note""")
+sub("app/ui.c", """        if (note_of(ui.stack[k]) == n)""",
+    """        if (mk_note[ui.stack[k]] == n)   /* fm1-dock: what it got at key down (take.py) */""")
+sub("app/ui.c", """static void key_up(uint32_t key)
+{
+    stack_remove(key);""",
+    """static void key_up(uint32_t key)
+{
+    if (mk_note[key] == HB_NO_NOTE)    /* fm1-dock: its key down played nothing (take.py) */
+        return;
+    stack_remove(key);""")
+sub("app/ui.c", """        ui.hold_note = ui.nstack ? (int16_t)note_of(ui.stack[ui.nstack - 1u]) : -1;""",
+    """        ui.hold_note = ui.nstack ? (int16_t)mk_note[ui.stack[ui.nstack - 1u]] : -1;   /* fm1-dock (take.py) */""")
+sub("app/ui.c", """            int n = note_of(i);
+            at_sent[i] = p;""",
+    """            int n = mk_note[i];        /* fm1-dock: the note its key down got, HB_NO_NOTE: none (take.py) */
+            at_sent[i] = p;""")
 for f in out.rglob("*.[ch]"):
     assert POOL not in f.read_text(), f
 print("monk/: taken from", src)

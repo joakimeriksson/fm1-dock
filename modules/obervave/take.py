@@ -4,7 +4,8 @@
 unchanged, but for one split: app_main's start becomes app_init(), the body of its forever loop
 app_loop() (a do { } while (0), so a `continue` is still "the next pass"), its loop-wide variables
 file-level statics; and two things for a module's RAM: its .pool arrays in .bss (a module's RAM is
-one region, cleared by the host), the delay's length DLY_MAX settable (module.cfg). Its `#include "platform.c"` finds obervave/platform.c: fm1-dock's (obv_platform.inc
+one region, cleared by the host), the delay's length DLY_MAX settable (module.cfg); and for fm1-dock's PLAY
+(hb_module.h "Keys and notes"), a key of the play layer asks the host for its note (keys_in). Its `#include "platform.c"` finds obervave/platform.c: fm1-dock's (obv_platform.inc
 copied in, see there). Run it again on a new OberVave:
     modules/obervave/take.py ~/src/obervave        (OberVave bcddc4b)"""
 import shutil
@@ -62,6 +63,17 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
 {
     do {
 ''')
+# the keys (keys_in): the play layer's note asked of the host (hb_key_note: TRANSPOSE, PLAY; HB_NO_NOTE: the key plays
+# nothing, and its key up neither)
+sub('''            } else {
+                midi_send(0x90u | MIDI_OUT_CH, held_key[k], KEY_VEL(k));''', '''            } else {                        /* fm1-dock: the note asked of the host (TRANSPOSE, PLAY; take.py) */
+                held_key[k] = (uint8_t)hb_key_note(H, held_key[k], k, KEY_VEL(k) ? (uint32_t)KEY_VEL(k) : 1u);
+                if (held_key[k] == HB_NO_NOTE) continue;   /* (none: the key plays nothing, its key up neither) */
+                midi_send(0x90u | MIDI_OUT_CH, held_key[k], KEY_VEL(k));''')
+sub('''            else if (key_step[k] == 0u) {
+                midi_send(0x80u | MIDI_OUT_CH, held_key[k], 0);''', '''            else if (key_step[k] == 0u) {
+                if (held_key[k] == HB_NO_NOTE) continue;   /* fm1-dock (take.py) */
+                midi_send(0x80u | MIDI_OUT_CH, held_key[k], 0);''')
 assert s.rstrip().endswith("    }\n}"), s[-40:]
 s = s.rstrip()[:-len("    }\n}")] + "    } while (0);\n}\n"
 s = s.replace(' __attribute__((section(".pool")))', "")

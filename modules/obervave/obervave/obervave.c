@@ -1753,7 +1753,9 @@ static void keys_in(uint32_t notes_only)
                     if ((uint32_t)KEY_STEP[k] != set.pat || pat_queue) pat_go((uint32_t)KEY_STEP[k]);
                     else { msg[0] = 0; scat(msg, "PATTERN "); fmt_u(msg + slen(msg), set.pat + 1u); say(msg); }
                 } else if (KEY_PAGE[k] >= 0) pat_copy((uint32_t)KEY_PAGE[k]);
-            } else {
+            } else {                        /* fm1-dock: the note asked of the host (TRANSPOSE, PLAY; take.py) */
+                held_key[k] = (uint8_t)hb_key_note(H, held_key[k], k, KEY_VEL(k) ? (uint32_t)KEY_VEL(k) : 1u);
+                if (held_key[k] == HB_NO_NOTE) continue;   /* (none: the key plays nothing, its key up neither) */
                 midi_send(0x90u | MIDI_OUT_CH, held_key[k], KEY_VEL(k));
                 note_in(1, held_key[k], KEY_VEL(k));
                 if (notes_shown()) dirty_steps = dirty_page = 1;
@@ -1767,6 +1769,7 @@ static void keys_in(uint32_t notes_only)
             if (key_step[k] == 2u) erase_on[(uint32_t)clampi((int32_t)held_key[k] - pat.trk[seq_trk].transp, 1, 127)] = 0;
             else if (key_step[k] == 1u) seq_key_up(k);
             else if (key_step[k] == 0u) {
+                if (held_key[k] == HB_NO_NOTE) continue;   /* fm1-dock (take.py) */
                 midi_send(0x80u | MIDI_OUT_CH, held_key[k], 0);
                 note_in(0, held_key[k], 0);
                 if (notes_shown()) dirty_steps = dirty_page = 1;

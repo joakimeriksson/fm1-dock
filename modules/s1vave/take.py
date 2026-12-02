@@ -11,7 +11,8 @@ for what a module needs, as OberVave's (modules/obervave/take.py; S1Vave grew fr
   - not taken: Andrew GG's logo and splash (logo_s1vave.h, splash_s1vave.h: TRADEMARK.md, a repackaged firmware
     leaves them out): s1v_brand.inc draws the name in text, and the splash is a short text one that names the
     author and says this is fm1-dock's port;
-  - no battery icon (the host has no battery reading for a module).
+  - no battery icon (the host has no battery reading for a module);
+  - for fm1-dock's PLAY (hb_module.h "Keys and notes"), a key of the play layer asks the host for its note (keys_in).
 Its `#include "platform.c"` finds s1vave/platform.c: fm1-dock's (s1v_platform.inc copied in). Again on a new S1Vave:
     modules/s1vave/take.py ~/src/S1Vave        (S1Vave e837018, v2.0.1)"""
 import shutil
@@ -84,6 +85,15 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
     do {
 ''')
 sub('#include "obv_patches.h"', '#include "s1v_patches.h"                       /* fm1-dock: its own bank, not Roland\'s (take.py) */')
+# the keys (keys_in): the play layer's note asked of the host (hb_key_note: TRANSPOSE, PLAY; HB_NO_NOTE: the key plays
+# nothing, and its key up neither)
+sub('''                play_note(1, held_key[k], KEY_VEL(k)); midi_send(0x90, held_key[k], KEY_VEL(k));''', '''                held_key[k] = (uint8_t)hb_key_note(H, held_key[k], k, KEY_VEL(k) ? (uint32_t)KEY_VEL(k) : 1u);   /* fm1-dock: */
+                if (held_key[k] == HB_NO_NOTE) continue;   /* TRANSPOSE, PLAY; none: the key plays nothing (take.py) */
+                play_note(1, held_key[k], KEY_VEL(k)); midi_send(0x90, held_key[k], KEY_VEL(k));''')
+sub('''            else if (key_step[k] == 0u) {
+                play_note(0, held_key[k], 0); midi_send(0x80, held_key[k], 0);''', '''            else if (key_step[k] == 0u) {
+                if (held_key[k] == HB_NO_NOTE) continue;   /* fm1-dock (take.py) */
+                play_note(0, held_key[k], 0); midi_send(0x80, held_key[k], 0);''')
 assert s.rstrip().endswith("    }\n}"), s[-40:]
 s = s.rstrip()[:-len("    }\n}")] + "    } while (0);\n}\n"
 s = s.replace(POOL, "")

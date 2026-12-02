@@ -49,9 +49,14 @@ static void ui_ev(uint32_t ev, int32_t arg)
 static void midi(uint32_t st, uint32_t d1, uint32_t d2) { v37_midi_in(st, d1, d2); }
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { v37_midi_in((vel ? 0x90u : 0x80u) | (ch & 15u), key, vel); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { v37_midi_in(0xB0u | (ch & 15u), num, val); }
+static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
+{
+    ev_push(vel ? EV_ON : EV_OFF, note & 127u, vel);
+}
 
 static void draw(uint32_t full)
 {
+    hb_key0(H, clamp(FP_NOTE0 + 12 * ui.oct, 0, 127));   /* (the SMK-37's outer keys go on from this octave) */
     if (booting) {                              /* the boot's flight to the planets, a frame a pass (draw.c's) */
         uint32_t t = fm1_ms - boot_t0;
         if (t <= BOOT_MS && !(fm1_in.notes && t > 300u)) {
@@ -87,6 +92,7 @@ static int init(const hb_host_t *h)
     palette_set(2);
     synth_init();
     ui_init();                                  /* the first sound */
+    hb_play_entry(H, key_play);
     splash();
     boot_t0 = fm1_ms;
     booting = 1;
@@ -96,4 +102,4 @@ static int init(const hb_host_t *h)
 
 static void release(void) { ev_push(EV_ALLOFF, 0, 0); }
 
-HB_DESC = {HB_ABI, "VECTOR37", init, release, note, cc, render, ui_ev, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+HB_DESC = {HB_ABI, "VECTOR37", init, release, note, cc, render, ui_ev, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};

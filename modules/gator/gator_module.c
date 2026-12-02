@@ -2,7 +2,8 @@
 /* GATOR: npi3pak's macro-oscillator synth inspired by Mutable Instruments Plaits (github.com/npi3pak/fm1-gator,
  * 0.6, 92f923e; its DSP is Emilie Gillet's Plaits and stmlib, MIT), as a fm1-dock module: 24 models in 3 banks, the
  * low-pass gate, an envelope, two LFOs and an 8-slot modulation matrix, 16 presets, mono. Its app and voice
- * (gator/app.c, gator/macro.cc and Plaits, taken by take.py, unchanged) on fm1-dock's host (gator_platform.inc).
+ * (gator/app.c, gator/macro.cc and Plaits, taken by take.py, unchanged but for its keys' notes, asked of the host:
+ * hb_key_note, TRANSPOSE, PLAY) on fm1-dock's host (gator_platform.inc).
  * Plaits renders in the host's audio interrupt at the codec's 44.1 kHz family rate (FW_FS48 0, module.cfg), with the
  * FPU as GATOR builds its C++. A key's pressure is GATOR's aftertouch (AFT); its keys play at velocity 100, as on
  * GATOR. HOME held 1.5 s alone opens fm1-dock's module list. */
@@ -44,6 +45,11 @@ static void gator_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1,
 static void gator_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
 static void gator_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
 
+static void gator_key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
+{
+    if (vel) note_on(note, vel); else note_off(note);
+}
+
 static uint32_t gator_frame;
 static void gator_draw(uint32_t full)
 {
@@ -67,6 +73,7 @@ static int gator_init(const hb_host_t *h)
     H = h;
     fm1_ms = H->ms();
     app_init();
+    hb_play_entry(H, gator_key_play);
     H->log("gator: GATOR 0.6 (npi3pak/fm1-gator 92f923e)");
     return 0;
 }
@@ -74,4 +81,4 @@ static int gator_init(const hb_host_t *h)
 static void gator_release(void) { macro_all_notes_off(); }
 
 HB_DESC = {HB_ABI, "GATOR", gator_init, gator_release, gator_note, gator_cc, gator_render, gator_ui, gator_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL, gator_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, gator_midi};

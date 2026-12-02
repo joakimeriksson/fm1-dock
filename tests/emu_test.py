@@ -41,7 +41,7 @@ def pick(name):
     return f"700:8,750:8^,900:e6:{idx},1100:8,1150:8^"
 
 
-O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_ABOUT = range(10)   # the OPTIONS lines (dock.c), past the
+O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_ABOUT = range(11)   # the OPTIONS lines (dock.c), past the
 # list's modules; then BLUETOOTH, the last
 ACC = (180, 140, 255)                   # dock.c C_ACC, as the panel shows it (RGB565)
 
@@ -968,6 +968,17 @@ def main():
         check("midi_ch", peak(s, t0 - 0.1, t0 + 0.3) == 0 and peak(s, t0 + 0.6, t0 + 0.9) > 1000 and
               any(st == 0x91 for st, _, _ in out) and not any(st == 0x90 for st, _, _ in out),
               f"MIDI CH 2: a channel 1 note is not heard, a channel 2 one plays; the key sends on channel 2 ({out})")
+
+        notes = {}                              # TRANSPOSE: ALGORITHM on its line, a semitone a click; the key's note
+        for case, clicks in (("tr_0", 0), ("tr_up3", 3), ("tr_down2", -2)):   # (played and sent) moves with it
+            n_mods = 1 + len(slots())
+            keys = (f"700:8,750:8^,900:e6:{n_mods + O_TR},1100:e1:{clicks:+d},1300:8,1350:8^,"
+                    f"1700:14,1900:14^") if clicks else "1700:14,1900:14^"
+            s, log = run(case, keys, 2200, extra=("--usb",))
+            notes[case] = [d1 for st, d1, d2 in midi_out(case) if st == 0x90 and d2]
+        base = notes["tr_0"][0] if notes["tr_0"] else None
+        check("transpose", base is not None and notes["tr_up3"] == [base + 3] and notes["tr_down2"] == [base - 2],
+              f"TRANSPOSE +3 / -2: the key sends {notes['tr_up3']} / {notes['tr_down2']}, untransposed {notes['tr_0']}")
 
         res = {}
         for case, n in (("midi_thru", 1), ("midi_nothru", 0)):   # MIDI THRU: the DIN jack's note goes on to USB

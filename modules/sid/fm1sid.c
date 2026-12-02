@@ -732,14 +732,16 @@ static void synth_keys(uint32_t e)
     for (i = 0; i < 27; i++) {
         uint32_t bit = 1u << i;
         if ((cur & ~held & bit) || (taps & bit)) {   /* a press (a tap: pressed and gone again) */
-            int32_t n = 53 + (int32_t)i + 12 * octave;
+            int32_t n = (int32_t)hb_key_note(H, (uint32_t)(53 + (int32_t)i + 12 * octave), i, 100u);   /* fm1-dock: TRANSPOSE, PLAY */
             key_note[i] = (uint8_t)n;
-            key_tgt[i] = (uint8_t)tgt;
-            syn_cmd(CMD_ON, (uint32_t)n, tgt);
-            if (rec && tgt < NTRK)
-                record((uint32_t)n);
+            if (n != (int32_t)HB_NO_NOTE) {     /* (HB_NO_NOTE: the key plays nothing) */
+                key_tgt[i] = (uint8_t)tgt;
+                syn_cmd(CMD_ON, (uint32_t)n, tgt);
+                if (rec && tgt < NTRK)
+                    record((uint32_t)n);
+            }
         }
-        if ((held & ~cur & bit) || (taps & bit))
+        if (((held & ~cur & bit) || (taps & bit)) && key_note[i] != HB_NO_NOTE)
             syn_cmd(CMD_OFF, key_note[i], key_tgt[i]);
     }
     syn_held = cur;
@@ -819,6 +821,7 @@ static void draw_step(uint32_t full)        /* FM-1 SID's main loop, once */
         draw();
         H->blit(0, 0, 240, 240, fb);
     }
+    hb_key0(H, 53 + 12 * octave);           /* fm1-dock: the SMK-37's outer keys go on from this octave */
 }
 
 static void ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
@@ -827,6 +830,18 @@ static void note(uint32_t ch, uint32_t key, uint32_t vel)   /* MIDI: as the keys
 {
     (void)ch;
     if (key < 128u) syn_cmd(vel ? CMD_ON : CMD_OFF, key, parts_req ? sel : POLY);
+}
+
+static uint8_t play_tgt[128];               /* fm1-dock: the target each of key_play's notes went to */
+static void key_play(uint32_t note, uint32_t vel)   /* fm1-dock: PLAY's arpeggio and sequence, a note as the keys play one */
+{
+    if (note > 127u) return;
+    if (vel) {
+        play_tgt[note] = (uint8_t)(parts_req ? sel : POLY);
+        syn_cmd(CMD_ON, note, play_tgt[note]);
+    } else {
+        syn_cmd(CMD_OFF, note, play_tgt[note]);
+    }
 }
 
 static void cc(uint32_t ch, uint32_t num, uint32_t val)
@@ -844,10 +859,11 @@ static int init(const hb_host_t *h)
     for (i = 0; i < 32u; i++)               /* fm1-dock: 0.19 s of the chip unheard (the ISR does not run it yet): */
         render_resid(pre);                  /* its DC settles behind reSID's output filter, no click at the start */
     play_cyc = 0;
+    hb_play_entry(H, key_play);
     H->log("sid: FM-1 SID's synth, reSID 0.16");
     return 0;
 }
 
 static void release(void) { running = 0; }
 
-HB_DESC = {HB_ABI, "SID", init, release, note, cc, render, ui, draw_step, 0, 0, HB_F_SCREEN | HB_F_PANEL, 0};
+HB_DESC = {HB_ABI, "SID", init, release, note, cc, render, ui, draw_step, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, 0};

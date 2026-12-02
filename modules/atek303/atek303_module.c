@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* ATEK303: Animatek's acid machine (github.com/animatek/FM1-Animatek, its atek303/ on fm1-base; GPL-3.0-or-later, its
- * files in atek303/ unchanged but for a module's RAM, see take.py) as a fm1-dock module: the ATEK303 voice from VCV
+ * files in atek303/ unchanged but for a module's RAM and its keys' notes, see take.py) as a fm1-dock module: the ATEK303 voice from VCV
  * Rack (Open303 with a diode ladder and a modelled oscillator, 14 oscillators on WAVE), its acid pattern generator (64
  * steps, a step editor), drive, chorus / flanger, a synced ping-pong delay and a plate reverb, 32 presets. Its app on
  * fm1-dock's host (atek303_platform.inc: fm1-base's platform calls); its engine renders in the host's audio interrupt,
@@ -70,6 +70,17 @@ static void atm_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d
 static void atm_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
 static void atm_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
 
+static void atm_key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its play layer's keys
+                                                          play one (app.c input()) */
+{
+    note &= 127u;
+    if (vel)
+        post(EV_NOTE_ON, note, vel);
+    else if (!sq.running)
+        post(EV_NOTE_OFF, note, 0);
+    midi_note_out((int)note, vel);
+}
+
 static uint32_t atm_last_frame;
 static void atm_draw(uint32_t full)
 {
@@ -101,6 +112,7 @@ static int atm_init(const hb_host_t *h)
     app_init();
     app_ui_init();
     atm_lights(1);
+    hb_play_entry(H, atm_key_play);
     H->log("atek303: ATEK303 1.2 (animatek/FM1-Animatek 564b7a0)");
     return 0;
 }
@@ -108,4 +120,4 @@ static int atm_init(const hb_host_t *h)
 static void atm_release(void) { app_panic(); }
 
 HB_DESC = {HB_ABI, "ATEK303", atm_init, atm_release, atm_note, atm_cc, atm_render, atm_ui, atm_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT, atm_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK, atm_midi};

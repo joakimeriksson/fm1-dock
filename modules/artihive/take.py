@@ -7,8 +7,9 @@ so a `continue` is still "the next pass"), its loop-wide variables file-level st
 272 KiB of RAM: the .pool sections in .bss (a module's RAM is one region, cleared by the host), the delay lines'
 length DFRAMES and the TIME law's top DELAY_MAX_FRAMES settable (module.cfg: ~1 s instead of 2.04 s), and the
 six textured themes' patina maps (gen/*_texture*.h, 86 KB of flash) left out: those themes are their plain
-colour field. Its `#include "platform.c"` finds artihive/platform.c: fm1-dock's (artihive_platform.inc copied
-in, see there). Run it again on a new ARTIHIVE:
+colour field. And for fm1-dock's keys and notes (1.1): its poly mode's keys ask the host for their notes. Its
+`#include "platform.c"` finds artihive/platform.c: fm1-dock's (artihive_platform.inc copied in, see there).
+Run it again on a new ARTIHIVE:
     modules/artihive/take.py ~/src/artihive        (ARTIHIVE 2.0.3, ed53f4b)"""
 import shutil
 import sys
@@ -76,6 +77,24 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
 ''')
 assert s.rstrip().endswith("    }\n}"), s[-40:]
 s = s.rstrip()[:-len("    }\n}")] + "    } while (0);\n}\n"
+# fm1-dock 1.1: its poly mode's keys ask the host for their notes (hb_key_note: TRANSPOSE, PLAY; HB_NO_NOTE none), a
+# voice keeps the note its key down sent (its MIDI note off, no longer worked out again at key up), and voices of the
+# host's PLAY are key 27's (key_play in artihive_module.c)
+for old, new in [
+        ('static int8_t poly_key_voice[27], poly_voice_key[NV];\n',
+         "static int8_t poly_key_voice[28], poly_voice_key[NV];   /* (fm1-dock: key 27, the host's PLAY: key_play) */\nstatic int16_t poly_voice_note[NV], poly_voice_dn[NV];   /* (fm1-dock: the note voice v's key down sent, and the host's\n                                                         * shift of it, hb_key_note: TRANSPOSE, PLAY) */\nstatic uint8_t poly_played;                             /* (fm1-dock: key_play played: the next pass redraws) */\n"),
+        ('static void poly_set_pitch(uint32_t v,uint32_t key){int32_t note=12*((int32_t)poly_octave+1)+(int32_t)poly_root+(int32_t)key;int32_t spread=((int32_t)v*2-7)*(int32_t)poly_detune/8;a_inc[v]=inc_of(note*256+spread);}\n',
+         'static int32_t poly_note(uint32_t v){return poly_voice_key[v]<27?12*((int32_t)poly_octave+1)+(int32_t)poly_root+(int32_t)poly_voice_key[v]+poly_voice_dn[v]:poly_voice_note[v];}   /* (fm1-dock) */\nstatic void poly_set_pitch(uint32_t v){int32_t note=poly_note(v);int32_t spread=((int32_t)v*2-7)*(int32_t)poly_detune/8;a_inc[v]=inc_of(note*256+spread);}\n'),
+        ('static void poly_retune(void){uint32_t v;for(v=0;v<NV;v++)if(poly_voice_key[v]>=0)poly_set_pitch(v,(uint32_t)poly_voice_key[v]);}\n',
+         'static void poly_retune(void){uint32_t v;for(v=0;v<NV;v++)if(poly_voice_key[v]>=0)poly_set_pitch(v);}\n'),
+        ('            int32_t note=12*((int32_t)poly_octave+1)+(int32_t)poly_root+poly_voice_key[v];\n',
+         '            int32_t note=poly_note(v);\n'),
+        ('        if(a_poly){\n',
+         '        if(a_poly){\n            if(poly_played){poly_played=0;redraw=1;}   /* (fm1-dock) */\n'),
+        ('                if(down&(1u<<k)){uint32_t v=poly_alloc(k);poly_key_voice[k]=(int8_t)v;poly_voice_key[v]=(int8_t)k;poly_age[v]=++poly_clock;vvel[v]=127u;touch_mask|=1u<<v;poly_set_pitch(v,k);ui.voice=(uint8_t)v;ui.pair=(uint8_t)(v>>1);midi_send(0x90u|(ui.ch?ui.ch-1u:0u),(uint8_t)(12u*(poly_octave+1u)+poly_root+k),127u);redraw=1;}\n                if(up&(1u<<k)){int32_t v=poly_key_voice[k];if(v>=0){touch_mask&=~(1u<<(uint32_t)v);vvel[(uint32_t)v]=0;poly_voice_key[(uint32_t)v]=-1;poly_key_voice[k]=-1;midi_send(0x80u|(ui.ch?ui.ch-1u:0u),(uint8_t)(12u*(poly_octave+1u)+poly_root+k),0);}}\n',
+         '                if(down&(1u<<k)){uint32_t n0=12u*(poly_octave+1u)+poly_root+k,n=hb_key_note(H,n0,k,127u);if(n!=HB_NO_NOTE){uint32_t v=poly_alloc(k);poly_key_voice[k]=(int8_t)v;poly_voice_key[v]=(int8_t)k;poly_voice_note[v]=(int16_t)n;poly_voice_dn[v]=(int16_t)((int32_t)n-(int32_t)n0);poly_age[v]=++poly_clock;vvel[v]=127u;touch_mask|=1u<<v;poly_set_pitch(v);ui.voice=(uint8_t)v;ui.pair=(uint8_t)(v>>1);midi_send(0x90u|(ui.ch?ui.ch-1u:0u),(uint8_t)n,127u);redraw=1;}}   /* (fm1-dock: its note asked of the host, HB_NO_NOTE none) */\n                if(up&(1u<<k)){int32_t v=poly_key_voice[k];if(v>=0){touch_mask&=~(1u<<(uint32_t)v);vvel[(uint32_t)v]=0;poly_voice_key[(uint32_t)v]=-1;poly_key_voice[k]=-1;midi_send(0x80u|(ui.ch?ui.ch-1u:0u),(uint8_t)poly_voice_note[(uint32_t)v],0);}}   /* (fm1-dock: the note its key down sent) */\n'),
+        ]:
+    s = sub(s, old, new)
 (out / "artihive.c").write_text("/* fm1-dock: ARTIHIVE's firmware/src/artihive.c, split by modules/artihive/take.py: do not edit */\n" + s)
 shutil.copy(Path(__file__).resolve().parent / "artihive_platform.inc", out / "platform.c")
 print("artihive/: taken from", src.parent)

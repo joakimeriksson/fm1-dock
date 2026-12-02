@@ -1450,6 +1450,7 @@ static void home_pages(void)                   /* HOME: the four sound pages in 
     ui.redraw = 1;
 }
 
+static uint8_t key_held[NKEYS];               /* fm1-dock: the note each key played at key down (0xFF none; take.py) */
 static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k;
@@ -1470,6 +1471,7 @@ static void input(void)
             for (w = 0; w < 16; w++)
                 if (WHITE_KEY[w] == k)
                     preset_load_now(list_half() + w);
+            key_held[k] = (uint8_t)note;       /* fm1-dock (take.py) */
             continue;                          /* (its release: a note off for nothing, harmless) */
         }
         if ((keys & bit) && !(ui.keys & bit)) {
@@ -1486,10 +1488,20 @@ static void input(void)
                 set.root = (uint8_t)(note % 12);
                 set_dirty = 1;
                 app_say("ROOT", ACID_NOTE_NAMES[set.root]);
-            } else
+            } else {                           /* fm1-dock: the note asked of the host (TRANSPOSE, PLAY; take.py) */
+                note = (int32_t)hb_key_note(H, (uint32_t)note, k, v ? v : 1u);
+                if (note == (int32_t)HB_NO_NOTE) {
+                    key_held[k] = 0xFFu;
+                    continue;
+                }
                 post(EV_NOTE_ON, (uint32_t)note, v);
+            }
+            key_held[k] = (uint8_t)note;
             midi_note_out(note, v ? v : 1u);
         } else if (!(keys & bit) && (ui.keys & bit)) {
+            if (key_held[k] == 0xFFu)          /* fm1-dock: no note at key down: none to end; else the one played */
+                continue;
+            note = key_held[k];
             if (!sq.running)
                 post(EV_NOTE_OFF, (uint32_t)note, 0);   /* (in the editor too: the note heard ends) */
             midi_note_out(note, 0);

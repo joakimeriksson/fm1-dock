@@ -989,7 +989,8 @@ static void app_loop(void)
                 continue;
             }
             { uint32_t vel = live ? (uint32_t)(set.key_topvel ? set.key_topvel : 1u) : 100u;
-              held[k] = (uint8_t)(base + k); note_on(held[k], vel); midi_send(0x90, held[k], vel); }
+              held[k] = (uint8_t)hb_key_note(H, base + k, k, vel);   /* (fm1-dock: TRANSPOSE, PLAY; 255 none) */
+              if (held[k] != 255u) { note_on(held[k], vel); midi_send(0x90, held[k], vel); } }
         }
         if (up >> k & 1u && held[k] != 255u) { note_off(held[k]); midi_send(0x80, held[k], 0); }
     }
@@ -1000,7 +1001,9 @@ static void app_loop(void)
             if (!live || k >= 27u) continue;
             if (e.type == EV_ON) {
                 if (home_held) { held[k] = 255; continue; }   /* a tone button: the switch path took it */
-                held[k] = (uint8_t)(base + k); note_on(held[k], e.vel ? e.vel : 1u); midi_send(0x90, held[k], e.vel ? e.vel : 1u); last_vel = e.vel; last_key = (uint8_t)k;
+                held[k] = (uint8_t)hb_key_note(H, base + k, k, e.vel ? e.vel : 1u);   /* (fm1-dock: as above) */
+                if (held[k] == 255u) continue;
+                note_on(held[k], e.vel ? e.vel : 1u); midi_send(0x90, held[k], e.vel ? e.vel : 1u); last_vel = e.vel; last_key = (uint8_t)k;
                 if (page == PG_KEYS || page == PG_KEYS2) { char m[20] = "K   V    R    "; uint32_t r = sn_key[k].dland; m[1] = (char)('0' + k / 10u); m[2] = (char)('0' + k % 10u); m[5] = (char)('0' + e.vel / 100u); m[6] = (char)('0' + e.vel / 10u % 10u); m[7] = (char)('0' + e.vel % 10u); m[10] = (char)('0' + r / 1000u); m[11] = (char)('0' + r / 100u % 10u); m[12] = (char)('0' + r / 10u % 10u); m[13] = (char)('0' + r % 10u); say(m); }
             } else if (e.type == EV_OFF && held[k] != 255u) { note_off(held[k]); midi_send(0x80, held[k], 0); key_at_sent[k] = 0; }
         }

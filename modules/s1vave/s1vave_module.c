@@ -19,6 +19,24 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); 
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
 
+static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its play layer's keys play
+                                                      one (keys_in) */
+{
+    note &= 127u;
+    if (vel) {
+        play_note(1, note, vel); midi_send(0x90, note, vel);
+        if (rec_keys()) rec_note(1, note, vel);
+        pen_add(note);
+        entry_note(1, note, vel);
+    } else {
+        play_note(0, note, 0); midi_send(0x80, note, 0);
+        if (rec_keys()) rec_note(0, note, 0);
+        if (notes_down) notes_down--;
+        entry_note(0, note, 0);
+    }
+    if (notes_shown()) dirty_steps = dirty_page = 1;
+}
+
 static void draw(uint32_t full)
 {
     if (full) {                                 /* (back from the module list: the screen and the LEDs again) */
@@ -35,10 +53,11 @@ static int init(const hb_host_t *h)
     H = h;
     app_init();
     obv_leds_resend();
+    hb_play_entry(H, key_play);
     H->log("s1vave: S1Vave " APP_VER);
     return 0;
 }
 
 static void release(void) { ctl_panic = 1; }    /* (its voices off) */
 
-HB_DESC = {HB_ABI, "S1VAVE", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+HB_DESC = {HB_ABI, "S1VAVE", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};

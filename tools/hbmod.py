@@ -14,6 +14,8 @@ directory: DUB-1's engine -O2, its UI -Os, as DUB-1 builds them), `cxxflags =` (
 elsewhere (relative to the directory),
 `includes =` directories for -I (relative to the directory; a module may live outside fm1-dock's tree, as
 FM-1 SID's fm1-dock/ does in its own repository),
+`parts = DIR:CH ...` for a pack (modules/lib/pack.c: modules/band's `ensemble:1 arp2600:2 minipops:10`, each part
+built from its own module.cfg),
 `libs =` toolchain libraries (`m c` for libm and libc), `kind = probe` for a probe (hb_module.h,
 "Probes": probes/probe.ld, flag HB_F_PROBE; a single .c file is a probe by itself). Every module also gets
 modules/lib/hb_lib.c (memcpy, memset, ...) and the toolchain's compiler_rt (division, 64-bit and
@@ -53,6 +55,15 @@ MOD_RT, MOD_RT_SIZE = 0x01C04000, 0x4000
 PROBE_RAM, PROBE_RAM_SIZE, PROBE_FILE = 0x01C60000, 0x14000, 0x30000
 HB_F_PROBE = 0x100
 HB_F_FX = 0x800                                 # an effect (hb_module.h "Effects"): kind = effect, modules/fx.ld
+HB_F_BLE = 0x2000                               # BLUETOOTH (hb_module.h "BLUETOOTH"): kind = ble, modules/ble.ld
+BLE_RAM, BLE_RAM_SIZE, BLE_RT, BLE_RT_SIZE = 0x01C18000, 0x2000, 0x01C03F00, 0x100
+HB_F_MIRROR = 0x4000                            # BIG SCREEN (hb_module.h "BIG SCREEN"): kind = mirror, modules/mirror.ld
+MI_RAM, MI_RAM_SIZE = 0x01C17800, 0x800
+HB_F_STAGE = 0x8000                             # an input stage (hb_module.h "Input stages"): kind = stage, modules/stage.ld
+ST_RAM, ST_RAM_SIZE = 0x01C17400, 0x400
+HB_F_ALONG = 0x10000                            # its RAM can move (a third link, RAM_DELTA apart): it may run beside the
+ALONG_RAM, ALONG_RAM_SIZE = 0x01C2B400, 0x4C00  # synth, in the small-module area (reserved: its RAM's page << 16 | the count
+RAM_DELTA = 0x1100                              # of RAM relocations, listed after the flash ones). HBMOD_ALONG=1 to build it
 HB_F_PACK = 0x1000                              # a data pack (hb_module.h "Data packs"): data only, found by name
 PACK_MAX = MOD_RAM_SIZE                         # a .dock is received into the module RAM: a pack's file up to 272 KiB
 FX_RAM, FX_RAM_SIZE = 0x01C1A000, 0x6000
@@ -67,13 +78,23 @@ def image_offset(n_relocs):
     return (HDR.size + 4 * n_relocs + 255) & ~255
 
 
+def n_ram(h):
+    return h["reserved"] & 0xFFFF if h["flags"] & HB_F_ALONG else 0
+
+
+def ram_base(h):
+    return 0x01C00000 + ((h["reserved"] >> 16) << 8) if h["flags"] & HB_F_ALONG else MOD_RAM
+
+
 def parse(blob):
+    """header, relocations (flash ones, then RAM ones for HB_F_ALONG: n_ram(h) of them), image"""
     h = dict(zip(FIELDS, HDR.unpack_from(blob)))
     h["name"] = h["name"].split(b"\0")[0].decode()
     if h["magic"] != HB_MAGIC:
         raise ValueError("not a fm1-dock module (magic)")
-    io = image_offset(h["n_relocs"])
-    relocs = list(struct.unpack_from(f"<{h['n_relocs']}I", blob, HDR.size))
+    nr = h["n_relocs"] + n_ram(h)
+    io = image_offset(nr)
+    relocs = list(struct.unpack_from(f"<{nr}I", blob, HDR.size))
     size = h["code_size"] + h["data_size"] + h["rt_size"]
     image = blob[io:io + size]
     if len(image) != size:
@@ -95,20 +116,34 @@ def pack(h, relocs, image):
     return body + b"\xff" * (image_offset(len(relocs)) - len(body)) + image
 
 
+def move_ram(blob, ram):
+    """an HB_F_ALONG module with its RAM (.data, .bss) at `ram` instead"""
+    h, relocs, image = parse(blob)
+    if not h["flags"] & HB_F_ALONG or ram & 0xFF or not 0x01C00000 <= ram < 0x01C80000:
+        raise ValueError("its RAM cannot move there")
+    d = (ram - ram_base(h)) & 0xFFFFFFFF
+    img = bytearray(image)
+    for o in relocs[h["n_relocs"]:]:
+        (w,) = struct.unpack_from("<I", img, o)
+        struct.pack_into("<I", img, o, (w + d) & 0xFFFFFFFF)
+    h["reserved"] = ((ram - 0x01C00000) >> 8) << 16 | n_ram(h)
+    return pack(h, relocs, bytes(img))
+
+
 def move(blob, at):
     """the module, its header at XIP address `at`, relocated to run there"""
     h, relocs, image = parse(blob)
     new_base = at + image_offset(len(relocs))
     d = (new_base - h["base"]) & 0xFFFFFFFF
     img = bytearray(image)
-    for o in relocs:
+    for o in relocs[:h["n_relocs"]]:
         (w,) = struct.unpack_from("<I", img, o)
         struct.pack_into("<I", img, o, (w + d) & 0xFFFFFFFF)
     h["base"] = new_base
     return pack(h, relocs, bytes(img))
 
 
-def find_relocs(a, b):
+def find_relocs(a, b, delta=DELTA):
     if len(a) != len(b):
         raise SystemExit(f"hbmod: the two links differ in size ({len(a)} / {len(b)}): the layout depends on the base")
     relocs, i = [], 0
@@ -119,9 +154,9 @@ def find_relocs(a, b):
         s = i - 1                                # DELTA's low byte is 0: the word starts a byte before
         wa = struct.unpack_from("<I", a, s)[0] if s >= 0 and s + 4 <= len(a) else None
         wb = struct.unpack_from("<I", b, s)[0] if wa is not None else None
-        if wa is None or (wb - wa) & 0xFFFFFFFF != DELTA:
+        if wa is None or (wb - wa) & 0xFFFFFFFF != delta:
             ctx = a[max(0, i - 8):i + 8].hex()
-            raise SystemExit(f"hbmod: image offset {i:#x} changes with the base, but not by {DELTA:#x} "
+            raise SystemExit(f"hbmod: image offset {i:#x} changes with the base, but not by {delta:#x} "
                              f"(an address split over instructions?): {ctx}")
         relocs.append(s)
         i = s + 4
@@ -152,10 +187,16 @@ def symbols(syms):
             if re.match(r"^[0-9a-f]{8} ", ln) and len(ln.split()) >= 3}
 
 
-def link(objs, out, base, libs=(), probe=False, fx=False):
-    ld = out / f"module_{base:08x}.ld"
-    ld.write_text((PROBES / "probe.ld" if probe else MODS / ("fx.ld" if fx else "module.ld")).read_text().replace("@BASE@", f"{base:#010x}"))
-    elf = out / f"module_{base:08x}.elf"
+def link(objs, out, base, libs=(), probe=False, fx=False, ble=False, mi=False, stg=False, ram=None):
+    tag = f"{base:08x}" + (f"_{ram:08x}" if ram else "")
+    ld = out / f"module_{tag}.ld"
+    text = (PROBES / "probe.ld" if probe else MODS / ("ble.ld" if ble else "mirror.ld" if mi else "stage.ld" if stg else "fx.ld" if fx else "module.ld")).read_text().replace("@BASE@", f"{base:#010x}")
+    if ram:                                     # (a module's RAM elsewhere: the third link, for HB_F_ALONG)
+        text = text.replace(f"ORIGIN = {MOD_RAM:#010X}".replace("0X", "0x"), f"ORIGIN = {ram:#010x}")
+        if f"ORIGIN = {ram:#010x}" not in text:
+            raise SystemExit("hbmod: module.ld's MRAM origin not found")
+    ld.write_text(text)
+    elf = out / f"module_{tag}.elf"
     tc_root = build.toolchain()
     paths = []
     for name in (*libs, "compiler_rt"):
@@ -166,7 +207,7 @@ def link(objs, out, base, libs=(), probe=False, fx=False):
         paths.append(f"/opt/jieli/{rel}" if build.use_docker() else str(tc_root / rel))
     build.tc("pi32v2/bin/ld", "--gc-sections", "-e", "hb_module", "-T", ld, *objs,
              "--start-group", *paths, "--end-group", "-o", elf)
-    names = [f"{s}.{base:08x}.bin" for s in ("text", "data", "rt")]
+    names = [f"{s}.{tag}.bin" for s in ("text", "data", "rt")]
     for n in names:
         (out / n).unlink(missing_ok=True)
     _, hdrs, syms = build.tc_all(
@@ -196,21 +237,74 @@ def link(objs, out, base, libs=(), probe=False, fx=False):
     return elf, bytes(img), sym, syms, sym["hb_module"] - base, [len(p) for p in parts]
 
 
+def inc_flag(p):
+    """-I's directory as the toolchain sees it: relative to SRC inside it (Docker mounts SRC at /work), else
+    absolute (a directory of another repository: HB_MOUNT mounts it at the same path)"""
+    p = Path(p).resolve()
+    return f"-I{p.relative_to(SRC) if p.is_relative_to(SRC) else p}"
+
+
+def pack_parts(d, cfg, out):
+    """A pack (module.cfg `parts = ensemble:1 arp2600:2 minipops:10`): each part is a module directory of modules/
+    and the MIDI channel it answers on. Its files build with its own module.cfg's flags, the one with its descriptor
+    (HB_DESC) with -DHB_PART=pack_<dir>, so the descriptor is a plain symbol; modules/lib/pack.c is the module, and
+    pack_parts.h (in the build directory) tells it the parts. Returns the files, their flags and the parts' libs."""
+    srcs, own, libs, rows, names = [], {}, [], [], []
+    for item in cfg["parts"].split():
+        pdir, _, ch = item.partition(":")
+        if not ch.isdigit() or not 1 <= int(ch) <= 16:
+            raise SystemExit(f"hbmod: {d.name}: parts: {item}? (a directory of modules/ and its channel 1..16)")
+        pd = (d / pdir).resolve() if (d / pdir).is_dir() else MODS / pdir
+        pc = read_cfg(pd)
+        if pc["kind"] != "module" or pc.get("parts"):
+            raise SystemExit(f"hbmod: {d.name}: part {pdir} is not a synth")
+        files = sorted([*pd.glob("*.c"), *pd.glob("*.cc")]) + [(pd / s).resolve() for s in pc["sources"].split()]
+        per = {(pd / k.split(None, 1)[1]).resolve(): v.split() for k, v in pc.items() if k.startswith("cflags ")}
+        base = [inc_flag(pd), *[inc_flag(pd / i) for i in pc["includes"].split()], *pc["cflags"].split()]
+        sym = "pack_" + re.sub(r"\W", "_", pd.name)
+        found = 0
+        for f in files:
+            fl = base + per.get(f, [])
+            if f.suffix == ".c" and re.search(r"^\s*HB_DESC\b", f.read_text(errors="replace"), re.M):
+                fl = fl + [f"-DHB_PART={sym}"]
+                found += 1
+            own[f] = fl
+        if found != 1:
+            raise SystemExit(f"hbmod: {d.name}: part {pdir} has {found} descriptors (HB_DESC)")
+        srcs += files
+        libs += pc["libs"].split()
+        rows.append(f"X({sym}, {int(ch) - 1})")
+        names.append(f"{pc['name']} {ch}")
+    if not 1 <= len(rows) <= 8:
+        raise SystemExit(f"hbmod: {d.name}: a pack has 1..8 parts")
+    hdr = (f"/* {d.name}/module.cfg (tools/hbmod.py): do not edit */\n#define PACK_NAME \"{cfg['name']}\"\n"
+           f"#define PACK_SAYS \"{cfg['name'].lower()}: {', '.join(names)}\"\n#define PACK_PARTS {' '.join(rows)}\n")
+    h = out / "pack_parts.h"
+    if not h.exists() or h.read_text() != hdr:
+        h.write_text(hdr)
+    pack_c = MODS / "lib" / "pack.c"
+    if not (d / "pack.c").exists():
+        srcs.append(pack_c)
+    return srcs, own, libs
+
+
 def build_module(d):
     d = Path(d).resolve()
     cfg = read_cfg(d)
     probe = cfg["kind"] == "probe"
     fx = cfg["kind"] == "effect"
-    if cfg["kind"] not in ("module", "probe", "effect"):
-        raise SystemExit(f"hbmod: {d.name}: kind = {cfg['kind']}? (module, effect or probe)")
+    ble = cfg["kind"] == "ble"
+    mi = cfg["kind"] == "mirror"
+    stg = cfg["kind"] == "stage"
+    if cfg["kind"] not in ("module", "probe", "effect", "ble", "mirror", "stage"):
+        raise SystemExit(f"hbmod: {d.name}: kind = {cfg['kind']}? (module, effect, ble, mirror, stage or probe)")
     outdir = SRC / "build" / "probes" if probe else OUTDIR
     out = outdir / (d.stem if d.is_file() else d.name)
     out.mkdir(parents=True, exist_ok=True)
     srcs = [d] if d.is_file() else sorted([*d.glob("*.c"), *d.glob("*.cc")])
     base_dir = d.parent if d.is_file() else d
     srcs = srcs + [(base_dir / s).resolve() for s in cfg["sources"].split()] + [MODS / "lib" / "hb_lib.c"]
-    inc_dir = base_dir.relative_to(SRC) if base_dir.is_relative_to(SRC) else base_dir
-    flags = [*CFLAGS, f"-I{inc_dir}", *[f"-I{(base_dir / i).resolve()}" for i in cfg["includes"].split()], "-Iprobes",
+    flags = [*CFLAGS, inc_flag(base_dir), *[inc_flag(base_dir / i) for i in cfg["includes"].split()], "-Iprobes",
              *cfg["cflags"].split()]
     if cfg["libs"].split():                     # libc / libm: their headers too
         inc = "/opt/jieli/pi32v2/include" if build.use_docker() else str(build.toolchain() / "pi32v2/include")
@@ -230,11 +324,18 @@ def build_module(d):
     for f in own:
         if f not in srcs:
             raise SystemExit(f"hbmod: module.cfg: cflags for {f}, not one of the module's files")
+    libs = cfg["libs"].split()
+    if cfg.get("parts"):                        # a pack: its parts' files, each with its part's own flags
+        psrcs, pown, plibs = pack_parts(d, cfg, out)
+        srcs += psrcs
+        objs += [out / (oname(s) + ".o") for s in psrcs]
+        own.update(pown)
+        libs += [x for x in plibs if x not in libs]
+        flags += [inc_flag(out)]                     # (pack_parts.h)
     build.tc_all(*[("cxx", *flags, *cfg["cxxflags"].split(), *own.get(s, []), "-c", s, "-o", o) if s.suffix == ".cc"
                    else ("cc", *flags, *own.get(s, []), "-c", s, "-o", o) for s, o in zip(srcs, objs)])
-    libs = cfg["libs"].split()
-    elf_a, img_a, sym, syms, desc, (code, data, rt) = link(objs, out, BASE_A, libs, probe, fx)
-    _, img_b, _, _, desc_b, _ = link(objs, out, BASE_B, libs, probe, fx)
+    elf_a, img_a, sym, syms, desc, (code, data, rt) = link(objs, out, BASE_A, libs, probe, fx, ble, mi, stg)
+    _, img_b, _, _, desc_b, _ = link(objs, out, BASE_B, libs, probe, fx, ble, mi, stg)
     if any(n in sym for n in ("__init_array_start", "__ctors_start")) or ".init_array" in build.tc(
             "common/bin/objdump", "-h", elf_a):
         raise SystemExit("hbmod: static constructors (.init_array): a module has nobody to run them; "
@@ -243,20 +344,21 @@ def build_module(d):
     errors = []
     if desc != 0 or desc_b != 0:
         errors.append(f"the descriptor is at {desc:#x}, not at the start of the image")
-    ram, ram_size = (PROBE_RAM, PROBE_RAM_SIZE) if probe else (FX_RAM, FX_RAM_SIZE) if fx else (MOD_RAM, MOD_RAM_SIZE)
-    if fx and rt:
-        errors.append("an effect has no .ram_text")
+    ram, ram_size = (PROBE_RAM, PROBE_RAM_SIZE) if probe else (FX_RAM, FX_RAM_SIZE) if fx else \
+        (BLE_RAM, BLE_RAM_SIZE) if ble else (MI_RAM, MI_RAM_SIZE) if mi else (ST_RAM, ST_RAM_SIZE) if stg else (MOD_RAM, MOD_RAM_SIZE)
+    if (fx or mi or stg) and rt:
+        errors.append(f"{'an effect' if fx else 'BIG SCREEN' if mi else 'an input stage'} has no .ram_text")
     if sym["_hb_data_start"] != ram:
         errors.append(".data does not start the module RAM")
-    if sym["_hb_rt_start"] != MOD_RT:
+    if sym["_hb_rt_start"] != (BLE_RT if ble else MOD_RT):
         errors.append(".ram_text does not start the module RAM text")
     ram_end = sym["_hb_bss_end"]
     if ram_end - ram > ram_size:
         errors.append(f"RAM {ram_end - ram} B > {ram_size}")
     if probe and image_offset(len(relocs)) + len(img_a) > PROBE_FILE:
         errors.append(f"a probe's file may be {PROBE_FILE} B")
-    if rt > MOD_RT_SIZE:
-        errors.append(f".ram_text {rt} B > {MOD_RT_SIZE}")
+    if rt > (BLE_RT_SIZE if ble else MOD_RT_SIZE):
+        errors.append(f".ram_text {rt} B > {BLE_RT_SIZE if ble else MOD_RT_SIZE}")
     dis = build.tc("common/bin/objdump", "-d", elf_a)
     (out / "module.dis").write_text(dis)
     (out / "module.syms").write_text(syms)      # (its statics' addresses in the module RAM: tests read a RAM dump)
@@ -270,15 +372,28 @@ def build_module(d):
         print(f"  FAIL  {d.name}: {e}")
     if errors:
         raise SystemExit("hbmod: checks failed")
-    # (RAM addresses are fixed, HB_MOD_RAM: only flash addresses are relocated, in .data's image too)
-    h = {"magic": HB_MAGIC, "abi": HB_ABI, "flags": HB_F_PROBE if probe else HB_F_FX if fx else 0, "name": cfg["name"],
+    # (RAM addresses are fixed, HB_MOD_RAM: only flash addresses are relocated, in .data's image too; but a small
+    # module's RAM may move as well, HB_F_ALONG: linked a third time with its RAM RAM_DELTA up, the words that differ)
+    ram_relocs, along = [], False
+    import os
+    if os.environ.get("HBMOD_ALONG") == "1" and cfg["kind"] == "module" and not rt and ram_end - ram <= ALONG_RAM_SIZE:
+        _, img_c, _, _, _, _ = link(objs, out, BASE_A, libs, ram=MOD_RAM + RAM_DELTA)
+        ram_relocs = find_relocs(img_a, img_c, RAM_DELTA)
+        if set(ram_relocs) & set(relocs):
+            raise SystemExit("hbmod: a word moves with both the flash and the RAM")
+        along = True
+    h = {"magic": HB_MAGIC, "abi": HB_ABI, "flags": HB_F_PROBE if probe else HB_F_FX if fx else HB_F_BLE if ble else HB_F_MIRROR if mi else HB_F_STAGE if stg else 0, "name": cfg["name"],
          "version": int(cfg["version"]), "code_size": code, "data_size": data, "bss_size": ram_end - ram - data,
          "rt_size": rt, "worst_cycles": 0, "desc": desc, "base": BASE_A, "n_relocs": len(relocs), "reserved": 0, "crc": 0}
-    blob = pack(h, relocs, img_a)
+    if along:
+        h["flags"] |= HB_F_ALONG
+        h["reserved"] = ((MOD_RAM - 0x01C00000) >> 8) << 16 | len(ram_relocs)
+    blob = pack(h, relocs + ram_relocs, img_a)
     path = outdir / f"{out.name}.dock"
     path.write_bytes(blob)
     print(f"{cfg['kind']} {cfg['name']:<10} {path.relative_to(SRC)}: code {code} B, data {data} B, bss {h['bss_size']} B, "
-          f"ram_text {rt} B, {len(relocs)} relocs, crc {h['crc']:08x}")
+          f"ram_text {rt} B, {len(relocs)} relocs" + (f", {len(ram_relocs)} RAM relocs (ALONG)" if along else "")
+          + f", crc {h['crc']:08x}")
     return path
 
 

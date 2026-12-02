@@ -302,6 +302,9 @@ static void fp_keys(void)
                     fp.pad_keys |= bit, pad_press(fp_pad_of(k));
             } else {
                 int32_t n = clamp(FP_NOTE0 + (int32_t)k + 12 * ui.oct, 0, 127);
+                n = (int32_t)hb_key_note(H, (uint32_t)n, k, v37_key_vel(k));   /* fm1-dock: TRANSPOSE, PLAY (take.py) */
+                if (n == (int32_t)HB_NO_NOTE)
+                    continue;
                 fp.note[k] = (uint8_t)n;
                 fp.note_keys |= bit;
                 ev_push(EV_ON, (uint32_t)n, v37_key_vel(k));   /* fm1-dock */

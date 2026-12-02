@@ -169,6 +169,11 @@ static float *cur_p(void) { return proj.p[proj.character]; }
 
 /* --------------------------------------------------------------------------- playing */
 static int note_of(uint32_t key) { return 53 + 12 * ((int)proj.octave - 2) + (int)key; }
+/* fm1-dock (take.py): what each slot of the stack plays. A key's is the note the host gave it at its key down
+ * (hb_key_note: TRANSPOSE, PLAY's scale lock; HB_NO_NOTE: none, the key plays nothing), kept whatever the octave
+ * does while it is held; after the keys, MK_PLAY slots for the host's own notes (PLAY's arpeggio and sequence) */
+#define MK_PLAY 16u
+static uint8_t mk_note[NKEYS + MK_PLAY] = {[0 ... NKEYS + MK_PLAY - 1u] = HB_NO_NOTE};
 
 static void sing_on(int n, uint32_t vel)
 {
@@ -196,9 +201,9 @@ static void stack_remove(uint32_t key)
     ui.nstack = (uint8_t)j;
 }
 
-static void key_down(uint32_t key, uint32_t vel)
+static void key_on(uint32_t key, int n, uint32_t vel)   /* fm1-dock: slot key plays note n (key_down, take.py) */
 {
-    int n = note_of(key);
+    mk_note[key] = (uint8_t)n;
     stack_remove(key);
     if (ui.nstack < NKEYS)
         ui.stack[ui.nstack++] = (uint8_t)key;
@@ -209,12 +214,19 @@ static void key_down(uint32_t key, uint32_t vel)
     }
     sing_on(n, vel);
 }
+static void key_down(uint32_t key, uint32_t vel)
+{
+    int n = (int)hb_key_note(H, (uint32_t)note_of(key), key, vel);   /* fm1-dock: TRANSPOSE, PLAY (take.py) */
+    mk_note[key] = HB_NO_NOTE;
+    if (n != (int)HB_NO_NOTE)
+        key_on(key, n, vel);
+}
 
 static int key_held_note(int n)       /* a key held now plays note n */
 {
     uint32_t k;
     for (k = 0; k < ui.nstack; k++)
-        if (note_of(ui.stack[k]) == n)
+        if (mk_note[ui.stack[k]] == n)   /* fm1-dock: what it got at key down (take.py) */
             return 1;
     return 0;
 }
@@ -231,6 +243,8 @@ static void release_strays(void)
 
 static void key_up(uint32_t key)
 {
+    if (mk_note[key] == HB_NO_NOTE)    /* fm1-dock: its key down played nothing (take.py) */
+        return;
     stack_remove(key);
     release_strays();                  /* HOLD keeps its one note, the latched one */
 }
@@ -239,7 +253,7 @@ static void set_hold(int on)
 {
     ui.hold = (uint8_t)on;
     if (on) {
-        ui.hold_note = ui.nstack ? (int16_t)note_of(ui.stack[ui.nstack - 1u]) : -1;
+        ui.hold_note = ui.nstack ? (int16_t)mk_note[ui.stack[ui.nstack - 1u]] : -1;   /* fm1-dock (take.py) */
         say_as("HOLD", "HOLD ON", ANN_NOW);
     } else {
         ui.hold_note = -1;
@@ -316,7 +330,7 @@ static void pressure(void)
         if (i == top)
             pv = p;
         if (p != at_sent[i]) {
-            int n = note_of(i);
+            int n = mk_note[i];        /* fm1-dock: the note its key down got, HB_NO_NOTE: none (take.py) */
             at_sent[i] = p;
             if (n >= 0 && n <= 127)
                 plat_midi3(0xA0, (uint32_t)n, p);

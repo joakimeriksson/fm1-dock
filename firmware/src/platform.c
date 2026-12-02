@@ -331,10 +331,18 @@ static void platform_poll(void)
     ota_service();
     if (usb.ota_req) {
         usb.ota_req = 0;
+#ifdef LCD_MIRROR
+        lcd_mi = 0;                             /* (BIG SCREEN: nothing of it between the updater's frames) */
+#endif
+        lcd_yield = 0;
         if (flash_ok)
             ota_session();                      /* returns only if nothing was committed */
     }
     if (usb.uboot_req) {
+#ifdef LCD_MIRROR
+        lcd_mi = 0;
+#endif
+        lcd_yield = 0;
         fm1_audio_stop();
         lcd_fill(0, 0, 240, 240, C_BLACK);
         draw_text_box(0, 110, 240, &FONT_S, "UBOOT (USB)", C_WHITE, 1);
@@ -371,6 +379,10 @@ static void fm1_fault(const fm1_crash_t *c)
     uint32_t i, t0, v[3] = {c->vec, c->pc, c->rets};
     fm1_cpu1_hold();                            /* the second core first: it may be in the module that crashed */
     fm1_audio_stop();
+#ifdef LCD_MIRROR
+    lcd_mi = 0;                                 /* (BIG SCREEN: not from here; it may be what crashed) */
+#endif
+    lcd_yield = 0;                              /* (nor PLAY's tick) */
 #ifdef APP_FAULT_HOOK
     APP_FAULT_HOOK(c);
 #endif

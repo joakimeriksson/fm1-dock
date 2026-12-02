@@ -5,7 +5,8 @@ setBfree's tapering, leakage, programs and controllers, the scanner, percussion,
 app unchanged, but for one split: dinghy.c's app_main becomes app_init(), the body of its forever loop app_loop()
 (a do { } while (0), so a `continue` is still "the next pass"), its loop-wide variables file-level statics; and for a
 module's RAM: the delay lines' ORGAN_POOL and gfx.c's .pool in .bss (a module's RAM is one region, cleared by the
-host). The battery in the corner goes: a module has no battery reading (the screen's corner stays black). Its
+host). The battery in the corner goes: a module has no battery reading (the screen's corner stays black). For
+fm1-dock's PLAY (hb_module.h "Keys and notes"), a key asks the host for its note (hb_key_note). Its
 `#include "platform.c"` finds b3/platform.c: fm1-dock's (b3_platform.inc copied in, see there). Run it again on a new
 B3 ORGAN:
     modules/b3/take.py ~/src/setBfree-fm1        (B3 ORGAN v0.2, 7014954)"""
@@ -68,6 +69,10 @@ sub('''        {
             if (bs != drawn_batt) { drawn_batt = bs; draw_battery(bs); }
         }
 ''', '''        (void)draw_battery;                     /* fm1-dock: no battery reading in a module */
+''')
+# a key's note asked of the host (hb_key_note: TRANSPOSE, PLAY; HB_NO_NOTE, 255, is past NK: the key plays nothing)
+sub('''                int32_t key = (int32_t)(53 + 12 * oct + (int32_t)k) - (int32_t)NOTE0;
+''', '''                int32_t key = (int32_t)hb_key_note(H, (uint32_t)(53 + 12 * oct + (int32_t)k), k, 100u) - (int32_t)NOTE0;   /* (fm1-dock: TRANSPOSE, PLAY; HB_NO_NOTE is past NK) */
 ''')
 assert s.rstrip().endswith("    }\n}"), s[-40:]
 s = s.rstrip()[:-len("    }\n}")] + "    } while (0);\n}\n"

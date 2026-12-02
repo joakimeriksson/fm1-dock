@@ -19,6 +19,17 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); 
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
 
+static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
+{
+    if (vel) {
+        if (g_synth.midi_local) fm106_key_on(&g_synth, note, vel);
+        midi_send(0x90u | ((g_synth.midi_out_ch - 1u) & 0x0Fu), note, vel);
+    } else {
+        if (g_synth.midi_local) fm106_key_off(&g_synth, note);
+        midi_send(0x80u | ((g_synth.midi_out_ch - 1u) & 0x0Fu), note, 0);
+    }
+}
+
 static void draw(uint32_t full)
 {
     if (full) {                                 /* (back from the module list: the screen and the LEDs again) */
@@ -35,10 +46,11 @@ static int init(const hb_host_t *h)
     audio_worker_online = HB_HOST_HAS(H, c1_wait);
     fm106_app_init();
     fm106_leds_resend();
+    hb_play_entry(H, key_play);
     H->log("fm106: FM-106 " APP_VER);
     return 0;
 }
 
 static void release(void) { fm106_all_notes_off(&g_synth); }   /* (the host has stopped its render) */
 
-HB_DESC = {HB_ABI, "FM-106", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+HB_DESC = {HB_ABI, "FM-106", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};

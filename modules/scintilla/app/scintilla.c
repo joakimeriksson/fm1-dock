@@ -720,6 +720,9 @@ static void draw_prm(uint32_t col, const prm_t *p, int32_t v)   /* HOME: one kno
 #ifndef KEY_BASE
 #define KEY_BASE(n) ((void)0)
 #endif
+#ifndef KEY_NOTE
+#define KEY_NOTE(n, k, vel) (n)                 /* the note key k plays (fm1-dock: TRANSPOSE, PLAY; 255 none) */
+#endif
 #ifndef KNOB_FIRST
 #define KNOB_FIRST 1u                           /* the number on the panel of KNOB1: K1 (an SMK-37's K5: sc_harbor.h) */
 #endif
@@ -871,7 +874,7 @@ static void aftertouch(uint32_t keys)
     t_press = fm1_ms;
     keys_pressure(keys);
     for (k = 0; k < 27u; k++)                   /* the keys' pressure out, as poly pressure */
-        if (set.at_on && keys >> k & 1u && key_press[k] != press_sent[k]) {
+        if (set.at_on && keys >> k & 1u && held[k] != 255u && key_press[k] != press_sent[k]) {
             press_sent[k] = key_press[k];
             midi_send(0xA0, held[k], key_press[k]);
         }
@@ -945,12 +948,13 @@ static void app_loop(void)
     prev = keys;
     for (k = 0; k < 27u; k++) {             /* a key stops the note it started (the octave may change meanwhile) */
         if (down >> k & 1u) {
-            held[k] = (uint8_t)(base + k);
+            held[k] = (uint8_t)KEY_NOTE(base + k, k, set.vel_on ? key_vel[k] : 100u);
+            if (held[k] == 255u) continue;
             key_press[k] = press_sent[k] = 0;
             note_on(held[k], set.vel_on ? key_vel[k] : 100u);
             midi_send(0x90, held[k], set.vel_on ? key_vel[k] : 100u);
         }
-        if (up >> k & 1u) { note_off(held[k]); midi_send(0x80, held[k], 0); key_press[k] = 0; }
+        if (up >> k & 1u && held[k] != 255u) { note_off(held[k]); midi_send(0x80, held[k], 0); key_press[k] = 0; }
     }
 
     b = fm1_input_edges(&rel);
