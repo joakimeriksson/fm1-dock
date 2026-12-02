@@ -12,10 +12,13 @@
  *   the screen    the part in front draws it and gets the knobs and buttons; the others run with a host whose
  *                 drawing, LEDs and settings do nothing (each starts from its defaults)
  *   the sound     every part renders into the block (each adds into it), at its level (MIX: KNOB1..4 the parts'
- *                 levels, 0..100 %, SELECT the next four; the pack's settings, kept apart from the song)
+ *                 levels, 0..100 %, SELECT the next four; SEQ: the part last turned keeps its own sequencer with
+ *                 the tracker, or leaves it off for the tracker to play; the pack's settings, apart from the song)
  *
- * The tracker (its page, after the parts): a track for each of the first four parts, 8 patterns of up to 16
- * rows, a song of up to 16 patterns in order. A cell is a note (or a chord of up to 3, OFF, or nothing: the note
+ * The tracker (its page, after the parts): a track for each of the first four parts, 16 patterns of up to 16
+ * rows, a song of up to 128 patterns in order (4 minutes at 123 BPM). The song may carry words: up to 24 lines
+ * of text that the pack hands at its start to one part (w_part) by that part's data(): 'w' (all cleared), then
+ * 'W' [index] [text, NUL-terminated] each (VOCODER's song words, its CC 75 64..87). A cell is a note (or a chord of up to 3, OFF, or nothing: the note
  * before goes on), its velocity, and a CC or a program change to the track's part (FX). It plays in the audio interrupt, a row at a time,
  * on a 32-frame grid (0.7 ms); MIDI clock (any input), while it comes, paces it instead (6 a row), start and stop
  * too. What it plays also goes out over MIDI, on the part's channel. Its song is the pack's bank (SAVE).
@@ -134,22 +137,28 @@ static void give(uint32_t how, uint32_t st, uint32_t d1, uint32_t d2)   /* (to t
 
 /* ---- the tracker's song (the pack's bank) */
 #define T_ROWS 16u
-#define T_PATS 8u
-#define T_ORDER 16u
+#define T_PATS 16u
+#define T_ORDER 128u
+#define T_WORDS 24u
+#define T_WLEN 48u
 #define T_TR (N_PART < 4u ? N_PART : 4u)
 #define T_NOTES 3u
 #define T_OFF 0xFFu
-#define SONG_MAGIC 0x31534B50u                  /* "PKS1" */
+#define SONG_MAGIC 0x32534B50u                  /* "PKS2" (a "PKS1" song, 8 patterns and 16 places, is taken too) */
+#define SONG1_MAGIC 0x31534B50u
 typedef struct { uint8_t n[T_NOTES], vel, fxc, fxv; } cell_t;   /* n[0] 0: nothing, T_OFF: OFF; fxc 0: no FX,
                                                  * 1..127 that CC, T_PC a program change (fxv the program) */
 #define T_PC 128u
 typedef struct {
     uint32_t magic;
-    uint8_t bpm, n_order, spare[2];
+    uint8_t bpm, n_order, w_part, n_words;      /* w_part: the part the words go to, 0xFF none */
     uint8_t len[T_PATS], order[T_ORDER];
     cell_t c[T_PATS][T_ROWS][4];
-} song_t;                                       /* 32 + 8 x 16 x 4 x 6 = 3104 bytes */
+    char words[T_WORDS][T_WLEN];                /* NUL-padded; the first n_words of them */
+} song_t;                                       /* 8 + 16 + 128 + 16 x 16 x 4 x 6 + 24 x 48 = 7448 bytes, at:
+                                                 * len 8, order 24, c 152, words 6296 */
 static song_t S;
+typedef char song_size_ok[sizeof(song_t) == 7448u ? 1 : -1];   /* (the layout tools/song.py writes) */
 
 /* playing (the audio interrupt's; the main loop asks by t_req) */
 #define CLK_UNIT (44100u * 60u / 6u)            /* a clock, six a row: when acc reaches it (acc += frames x BPM x 4) */
@@ -218,11 +227,19 @@ static void row_fire(void)
         t_next = 0xFF;
     }
 }
-static void rt_parts(uint32_t st)                /* clock and transport to the parts that keep time by them */
+/* the parts' levels and sequencers (the mix page; the pack's own settings, not the song's) */
+#define LV_MAGIC 0x324D4B50u                    /* "PKM2" */
+static struct { uint32_t magic; uint8_t lvl[8]; uint8_t own, spare[3]; } lv;   /* own: bit i, part i's own sequencer
+                                                 * starts and stops with the tracker (else stays off: the tracker
+                                                 * plays the part) */
+static volatile uint32_t rt_stop;               /* parts whose sequencer the mix page switched off: FC, by render */
+static void rt_parts(uint32_t st)                /* clock and transport to the parts that keep time by them (start,
+                                                 * continue, stop: those whose own sequencer goes with the tracker) */
 {
     uint32_t i;
     for (i = 0; i < N_PART; i++)
-        if ((on_mask >> i & 1u) && (PART[i].m->flags & HB_F_MIDI_RT) && PART[i].m->midi)
+        if ((on_mask >> i & 1u) && (PART[i].m->flags & HB_F_MIDI_RT) && PART[i].m->midi &&
+            (st == 0xF8u || (lv.own >> i & 1u)))
             PART[i].m->midi(st, 0, 0);
 }
 static void t_start(uint32_t song, uint32_t pat)
@@ -271,10 +288,8 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
     q_put(Q_MIDI, st, d1, d2);
 }
 
-/* the parts' levels (the mix page; the pack's own settings, not the song's): 0..100 %, a square law (100: as the
- * part makes it, rendered straight into the block; 0: rendered all the same, its time kept, and not heard) */
-#define LV_MAGIC 0x314D4B50u                    /* "PKM1" */
-static struct { uint32_t magic; uint8_t lvl[8]; } lv;
+/* a part's level: 0..100 %, a square law (100: as the part makes it, rendered straight into the block; 0: rendered
+ * all the same, its time kept, and not heard) */
 static int32_t pbuf[2u * 256u];                 /* (a part below 100 %: rendered here first) */
 static void render_part(uint32_t i, int32_t *out, uint32_t k)
 {
@@ -298,6 +313,12 @@ static void render(int32_t *out, uint32_t n)
         BARRIER();
         give(q[r % QN].how, q[r % QN].st, q[r % QN].d1, q[r % QN].d2);
         q_r = r + 1u;
+    }
+    if (rt_stop) {                              /* (switched to the tracker on the mix page: its own one stops) */
+        uint32_t m = rt_stop;
+        rt_stop = 0;
+        for (i = 0; i < N_PART; i++)
+            if ((m >> i & 1u) && (on_mask >> i & 1u) && PART[i].m->midi) PART[i].m->midi(0xFCu, 0, 0);
     }
     if (t_req) {
         uint32_t req = t_req;
@@ -538,18 +559,18 @@ static void draw_row(uint32_t line, uint32_t row, uint32_t full)
     }
     H->cv_blit(0, 40 + 16 * (int32_t)line);
 }
-static void draw_song_row(uint32_t line, uint32_t full)
+static void draw_song_row(uint32_t line, uint32_t at, uint32_t full)   /* line: on the screen; at: the song's place */
 {
     char t[24], *o;
-    uint32_t h = 2166136261u, p = line < S.n_order ? S.order[line] : 0, play = t_run && t_song && t_opos == line;
-    if (line < S.n_order) h = mix(mix(mix(mix(mix(h, line + 1u), p), S.len[p]), play), line == o_pos);
+    uint32_t h = 2166136261u, p = at < S.n_order ? S.order[at] : 0, play = t_run && t_song && t_opos == at;
+    if (at < S.n_order) h = mix(mix(mix(mix(mix(h, at + 1u), p), S.len[p]), play), at == o_pos);
     if (!full && row_key[line] == h)
         return;
     row_key[line] = h;
     H->cv_begin(240, 16, play ? C_PLAY : C_BG);
-    if (line < S.n_order) {
-        if (line == o_pos) H->cv_rect(0, 0, 240, 16, C_HI);
-        num(t, line + 1u, 2);
+    if (at < S.n_order) {
+        if (at == o_pos) H->cv_rect(0, 0, 240, 16, C_HI);
+        num(t, at + 1u, 2);
         H->cv_text(4, 0, 0, t, C_DIM);
         o = put(t, "PATTERN ");
         o = num(o, p + 1u, 1);
@@ -589,7 +610,9 @@ static void t_draw(uint32_t full)
         H->cv_blit(0, 0);
     }
     if (song_view) {
-        for (i = 0; i < LINES; i++) draw_song_row(i, full);
+        first = o_pos < 5u ? 0u : o_pos - 5u;  /* (the place kept in view) */
+        if (first + LINES > S.n_order) first = S.n_order > LINES ? S.n_order - LINES : 0u;
+        for (i = 0; i < LINES; i++) draw_song_row(i, first + i, full);
     } else {
         first = e_row < 5u ? 0u : e_row - 5u;   /* (the cursor's row kept in view) */
         if (first + LINES > S.len[e_pat]) first = S.len[e_pat] > LINES ? S.len[e_pat] - LINES : 0u;
@@ -618,12 +641,24 @@ static void t_draw(uint32_t full)
 }
 
 /* ---- the mix page (after the tracker): KNOB1..4 the levels of four parts, SELECT the next four (more than four
- * parts); PLAY the tracker's. Kept two seconds after a change */
-static uint32_t m_off, lv_dirty, lv_t, m_key[4], m_top;
+ * parts); SEQ the sequencer of the part last turned (one with its own, kept by clock): OWN, it runs with the
+ * tracker, or TRACKER, it stays off and the tracker's notes play the part; PLAY the tracker's. Kept two seconds after
+ * a change */
+static uint32_t m_off, lv_dirty, lv_t, m_key[4], m_top, m_sel;
+static uint32_t has_seq(uint32_t p) { return p < N_PART && (PART[p].m->flags & HB_F_MIDI_RT) && PART[p].m->midi; }
 static void m_ui(uint32_t ev, int32_t arg)
 {
     uint32_t id = HB_EV_ID(ev), p;
     if (ev == (HB_EV_BTN_DOWN | HB_BTN_PLAY)) { t_ui(ev, arg); return; }
+    if (ev == (HB_EV_BTN_DOWN | HB_BTN_SEQ)) {  /* the part last turned: its own sequencer or the tracker */
+        if (has_seq(m_sel)) {
+            lv.own ^= (uint8_t)(1u << m_sel);
+            if (!(lv.own >> m_sel & 1u)) rt_stop |= 1u << m_sel;
+            lv_dirty = 1;
+            lv_t = H->ms();
+        }
+        return;
+    }
     if (HB_EV_KIND(ev) != HB_EV_ENC) return;
     if (id == HB_ENC_SELECT) {
         m_off = N_PART > 4u && arg > 0 ? 4u : 0u;
@@ -633,6 +668,7 @@ static void m_ui(uint32_t ev, int32_t arg)
     if (id < HB_ENC_KNOB1 || id > HB_ENC_KNOB4) return;
     p = m_off + id - HB_ENC_KNOB1;
     if (p >= N_PART) return;
+    m_sel = p;
     lv.lvl[p] = (uint8_t)clampi((int32_t)lv.lvl[p] + 2 * arg, 0, 100);
     lv_dirty = 1;
     lv_t = H->ms();
@@ -655,7 +691,7 @@ static void m_draw(uint32_t full)
     }
     for (r = 0; r < 4u; r++) {                  /* a part a row: its name, channel, level and knob */
         uint32_t p = m_off + r, l = p < N_PART ? lv.lvl[p] : 0u;
-        h = p < N_PART ? mix(mix(2166136261u, p + 1u), l) : 1u;
+        h = p < N_PART ? mix(mix(mix(mix(2166136261u, p + 1u), l), lv.own >> p & 1u), p == m_sel) : 1u;
         if (h == m_key[r]) continue;
         m_key[r] = h;
         H->cv_begin(240, 44, C_BG);
@@ -663,7 +699,9 @@ static void m_draw(uint32_t full)
             o = put(t, PART[p].m->name);
             o = put(o, "  CH ");
             num(o, PART[p].ch + 1u, 1);
-            H->cv_text(4, 2, 0, t, (on_mask >> p & 1u) ? 0xFFFFu : C_DIM);
+            H->cv_text(4, 2, 0, t, !(on_mask >> p & 1u) ? C_DIM : p == m_sel ? HB_RGB(255, 210, 80) : 0xFFFFu);
+            if (has_seq(p))
+                H->cv_text(120, 2, 0, lv.own >> p & 1u ? "SEQ OWN" : "SEQ TRACKER", lv.own >> p & 1u ? C_DIM : TCOL[p % 4u]);
             H->cv_text(196, 2, 0, KN[smk][r], C_DIM);
             H->cv_rect(4, 22, 180, 14, HB_RGB(40, 40, 48));
             H->cv_rect(4, 22, (int32_t)(180u * l / 100u), 14, TCOL[p % 4u]);
@@ -728,15 +766,20 @@ static void top(void)                           /* a part that leaves the top ro
     H->text(104, 4, 132, 0, PART[focus].m->name, 0xFFFFu, 0);
 }
 
-static void draw(uint32_t full)
+static void oq_flush(void)                      /* the tracker's notes out over MIDI (before, between and after
+                                                 * the drawing: a page drawn takes some ms) */
 {
-    uint32_t i, now = H->ms();
-    while (oq_r != oq_w) {                      /* the tracker's notes out over MIDI */
+    while (oq_r != oq_w) {
         uint32_t r = oq_r;
         BARRIER();
         H->midi_send(oq[r % OQ].st, oq[r % OQ].d1, oq[r % OQ].d2);
         oq_r = r + 1u;
     }
+}
+static void draw(uint32_t full)
+{
+    uint32_t i, now = H->ms();
+    oq_flush();
     if (banner_t && now - banner_t < BANNER_MS) {   /* (the front's name over its screen, a moment: then all of it) */
         if (refresh) {
             char t[8] = "";
@@ -767,12 +810,14 @@ static void draw(uint32_t full)
         PART[i].m->draw(i == focus ? full : 0u);
     }
     cur = N_PART;
+    oq_flush();
     if (focus == TRK)
         t_draw(full);
     else if (focus == MIXP)
         m_draw(full);
     else if (full && !(PART[focus].m->flags & HB_F_SCREEN))
         top();
+    oq_flush();
 }
 
 static void song_new(void)
@@ -783,7 +828,58 @@ static void song_new(void)
     S.magic = SONG_MAGIC;
     S.bpm = 120;
     S.n_order = 1;
+    S.w_part = 0xFFu;
     for (i = 0; i < T_PATS; i++) S.len[i] = T_ROWS;
+}
+
+/* the song from the bank: a "PKS2" one as it is, a "PKS1" one (3104 bytes: 8 patterns, 16 places) moved into
+ * place with the rest empty; else a new one */
+#define SONG1_SIZE (8u + 8u + 16u + 8u * T_ROWS * 4u * sizeof(cell_t))   /* magic bpm n_order spare[2], len, order, c */
+static void song_load(void)
+{
+    uint8_t *b = (uint8_t *)&S;
+    uint32_t i;
+    if (!HB_HOST_HAS(H, bank_load)) { song_new(); return; }
+    if (!H->bank_load(&S, sizeof S) && S.magic == SONG_MAGIC) {
+        if (S.n_words > T_WORDS) S.n_words = T_WORDS;
+    } else if (!H->bank_load(&S, SONG1_SIZE) && S.magic == SONG1_MAGIC) {
+        /* PKS1: magic bpm n_order spare[2] len[8] order[16] c[8] at 0, 4, 5, 6, 8, 16, 32 */
+        const uint32_t c_old = 32u, c_new = (uint32_t)((uint8_t *)S.c - b), n_c = 8u * sizeof S.c[0];
+        for (i = n_c; i--; ) b[c_new + i] = b[c_old + i];          /* (upwards, from the end) */
+        for (i = 16u; i--; ) S.order[i] = b[16u + i];
+        for (i = 16u; i < T_ORDER; i++) S.order[i] = 0;
+        for (i = 8u; i < T_PATS; i++) S.len[i] = T_ROWS;
+        for (i = c_new + n_c; i < sizeof S; i++) b[i] = 0;       /* (patterns 9-16, the words) */
+        S.magic = SONG_MAGIC;
+        S.w_part = 0xFFu;
+        S.n_words = 0;
+    } else {
+        song_new();
+        return;
+    }
+    if (S.bpm < 40u || S.bpm > 240u || !S.n_order || S.n_order > T_ORDER)
+        song_new();
+}
+
+/* the song's words to their part (by its data(), if it has one): all cleared, then each line */
+static void words_give(void)
+{
+    uint8_t m[2u + T_WLEN];
+    uint32_t i, k, p = S.w_part;
+    if (p >= N_PART || !(on_mask >> p & 1u) || !(PART[p].m->flags & HB_F_DATA) || !PART[p].m->data)
+        return;
+    cur = p;
+    m[0] = 'w';
+    PART[p].m->data(m, 1u);
+    for (i = 0; i < S.n_words; i++) {
+        const char *w = S.words[i];
+        if (!w[0]) continue;
+        m[0] = 'W'; m[1] = (uint8_t)i;
+        for (k = 0; k + 1u < T_WLEN && w[k]; k++) m[2u + k] = (uint8_t)w[k];
+        m[2u + k] = 0;
+        if (PART[p].m->data(m, 3u + k)) H->log("pack: a word not taken");
+    }
+    cur = N_PART;
 }
 
 static int init(const hb_host_t *h)
@@ -810,17 +906,19 @@ static int init(const hb_host_t *h)
     t_run = 0; t_req = REQ_NONE; t_lp = 0xFF; clk_age = 0xFF; in_irq = 0;
     for (i = 0; i < sizeof snd; i++) ((uint8_t *)snd)[i] = 0;
     e_pat = e_row = e_tr = 0; editing = song_view = 0; o_pos = 0; t_pat = 0;
-    if (!HB_HOST_HAS(H, bank_load) || H->bank_load(&S, sizeof S) || S.magic != SONG_MAGIC || S.bpm < 40u ||
-        S.bpm > 240u || !S.n_order || S.n_order > T_ORDER)
-        song_new();
+    song_load();
     for (i = 0; i < T_PATS; i++)                /* (whatever was kept, within its ranges) */
         if (!S.len[i] || S.len[i] > T_ROWS) S.len[i] = T_ROWS;
     for (i = 0; i < T_ORDER; i++)
         if (S.order[i] >= T_PATS) S.order[i] = 0;
-    if (H->load(&lv, sizeof lv) || lv.magic != LV_MAGIC) {   /* (the levels: all as the parts make them) */
+    if (H->load(&lv, sizeof lv) || lv.magic != LV_MAGIC) {   /* (the levels: all as the parts make them; their
+                                                 * own sequencers with the tracker) */
         lv.magic = LV_MAGIC;
         for (i = 0; i < 8u; i++) lv.lvl[i] = 100;
+        lv.own = 0xFFu;
     }
+    rt_stop = 0;
+    m_sel = 0;
     for (i = 0; i < 8u; i++) if (lv.lvl[i] > 100u) lv.lvl[i] = 100;
     lv_dirty = 0;
     m_off = 0;
@@ -836,6 +934,7 @@ static int init(const hb_host_t *h)
     cur = N_PART;
     if (!on_mask)
         return 1;
+    words_give();
     if (!(on_mask & 1u))
         for (focus = 0; !(on_mask >> focus & 1u); focus++) ;
     say_front();

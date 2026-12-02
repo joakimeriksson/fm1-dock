@@ -164,12 +164,13 @@ def case_tracker(p):
     want = {0: {(ENS, 53), (ENS, 57), (ENS, 60), (ARP, 57), (POPS, 60)}, 1: {(ARP, 60)}, 2: {(ARP, 62), (POPS, 62)}}
     loops = [{k - 16 * i: v for k, v in rows.items() if 16 * i <= k < 16 * (i + 1)} for i in range(2)]
     # MIDI out is only ever late (the main loop sends what a block played), so the grid is where the earliest notes
-    # put it; the first row may wait for the redraw PLAY starts (on the SMK-37 some 20 ms), the rest within 8 ms (a block, and the main loop drawing)
+    # put it; the first row may wait for the redraw PLAY starts (on the SMK-37 some 20 ms), the rest within 8 ms (a block, and the main loop drawing;
+    # on the SMK-37 a note now and then waits 8-10 ms for the host's loop, main as well: 12 there)
     off = [(t - t0) - 125 * round((t - t0) / 125) for t, c, n in got]
     base = min(off, default=0)
     first = [o - base for (t, c, n), o in zip(got, off) if t - t0 < 60]
     dev = sorted({o - base for (t, c, n), o in zip(got, off) if t - t0 >= 60})
-    exact = all(d <= 8 for d in dev) and all(d <= 25 for d in first)
+    exact = all(d <= (12 if p.b.name == "smk37" else 8) for d in dev) and all(d <= 25 for d in first)
     after = ons(mo, 9400)
     check("tracker", loops[0] == want and loops[1] == want and exact and not after and not hanging(mo),
           f"rows {sorted((k, sorted((c + 1, n) for c, n in v)) for k, v in rows.items())[:6]}...; the first row late by {sorted(set(first))}, the rest by "
