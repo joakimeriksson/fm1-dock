@@ -197,7 +197,7 @@ static void draw_seq(uint32_t full)
         H->fill(0, 146, 240, 94, C_BLACK);
         p = put_s(t, "STEP "); p = put_u(p, cursor + 1u); p = put_s(p, "  ");
         if (s->gate == ARP_REST || s->gate == ARP_END) put_s(p, GATE_NAME[s->gate]);
-        else { note_name(p, s->note); p += 3; while (*p) p++; *p++ = ' '; p = put_s(p, GATE_NAME[s->gate]); if (s->accent) put_s(p, " >"); }
+        else { note_name(p, s->note); while (*p) p++; *p++ = ' '; p = put_s(p, GATE_NAME[s->gate]); if (s->accent) put_s(p, " >"); }
         H->text(4, 150, 232, 0, t, C_WHITE, 0);
         p = put_s(t, "TEMPO "); put_u(p, set.s.tempo);
         H->text(4, 172, 120, 0, t, C_GREY, 0);
@@ -274,9 +274,12 @@ static void cycle(uint32_t a, uint32_t b, uint32_t c)   /* a button's pages, in 
 {
     page_to(set.page == a ? b : set.page == b && c ? c : a);
 }
+static uint8_t key_held[27] = {[0 ... 26] = HB_NO_NOTE};   /* the note each key got at key down (none: HB_NO_NOTE) */
 static void key_down(uint32_t k, int32_t vel)
 {
-    uint32_t note = 53u + k + 12u * set.oct;     /* F3 at oct 0 */
+    uint32_t note = hb_key_note(H, 53u + k + 12u * set.oct, k, vel > 0 ? (uint32_t)vel : 100u);   /* F3 at oct 0 (fm1-dock: TRANSPOSE, PLAY) */
+    if (k < 27u) key_held[k] = (uint8_t)note;
+    if (note == HB_NO_NOTE) return;
     if (rec && set.page == PG_SEQ && !running()) {
         arp_step_t *s = &set.s.step[cursor];
         s->note = (uint8_t)(note > 127u ? 127u : note);
@@ -286,7 +289,10 @@ static void key_down(uint32_t k, int32_t vel)
     }
     note_on(note, vel > 0 ? (uint32_t)vel : 100u);
 }
-static void key_up(uint32_t k) { note_off(53u + k + 12u * set.oct); }
+static void key_up(uint32_t k)                   /* what its key down played, whatever the octave is now */
+{
+    if (k < 27u && key_held[k] != HB_NO_NOTE) { note_off(key_held[k]); key_held[k] = HB_NO_NOTE; }
+}
 static void rec_step(uint32_t gate)              /* REC: a rest or a tie at the cursor, then on */
 {
     set.s.step[cursor].gate = (uint8_t)gate;
@@ -413,6 +419,10 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { (void)ch; if (vel) note_on(key, vel); else note_off(key); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | ch, num, val); }
 static void render(int32_t *out, uint32_t n) { arp_render(&box, out, n); }
+static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
+{
+    if (vel) note_on(note, vel); else note_off(note);
+}
 
 static int init(const hb_host_t *h)
 {
@@ -437,10 +447,11 @@ static int init(const hb_host_t *h)
     arp_set_patch(&box, &set.p);
     arp_set_seq(&box, &set.s);
     reverb_out();
+    hb_play_entry(H, key_play);
     H->log("arp2600: ARP 2600 and its 1601");
     dirty = 0;
     return 0;
 }
 static void release(void) { arp_run(&box, 0); arp_all_off(&box); }
 
-HB_DESC = {HB_ABI, "ARP 2600", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+HB_DESC = {HB_ABI, "ARP 2600", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
