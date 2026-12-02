@@ -8,14 +8,15 @@
  *                 channel), and so do PLAY's arpeggio (the part it was switched on in) and steps (each lane on its
  *                 part). They reach the parts in the audio interrupt, just before the parts render (a queue), where
  *                 the tracker's notes are given too: a part never gets a note in the middle of another
- *   SEL           (the SMK-37's SCALE) the next part in front; after the last, the tracker's page
+ *   SEL           (the SMK-37's SCALE) the next part in front; after the last, the tracker's page, then MIX
  *   the screen    the part in front draws it and gets the knobs and buttons; the others run with a host whose
  *                 drawing, LEDs and settings do nothing (each starts from its defaults)
- *   the sound     every part renders into the block (each adds into it)
+ *   the sound     every part renders into the block (each adds into it), at its level (MIX: KNOB1..4 the parts'
+ *                 levels, 0..100 %, SELECT the next four; the pack's settings, kept apart from the song)
  *
- * The tracker (its page, the last stop of SEL): a track for each of the first four parts, 8 patterns of up to 16
+ * The tracker (its page, after the parts): a track for each of the first four parts, 8 patterns of up to 16
  * rows, a song of up to 16 patterns in order. A cell is a note (or a chord of up to 3, OFF, or nothing: the note
- * before goes on), its velocity, and a CC to the track's part (FX). It plays in the audio interrupt, a row at a time,
+ * before goes on), its velocity, and a CC or a program change to the track's part (FX). It plays in the audio interrupt, a row at a time,
  * on a 32-frame grid (0.7 ms); MIDI clock (any input), while it comes, paces it instead (6 a row), start and stop
  * too. What it plays also goes out over MIDI, on the part's channel. Its song is the pack's bank (SAVE).
  *
@@ -44,6 +45,8 @@ static const struct { const hb_module_t *m; uint8_t ch; } PART[] = {
 };
 #define N_PART (sizeof PART / sizeof PART[0])
 #define TRK N_PART                              /* the tracker's page: focus after the parts */
+#define MIXP (N_PART + 1u)                      /* the mix page: after the tracker */
+#define N_PAGES (N_PART + 2u)
 #define BARRIER() __asm__ volatile("" ::: "memory")
 
 static const hb_host_t *H;
@@ -268,6 +271,23 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
     q_put(Q_MIDI, st, d1, d2);
 }
 
+/* the parts' levels (the mix page; the pack's own settings, not the song's): 0..100 %, a square law (100: as the
+ * part makes it, rendered straight into the block; 0: rendered all the same, its time kept, and not heard) */
+#define LV_MAGIC 0x314D4B50u                    /* "PKM1" */
+static struct { uint32_t magic; uint8_t lvl[8]; } lv;
+static int32_t pbuf[2u * 256u];                 /* (a part below 100 %: rendered here first) */
+static void render_part(uint32_t i, int32_t *out, uint32_t k)
+{
+    uint32_t l = lv.lvl[i], j;
+    int32_t g;
+    if (l >= 100u) { PART[i].m->render(out, k); return; }
+    for (j = 0; j < 2u * k; j++) pbuf[j] = 0;
+    PART[i].m->render(pbuf, k);
+    g = (int32_t)(l * l * 4096u / 10000u);     /* Q12 */
+    if (g)
+        for (j = 0; j < 2u * k; j++) out[j] += (pbuf[j] * g) >> 12;
+}
+
 static void render(int32_t *out, uint32_t n)
 {
     uint32_t i, done = 0, step = (uint32_t)S.bpm * 4u, c = cur;
@@ -304,7 +324,7 @@ static void render(int32_t *out, uint32_t n)
         }
         for (i = 0; i < N_PART; i++)
             if (on_mask >> i & 1u)
-                PART[i].m->render(out + 2u * done, k);
+                render_part(i, out + 2u * done, k);
         done += k;
     }
     in_irq = 0;
@@ -597,11 +617,73 @@ static void t_draw(uint32_t full)
     H->led(HB_BTN_GLO, song_view);
 }
 
+/* ---- the mix page (after the tracker): KNOB1..4 the levels of four parts, SELECT the next four (more than four
+ * parts); PLAY the tracker's. Kept two seconds after a change */
+static uint32_t m_off, lv_dirty, lv_t, m_key[4], m_top;
+static void m_ui(uint32_t ev, int32_t arg)
+{
+    uint32_t id = HB_EV_ID(ev), p;
+    if (ev == (HB_EV_BTN_DOWN | HB_BTN_PLAY)) { t_ui(ev, arg); return; }
+    if (HB_EV_KIND(ev) != HB_EV_ENC) return;
+    if (id == HB_ENC_SELECT) {
+        m_off = N_PART > 4u && arg > 0 ? 4u : 0u;
+        refresh = 1;
+        return;
+    }
+    if (id < HB_ENC_KNOB1 || id > HB_ENC_KNOB4) return;
+    p = m_off + id - HB_ENC_KNOB1;
+    if (p >= N_PART) return;
+    lv.lvl[p] = (uint8_t)clampi((int32_t)lv.lvl[p] + 2 * arg, 0, 100);
+    lv_dirty = 1;
+    lv_t = H->ms();
+}
+static void m_draw(uint32_t full)
+{
+    static const char *const KN[2][4] = {{"KNOB1", "KNOB2", "KNOB3", "KNOB4"}, {"K5", "K6", "K7", "K8"}};
+    uint32_t r, smk = HB_HOST_HAS(H, board) && H->board == HB_BOARD_SMK37, h;
+    char t[24], *o;
+    if (full) { m_top = ~0u; for (r = 0; r < 4u; r++) m_key[r] = ~0u; }
+    h = mix(mix(2166136261u, t_run), m_off);
+    if (h != m_top) {
+        m_top = h;
+        H->cv_begin(240, 36, C_BG);
+        H->cv_text(4, 2, 1, "MIX", 0xFFFFu);
+        H->cv_text(140, 2, 0, t_run ? "PLAY" : "STOP", t_run ? HB_RGB(110, 220, 120) : C_DIM);
+        if (N_PART > 4u) H->cv_text(140, 20, 0, m_off ? "SELECT: 1-4" : "SELECT: 5-8", C_DIM);
+        H->cv_blit(0, 0);
+        H->led(HB_BTN_PLAY, t_run);
+    }
+    for (r = 0; r < 4u; r++) {                  /* a part a row: its name, channel, level and knob */
+        uint32_t p = m_off + r, l = p < N_PART ? lv.lvl[p] : 0u;
+        h = p < N_PART ? mix(mix(2166136261u, p + 1u), l) : 1u;
+        if (h == m_key[r]) continue;
+        m_key[r] = h;
+        H->cv_begin(240, 44, C_BG);
+        if (p < N_PART) {
+            o = put(t, PART[p].m->name);
+            o = put(o, "  CH ");
+            num(o, PART[p].ch + 1u, 1);
+            H->cv_text(4, 2, 0, t, (on_mask >> p & 1u) ? 0xFFFFu : C_DIM);
+            H->cv_text(196, 2, 0, KN[smk][r], C_DIM);
+            H->cv_rect(4, 22, 180, 14, HB_RGB(40, 40, 48));
+            H->cv_rect(4, 22, (int32_t)(180u * l / 100u), 14, TCOL[p % 4u]);
+            o = num(t, l, 1);
+            put(o, " %");
+            H->cv_text(192, 22, 0, t, 0xFFFFu);
+        }
+        H->cv_blit(0, 40 + 46 * (int32_t)r);
+    }
+    if (lv_dirty && H->ms() - lv_t > 2000u) {
+        lv_dirty = 0;
+        H->save(&lv, sizeof lv);
+    }
+}
+
 /* ---- the pack */
 static void say_front(void)                     /* the part in front: its channel to the host, its name a moment */
 {
     if (HB_HOST_HAS(H, key_ch))
-        H->key_ch(focus == TRK ? PART[e_tr].ch : PART[focus].ch);
+        H->key_ch(focus >= TRK ? PART[e_tr].ch : PART[focus].ch);
     banner_t = H->ms() | 1u;
     refresh = 1;
 }
@@ -610,9 +692,9 @@ static void ui(uint32_t ev, int32_t arg)
 {
     if (ev == (HB_EV_BTN_DOWN | HB_BTN_SEL)) {
         uint32_t i;
-        for (i = 1; i <= N_PART + 1u; i++) {    /* (the next that started; the tracker after the last) */
-            uint32_t f = (focus + i) % (N_PART + 1u);
-            if (f == TRK || (on_mask >> f & 1u)) { focus = f; break; }
+        for (i = 1; i <= N_PAGES; i++) {        /* (the next that started; the tracker and the mix after the last) */
+            uint32_t f = (focus + i) % N_PAGES;
+            if (f >= TRK || (on_mask >> f & 1u)) { focus = f; break; }
         }
         say_front();
         return;
@@ -623,6 +705,10 @@ static void ui(uint32_t ev, int32_t arg)
         t_ui(ev, arg);
         return;
     }
+    if (focus == MIXP) {
+        m_ui(ev, arg);
+        return;
+    }
     if ((on_mask >> focus & 1u) && PART[focus].m->ui) {
         cur = focus;
         PART[focus].m->ui(ev, arg);
@@ -630,7 +716,7 @@ static void ui(uint32_t ev, int32_t arg)
     }
 }
 
-static const char *front_name(void) { return focus == TRK ? "TRACKER" : PART[focus].m->name; }
+static const char *front_name(void) { return focus == TRK ? "TRACKER" : focus == MIXP ? "MIX" : PART[focus].m->name; }
 static void top(void)                           /* a part that leaves the top rows to the host: the pack's line there */
 {
     char t[24] = PACK_NAME;
@@ -656,7 +742,7 @@ static void draw(uint32_t full)
             char t[8] = "";
             H->fill(20, 92, 200, 56, HB_RGB(40, 30, 70));
             H->text(20, 96, 200, 1, front_name(), 0xFFFFu, 1);
-            if (focus != TRK) num(put(t, "CH "), PART[focus].ch + 1u, 1);
+            if (focus < N_PART) num(put(t, "CH "), PART[focus].ch + 1u, 1);
             H->text(20, 128, 200, 0, t, HB_RGB(180, 140, 255), 1);
             refresh = 0;
         }
@@ -683,6 +769,8 @@ static void draw(uint32_t full)
     cur = N_PART;
     if (focus == TRK)
         t_draw(full);
+    else if (focus == MIXP)
+        m_draw(full);
     else if (full && !(PART[focus].m->flags & HB_F_SCREEN))
         top();
 }
@@ -729,6 +817,13 @@ static int init(const hb_host_t *h)
         if (!S.len[i] || S.len[i] > T_ROWS) S.len[i] = T_ROWS;
     for (i = 0; i < T_ORDER; i++)
         if (S.order[i] >= T_PATS) S.order[i] = 0;
+    if (H->load(&lv, sizeof lv) || lv.magic != LV_MAGIC) {   /* (the levels: all as the parts make them) */
+        lv.magic = LV_MAGIC;
+        for (i = 0; i < 8u; i++) lv.lvl[i] = 100;
+    }
+    for (i = 0; i < 8u; i++) if (lv.lvl[i] > 100u) lv.lvl[i] = 100;
+    lv_dirty = 0;
+    m_off = 0;
     focus = 0;
     on_mask = 0;
     for (i = 0; i < N_PART; i++) {

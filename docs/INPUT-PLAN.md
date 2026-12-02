@@ -435,4 +435,8 @@ Found on the way:
 Tests: tests/band_test.py (parts, the arpeggio and the lanes across parts, the tracker: rows and channels, its time in
 the sound, MIDI clock; FXBOX: a gesture, a hit, the gust, a note by MIDI; its track's time; a gesture from the tracker) and tests/play_test.py pass on both boards, the FM-1 also with `FM1_LCD_TIMED=1`.
 
-Not yet: a part's own settings and presets (each starts from its defaults), a mixer (levels per part), more packs.
+- **MIX** (2026-12-02): a page after the tracker; KNOB1..4 the parts' levels (0..100 %, a square law; SELECT the next
+  four), the pack's own settings, apart from the song. A part at 100 % renders straight into the block as before; below,
+  into a buffer first and in at its gain; at 0 % it still renders (its own sequencer keeps time) and is not heard.
+
+Not yet: a part's own settings and presets (each starts from its defaults), more packs.

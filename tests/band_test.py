@@ -107,7 +107,7 @@ def case_arp_part(p):
     keys += [f"{t0}:{p.key(0)}", f"{t0 + 2}:{p.key(4)}", f"{t0 + 4}:{p.key(7)}"]
     keys += p.front(3000) + p.tap(12, 3300) + p.tap(14, 3700)
     keys += [f"{t0 + 2500}:{p.key(0)}^", f"{t0 + 2502}:{p.key(4)}^", f"{t0 + 2504}:{p.key(7)}^"]
-    keys += p.front(5000) + p.front(5100) + p.front(5200) + p.quick(p.arp, 5400)   # (round to ENSEMBLE)
+    keys += p.front(5000) + p.front(5100) + p.front(5200) + p.front(5300) + p.quick(p.arp, 5500)   # (round to ENSEMBLE)
     mo, log = p.run(keys, 6200)
     arp = [(t, n) for t, c, n in ons(mo, t0, t0 + 2500) if c == ARP]
     gaps = sorted({b - a for (a, _), (b, _) in zip(arp, arp[1:])})
@@ -238,6 +238,18 @@ def case_tracker_pc(p):
           f"out {[(t, hex(st), d) for t, st, d in out[:6]]}")
 
 
+def case_mix(p):
+    """the MIX page (SEL past the tracker): KNOB3 is MINIPOPS' level. A drum hit by MIDI (channel 10) at 100 %, at
+    50 % (a square law: a quarter of it) and at 0 % (nothing); the level is kept over a restart of the run"""
+    keys = p.tracker(800) + p.front(800 + 400 * N_PARTS)
+    keys += [p.turn(3200, p.e_k3, -25), p.turn(4700, p.e_k3, -25)]
+    usb = ["2800:992464", "2900:892400", "4000:992464", "4100:892400", "5500:992464", "5600:892400"]
+    mo, log = p.run(keys, 6200, usb=usb)
+    full, half, none = (peak(p.pcm, p.ms, t, t + 400) for t in (2800, 4000, 5500))
+    check("mix", full > 2000 and abs(half / full - 0.25) < 0.05 and none < 50,
+          f"MINIPOPS by MIDI: 100 % {full}, 50 % {half} ({half / max(full, 1):.2f} of it), 0 % {none}")
+
+
 def case_fxbox(p):
     """FXBOX in front (SEL three times), ORRERY's layout from F3: D4, a white key, is DROPS DOWN (a gesture: drops
     down the pentatonic, 60 ms apart, still striking when one drop alone has died away); G#3 a DROP (one hit); F#3
@@ -278,7 +290,7 @@ def case_tracker_gesture(p):
 
 CASES = {"parts": case_parts, "arp_part": case_arp_part, "seq_parts": case_seq_parts, "tracker": case_tracker, "tracker_time": case_tracker_time, "tracker_clock": case_tracker_clock, "fxbox": case_fxbox,
          "tracker_fx": case_tracker_fx, "tracker_gesture": case_tracker_gesture,
-         "tracker_pc": case_tracker_pc}
+         "tracker_pc": case_tracker_pc, "mix": case_mix}
 
 
 def main():
