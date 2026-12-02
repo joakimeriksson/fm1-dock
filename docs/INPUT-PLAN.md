@@ -422,11 +422,11 @@ Found on the way:
   KNOB4 the CC's value or the program. A row gives its CC or PC to the part before its notes, so the notes play the
   new sound (or, for the VOCODER's CC 75, the new phrase). tests/golden.py reads USB MIDI out by each message's
   length (a program change is two bytes; clock and transport stay out, as the references have them).
-- **KLINGKLANG** (modules/klingklang): fm1-klingklang's MINIMOOG 1, VOCODER 2, POLYMOOG 3 and ROBODRUMS 10 as a
-  pack, their sources read from a checkout beside this one (`parts = ../../../fm1-klingklang/modules/...`,
-  fm1-klingklang main from 9051a2d, where their sequencers follow MIDI clock; hbmod took a part's path as it was). 57 KB of
-  code, 12 KB of RAM; all four playing, with the two sequencers on clock, the vocoder speaking and a six-note chord,
-  the worst block is 60 % of its time in fm1-emu with VOCODER v2 (53 % with v1; BAND 13 %), none of its code in RAM. Played by the tracker at 120
+- **KLINGKLANG**: fm1-klingklang's MINIMOOG 1, VOCODER 2, POLYMOOG 3 and ROBODRUMS 10 as a pack. The pack lives in
+  fm1-klingklang (`modules/klingklang/module.cfg`, `parts = ../minimoog:1 ../vocoder:2 ../polymoog:3 ../robodrums:10`:
+  a part's directory relative to the pack's), built with this repo's hbmod and pack.c; from fm1-klingklang 9051a2d
+  their sequencers follow MIDI clock. 58 KB of code, 12 KB of RAM; all four playing, the worst block is 60 % of its
+  time in fm1-emu (57-58 % on the SMK-37 itself; BAND 13 %), none of its code in RAM. Played by the tracker at 120
   and 90 BPM, ROBODRUMS' and MINIMOOG's steps fall on its sixteenths within 1 ms (SMK-37 2 ms); stopped, silent.
   Their sum can reach full scale: a pack has no levels yet.
 - With four parts, SEL to the tracker is four presses; on the SMK-37 they want 400 ms each (a part's full screen is
