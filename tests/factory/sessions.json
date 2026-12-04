@@ -1,0 +1,20 @@
+{
+  "_": "tools/check_module.py: a module whose notes are not keys and MIDI notes in the usual way gets its own session here (until spec.toml's test pieces, Phase 3). play: FM1_BENCH_KEYS from 1500 ms, after the pick; each window of the default (panel key 1.5-2.1 s, MIDI note 2.6-3.2 s, MIDI chord 3.8-4.4 s) must sound.",
+  "minipops": {
+    "why": "a rhythm machine: PLAY runs the selected rhythm, MIDI notes from C2 strike its sounds by hand",
+    "play": "1500:12,1550:12^,2300:12,2350:12^,2600:m902464,2700:m802400,2900:m902664,3000:m802600,3800:m902464,3810:m902664,3820:m902a64,3900:m802400,3910:m802600,3920:m802a00"
+  },
+  "artihive": {
+    "why": "a drone in its default mode: PLAY starts it (measured: keys and MIDI notes alone stay silent until then); the windows check that the drone sounds, not that keys play notes",
+    "play": "1500:12,1550:12^,2600:m903c64,3400:m803c00,3800:m903c64,3810:m904064,3820:m904364,4600:m803c00,4610:m804000,4620:m804300"
+  },
+  "niagara": {
+    "why": "a drone synth: PLAY starts its two drones (measured: keys and MIDI notes alone stay silent until then); the windows check that the drones sound, not that keys play notes",
+    "play": "1500:12,1550:12^,2600:m903c64,3400:m803c00,3800:m903c64,3810:m904064,3820:m904364,4600:m803c00,4610:m804000,4620:m804300"
+  },
+  "dub": {
+    "why": "plays its pieces by itself from about 2.4 s after boot (measured), PLAY stops it: the session waits 1.5 s and presses nothing that would stop it",
+    "delay_ms": 1500,
+    "play": "2600:m903c64,3400:m803c00,3800:m903c64,3810:m904064,3820:m904364,4600:m803c00,4610:m804000,4620:m804300"
+  }
+}

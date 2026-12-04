@@ -1,0 +1,4 @@
+{
+  "_": "tools/check_module.py: modules in the tree before the module factory whose worst block in fm1-emu was over the 50 % gate, with that worst % (measured 2026-12-05, fm1-emu 815d8da, the standard session). Each may not get worse (+1 % for noise). No module is added here to get it through: a new module meets the gate.",
+  "flat20": 50.1
+}
