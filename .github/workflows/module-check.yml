@@ -1,130 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# The module factory's check: on a pull request, every module it touches goes through tools/check_module.py: built
-# and sized; a synth run on this runner under ASan and UBSan on the standard behaviour script (sdk/host/hb_host_sim.c,
-# the runner's gcc); then packed alone into the host, booted in fm1-emu's fm1-live (headless), picked and played.
-# The deliberately broken modules (tests/factory/broken) must fail, each for its own reason. The reports, the audio and the screens are the run's artifact; the summary is
-# on the run's page. A change to the module interface, modules/lib or the build tools checks every module.
-#
-# fm1-live is built from fm1-emu at FM1_EMU (a pinned commit) and kept in the Actions cache under its hash: a new
-# emulator comes in by changing that line, in a pull request of its own. The JieLi toolchain comes from JieLi's
-# server as zvenson/fm1-build fetches it, kept in the cache too. No SDK: the host is built --no-package.
+# The module check, on every pull request that touches a module or what modules build on: the module factory's
+# (joakimeriksson/fm1-dock-mf) .github/workflows/check.yml, run on this pull request's tree. It builds and sizes each
+# module the change touches, runs a synth under ASan and UBSan on the factory's behaviour script, then boots it alone
+# in the host in fm1-emu and plays it. The factory's CLAUDE.md says what each check means.
 name: module-check
 
 on:
   pull_request:
     paths:
       - modules/**
-      - firmware/**
+      - firmware/dock/**
       - tools/hbmod.py
       - tools/build.py
       - tools/dock.py
-      - tools/check_module.py
-      - tools/hbsim.py
-      - sdk/**
-      - tests/factory/**
       - .github/workflows/module-check.yml
-  workflow_dispatch:
-    inputs:
-      modules:
-        description: "modules/<NAME> to check, space-separated (empty: all of them)"
-        required: false
-        default: ""
 
 permissions:
   contents: read
 
-concurrency:
-  group: module-check-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  FM1_EMU: 815d8da56773d2e599f76a5e82a514b220e6c56a    # joakimeriksson/fm1-emu, 2026-12-03
-
 jobs:
   check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
-        with:
-          fetch-depth: 0                     # the merge base, for --changed
-          persist-credentials: false
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
-        with:
-          python-version: '3.12'
-
-      - name: Python packages
-        run: python3 -m pip install Pillow
-
-      - name: Which modules
-        id: which
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          INPUT_MODULES: ${{ inputs.modules }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            names="$(python3 tools/check_module.py --list-changed "origin/$BASE_REF" | tr '\n' ' ')"
-          elif [ -n "$INPUT_MODULES" ]; then
-            names="$INPUT_MODULES"
-          else
-            names="$(python3 -c 'import sys; sys.path.insert(0, "tools"); import check_module as c; print(" ".join(c.module_dirs()))')"
-          fi
-          echo "modules: ${names:-(none)}"
-          echo "names=$names" >> "$GITHUB_OUTPUT"
-          echo "JIELI_TOOLCHAIN=$HOME/.jieli/toolchain" >> "$GITHUB_ENV"     # (for every later step)
-          echo "FM1_LIVE=$HOME/fm1-live/fm1-live" >> "$GITHUB_ENV"
-
-      - name: JieLi Linux toolchain (cached)
-        if: steps.which.outputs.names != ''
-        id: tc
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
-        with:
-          path: ~/.jieli
-          key: jieli-linux-toolchain-v1
-
-      - name: JieLi Linux toolchain (pkgman.jieliapp.com)
-        if: steps.which.outputs.names != '' && steps.tc.outputs.cache-hit != 'true'
-        run: tools/get_toolchain.sh ~/.jieli
-
-      - name: fm1-live at FM1_EMU (cached)
-        if: steps.which.outputs.names != ''
-        id: live
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
-        with:
-          path: ~/fm1-live
-          key: fm1-live-linux-x86_64-${{ env.FM1_EMU }}
-
-      - name: fm1-live at FM1_EMU (built)
-        if: steps.which.outputs.names != '' && steps.live.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libasound2-dev pkg-config
-          git init -q ~/fm1-emu && cd ~/fm1-emu
-          git fetch -q --depth 1 https://github.com/joakimeriksson/fm1-emu.git "$FM1_EMU"
-          git checkout -q FETCH_HEAD
-          cargo build --release --locked -p fm1-live
-          mkdir -p ~/fm1-live && cp target/release/fm1-live ~/fm1-live/
-
-      - name: Check
-        if: steps.which.outputs.names != ''
-        env:
-          NAMES: ${{ steps.which.outputs.names }}
-        run: |
-          echo "JIELI_TOOLCHAIN=$JIELI_TOOLCHAIN ($(readlink ~/.jieli/toolchain))"
-          # shellcheck disable=SC2086
-          python3 tools/check_module.py --markdown "$GITHUB_STEP_SUMMARY" $NAMES
-
-      - name: The broken modules fail, each for its own reason
-        if: steps.which.outputs.names != ''
-        run: python3 tests/factory/broken/expect.py
-
-      - name: Reports, audio and screens
-        if: always() && steps.which.outputs.names != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
-        with:
-          name: module-check
-          path: |
-            build/check/
-            build/modules/*.dock
-          if-no-files-found: ignore
+    uses: joakimeriksson/fm1-dock-mf/.github/workflows/check.yml@main
+    with:
+      dock: true
