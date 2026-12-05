@@ -739,6 +739,8 @@ static void say_front(void)                     /* the part in front: its channe
 {
     if (HB_HOST_HAS(H, key_ch))
         H->key_ch(focus >= TRK ? PART[e_tr].ch : PART[focus].ch);
+    if (focus < N_PART)                         /* a part in front: the tracker's or the mix page's lights off, the */
+        leds(0u, 0u);                           /* part's full draw sets its own (one using fewer would keep them) */
     banner_t = H->ms() | 1u;
     refresh = 1;
 }
