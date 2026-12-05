@@ -285,6 +285,7 @@ def pack_parts(d, cfg, out):
     pack_c = MODS / "lib" / "pack.c"
     if not (d / "pack.c").exists():
         srcs.append(pack_c)
+        srcs.append(MODS / "lib" / "tracker.c")   # (its tracker: modules/lib/tracker.c)
     return srcs, own, libs
 
 
