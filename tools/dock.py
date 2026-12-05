@@ -113,6 +113,7 @@ def emu(a):
         print(f"deploy {a.deploy}: COMMIT in by {done:.0f} ms")
     env = dict(os.environ, FM1_BENCH_KEYS=",".join(keys))
     fw += ["--flaky-core1", str(a.flaky_core1), "--seed", str(a.seed)] if a.flaky_core1 else []
+    fw += ["--mhz", str(a.mhz)] if a.mhz else []
     with tempfile.TemporaryDirectory() as wd:
         (Path(wd) / "work").mkdir()
         raw = Path(wd) / "audio.raw"
@@ -314,6 +315,7 @@ def main():
     e.add_argument("--flash")
     e.add_argument("--usb", type=int, nargs="?", const=44100, metavar="HZ",
                    help="a USB cable to a computer that records the USB audio (HZ: 44100 or 48000) into OUT/usb.wav")
+    e.add_argument("--mhz", type=int, help="the chip's clock in fm1-live (240 by default; an SMK-37 runs 360)")
     e.add_argument("--flaky-core1", type=float, help="fm1-live's faulty second core: its RAM reads wrong at this rate")
     e.add_argument("--seed", type=int, default=1, help="--flaky-core1's random seed")
     e.add_argument("--out", default=str(SRC / "build" / "emu"))

@@ -1,0 +1,298 @@
+# VARIA
+
+A four-partial virtual-analog synth for fm1-dock, on the M-VAVE FM-1 and the SMK-37, with its own editor on the
+unit: four oscillators (partials) a voice, each with its filter, envelopes and two LFOs, a modulation matrix, a step
+LFO, unison and SuperSAW, an arpeggiator and four parts on MIDI channels 1..4. Up to 12 voices on both cores.
+
+**Version 0.1, for feedback.** It plays and saves, but it is new: what sounds wrong, what is hard to find on the
+panel, which patches you miss? Open an issue at [joakimeriksson/fm1-dock](https://github.com/joakimeriksson/fm1-dock/issues)
+(title "VARIA: ...").
+
+## Install
+
+VARIA is an add-on (`varia.dock`) for fm1-dock **1.1 or later** (the host with the input path: TRANSPOSE, PLAY's
+arpeggiator, sequencer and scale lock reach VARIA's keys). On an older host it still plays, without those.
+
+- **From the page:** [the fm1-dock page](https://joakimeriksson.github.io/fm1-dock/): connect the unit, then drop
+  `varia.dock` on the console's **Deploy** (or add it from the catalog once it is there).
+- **From a computer:** `uv run --with python-rtmidi tools/dock.py deploy varia.dock` (the unit connected over USB,
+  running fm1-dock).
+
+The same `varia.dock` runs on the FM-1 and on the SMK-37 (it asks the host which board it is on).
+
+## Quick start
+
+1. Pick VARIA in the host's list (HOME held). It starts on the **PLAY** page with its first patch.
+2. Turn **SELECT** (or PRESETS) for the next patch. KNOB1..4 move cutoff, resonance, attack and release of every
+   partial at once.
+3. To get the public set of 56 patches onto the unit: `modules/varia/send.py modules/varia/sets/varia-public-56.vaz`
+   (see [Sending patches](#sending-patches)).
+4. To change a patch: EDIT, ENV, LFO, GLO and MATRIX edit it, SAVE keeps it.
+
+## The pages
+
+| FM-1 | SMK-37 | |
+| --- | --- | --- |
+| HOME (short), PLAY | PATCH (short), SEQ PLAY | **PLAY**: SELECT or PRESETS the patch; KNOB1..4 cutoff, resonance, attack, release on every partial |
+| SEL | SCALE, or KNOB BANK | **SEL**: the partial the pages edit: 1, 2, 3, 4 or ALL (KNOB BANK's LED: one partial); KNOB2 mutes / unmutes it (a mute is not saved) |
+| EDIT | PARA | **EDIT**: OSC (form, PW, PWM, SuperSAW detune), OSC 2 (FAT, coarse, fine, gain), **FILTER** (filter or VCF, type, cutoff in Hz, resonance), FILTER 2 (slope, key follow, velocity, highpass), AMP (level, pan, velocity, osc attenuation) |
+| EDIT held 0.6 s | PARA held | **MATRIX**: the modulation matrix (below); held again: back to EDIT |
+| ENV | CHORD | **ENV**: amp, filter and pitch envelopes (times in seconds, levels, depth, an ADSR switch), the curve drawn |
+| LFO | NOTE REPEAT | **LFO**: shape, rate (Hz, or synced to a note value), depths to pitch, cutoff, level and pan, delay, fade, key trigger. ALGORITHM switches LFO1 / LFO2 |
+| LFO again | NOTE REPEAT again | the **step editor** (below) |
+| GLO | GLOBE | **GLO**: unison (on, size, detune, level), mono / legato / portamento, octave and bend range, the tempo, and how partials 1-2 and 3-4 pair (off, sync, ring, cross-mod) |
+| ARP | ARP | **ARP**: the arpeggiator on; again: its page; on its page: off (held 0.6 s: the page). Its LED: on |
+| FX | FX | **MULTI**: the four parts (below). FX again: the next page: PATCHES, LEVELS, KEYS |
+| SAVE | BT | **SAVE**: the name (KNOB1 the letter's place, KNOB2 the letter, KNOB3 new patch or over the one it came from); SAVE again stores it |
+| OCT- / OCT+ | OCTAVE- / + | the keys' octave |
+| | < · > | every page in turn |
+
+On every page: KNOB1..4 (the SMK-37's K5..K8) the four values shown, PRESETS (or the page's button again) the next
+page, SELECT the partial. Edits are heard at once on held notes.
+
+**FILTER** (EDIT's 3rd and 4th pages) draws the filter's response at its settings, the last note's harmonics as
+bars (dim: what the filter takes away; orange: what the resonance lifts), the cutoff in Hz and the slope.
+
+**MATRIX** (EDIT held): four slots a partial, each a source and four rows of destination and amount. KNOB1 the source
+(velocity, key, the LFOs, the envelopes, bend, aftertouch, the mod wheel, CCs), KNOB2 the row's destination (pulse
+width, pitch, cutoff, resonance, level, pan, the LFOs' depths and rates, SuperSAW detune, FAT ...), KNOB3 the amount,
+KNOB4 or ALGORITHM the row; PRESETS or EDIT (short) the next slot. A destination VARIA does not model shows in orange
+with `*`: it is kept when the patch is saved, and not heard.
+
+**ARP**: MODE (UP, DOWN, UP-DN, UP-DN2, RANDOM, PLAYED, CHORD), OCT 1..4, RATE (1/4 .. 1/32, triplets), GATE; page 2:
+SWING, VELO (as played, fixed, accented), HOLD, TEMPO. It follows MIDI clock when one comes (Start restarts it). Its
+settings are saved with the patch. VARIA's arp plays part 1 only.
+
+**The step editor** (LFO, then LFO again): the selected partial's LFO as 16 steps. The 16 lowest keys pick a step
+(PLAY swaps them back to notes); KNOB1 the step's value, KNOB2 the step count, KNOB3 the rate, KNOB4 the depth to the
+target ALGORITHM picks (cutoff, pitch, level, pan); SEQ turns tempo sync on / off. *Step Bass* (OWN 8) is the demo.
+
+## SMK-37
+
+| SMK-37 | |
+| --- | --- |
+| K5..K8 | KNOB1..4 of the page |
+| **4 faders** | by **FADER BANK** (shown bottom right; its LED lit off PAGE): PAGE the four values on this page, PERF cutoff, resonance, attack and release of every partial, MIX the four partials' levels. *Soft takeover*: a fader edits once it meets the value; the screen shows it dim until then |
+| KNOB BANK | the partial the pages edit (as SEL) |
+| < · > | every page in turn |
+| pads | notes (OPTIONS > PADS decides); in the step editor they pick the step (top row 1..8, bottom row 9..16) |
+| mod wheel, pitch wheel | CC 1 (a matrix source), the bend |
+| the outer keys | play the part the keys play (MULTI's KEYS) |
+
+Over MIDI, CC 70..73 do what the faders do.
+
+## Patches and their numbers
+
+- **OWN 1..9**: VARIA's own, always there: 1 Saw Bass, 2 Warm Pad, 3 Pulse Lead, 4 Super Strings, 5 Sync Sweep,
+  6 Glass Bell, 7 Brass Stab, 8 Step Bass, 9 Ring Keys.
+- **1..64**: the set in VARIA's flash banks: the patches a computer sent, then the ones saved on the unit. A set sent
+  again keeps its numbers (patch 12 is the set's 12th).
+
+SAVE stores the patch being edited: over the one it came from, or (KNOB3) as a new patch after the set's.
+The patch picked, the tempo and the MULTI settings are kept when the unit is switched off.
+
+## Sending patches
+
+`modules/varia/send.py` (in this repository; Python 3 with `python-rtmidi`, it uses `tools/dock.py`) sends patches
+over USB-MIDI to the unit while VARIA plays:
+
+    uv run --with python-rtmidi modules/varia/send.py modules/varia/sets/varia-public-56.vaz   # the public set
+    uv run --with python-rtmidi modules/varia/send.py my-patches/      # every .vap in a folder, as one set (up to 64)
+    uv run --with python-rtmidi modules/varia/send.py my-patch.vap     # one patch, added after the set
+    modules/varia/send.py modules/varia/sets/varia-public-56.vaz --emu   # in fm1-emu instead (FM1_LIVE: fm1-live)
+
+A `.vaz` is a set (a pack of patches), a `.vap` one patch. A set replaces every patch in the banks; a single patch is
+added. [sets/varia-public-56.md](sets/varia-public-56.md) lists the public set: 56 patches made for VARIA (basses,
+leads, pads, brass, keys, bells, effects, showcases for the step LFO and the matrix, and 24 made for the songs: acid
+lines, basses, stabs, pads, string machines, a theremin-like lead, wind, sea and space effects).
+
+## Four parts on MIDI channels 1..4
+
+VARIA plays four parts at once, one on each of MIDI channels 1..4 (notes on other channels play part 1; channel 10 is
+the pads'). The 12 voices are shared; each part has its own patch, level and controllers (bend, CCs, sustain).
+
+**MULTI** (FX): PATCHES: KNOB1..4 each part's patch; LEVELS: each part's level; **KEYS**: the part the unit's own
+keys play (1..4, marked `*` in the list).
+
+- **The pages edit part 1**, whatever KEYS says: EDIT, ENV, MATRIX and the rest change part 1's patch, VARIA's arp
+  and mono are part 1's. Parts 2..4 play their patch as it is saved.
+- **KEYS** picks the part the keys play, and the host is told (its *key channel*): PLAY's arpeggiator and sequencer,
+  K1..K4 as CCs and the SMK-37's outer keys play that part too. A key held while KEYS changes ends on the part it
+  started on.
+- MIDI in plays each part on its own channel, whatever KEYS says.
+
+## With PLAY (the host's arpeggiator, sequencer and scale lock)
+
+VARIA asks the host for each key's note, so the host's **TRANSPOSE** and PLAY's **scale lock** reach its keys, and
+it gives the host its play entry, so **PLAY's arpeggiator and sequencer play VARIA** (on the KEYS part).
+
+VARIA keeps its own arpeggiator (ARP). The two never play the same notes twice:
+
+- **PLAY's arpeggiator wins.** While it is on, it takes the keys: VARIA's own arp gets nothing from them.
+- The notes PLAY plays (its arpeggio, its sequence) go straight to VARIA's voices, never through VARIA's arp.
+- With PLAY's arpeggiator off, VARIA's ARP plays the keys (and MIDI in on channel 1) as before.
+
+So: use one arpeggiator at a time. VARIA's ARP has swing, CHORD mode and is saved with each patch; PLAY's works on
+every synth, the KEYS part included.
+
+## VARIA DRUMS
+
+A synthesized drum kit beside the synth: 16 instruments, each with 2..4 **types** (different recipes) and 9
+parameters, 6 preset kits. No samples: every sound is computed (sines with pitch sweeps, tuned bodies, filtered noise,
+six-square metallic oscillators). It does not use VARIA's 12 voices: one voice an instrument, a new hit retriggers it
+(the old one fades out in ~1.5 ms, no click); the closed hat chokes the open one.
+
+**Playing it.** MIDI channel 10, and the SMK-37's pads (they send 36..51 on channel 10). Notes 36..51 are one
+instrument each, in the pads' order (bottom row 36..43, top row 44..51):
+
+| 36 KICK | 37 RIM | 38 SNARE | 39 CLAP | 40 CLAVE | 41 LO TOM | 42 CL HAT | 43 CONGA |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **44 SHAKER** | **45 MID TOM** | **46 OP HAT** | **47 COWBELL** | **48 HI TOM** | **49 CRASH** | **50 TAMB** | **51 RIDE** |
+
+GM's other drum notes play the nearest instrument (35 kick, 54 tambourine, 56 cowbell, 57 crash, 59 ride, 60..64
+conga, 69/70/82 shaker, 75..77 clave). MAP (the DRUMS page) **GM** puts GM's second snare, low tom, pedal hat,
+low-mid tom and high tom (40 43 44 47 50) on the snare, the toms and the closed hat instead, for GM drum files.
+In the step editor the pads still pick steps (and play nothing). MULTI's KEYS **DRUMS** (5) gives the unit's keys and
+PLAY's sequencer to the kit (channel 10; OCT- twice puts 36..51 on the keys). VARIA routes its own keys to the kit
+itself, so this works on a host before 1.1 too (one without the key channel: there PLAY's sequencer is not VARIA's).
+
+**The DRUMS page** follows MULTI's pages: **FX** goes PATCHES, LEVELS, KEYS, then the drums' SOUND, SHAPE, MIX, KIT,
+and back to PATCHES. With MULTI's KEYS on **DRUMS**, **EDIT** opens it instead of the synth's editor (edit what the
+keys play), and EDIT again is its next page. PRESETS also steps the pages; on an SMK-37 `<` `>` reach it after MULTI.
+SELECT (or a pad) picks the instrument, SEL the next one, ALGORITHM plays it, KNOB1..4 the page's four values. The pads
+light as they are hit. REC is not VARIA's here: it stays the host's record (on the TRACKER page it records the song).
+
+| FM-1 | on the DRUMS page |
+| --- | --- |
+| FX | the next drum page (KIT: back to MULTI) |
+| EDIT | the next drum page (while KEYS is DRUMS) |
+| SELECT / SEL | the instrument / the next instrument |
+| ALGORITHM | plays the instrument |
+| KNOB1..4 | the page's four values |
+| PRESETS | the page |
+
+| page | KNOB1 | KNOB2 | KNOB3 | KNOB4 |
+| --- | --- | --- | --- | --- |
+| SOUND | TYPE | TUNE (semitones) | DECAY | LEVEL |
+| SHAPE | CLICK (the click; on the metallic ones the attack) | TONE (the sweep, or the band) | NOISE (noise against tone) | DRIVE |
+| MIX | PAN | KIT LV (the kit's level) | CHAR (the kit's drive, also its limiter) | MAP (PADS / GM) |
+| KIT | KIT (a preset kit) | LOAD (turn right: the kit over the one edited) | | |
+
+On an SMK-37 the faders (FADER BANK on PAGE) edit SHAPE while the knobs edit SOUND (and SOUND on the other pages):
+eight values at once.
+
+**Types:** KICK BOOM, PUNCH, TIGHT, DIST · RIM RIM, STICK · SNARE TONAL, SNAPPY, FAT · CLAP CLASSC, TIGHT, BIG ·
+CLAVE CLAVE, WOOD · the toms SINE, NOISY, SWEEP · the hats METAL, NOISE, BRIGHT · CONGA CONGA, BONGO · SHAKER
+SHAKER, CABASA · COWBELL BELL, METAL · CRASH CRASH, SPLASH, NOISE · TAMB TAMB, JINGLE · RIDE RIDE, BELL.
+**Kits:** STANDRD, CLUB, BOOMY, TIGHT, LOFI, ELECTRO.
+
+The kit as edited is kept with VARIA's settings (written in silence, as they are); a VARIA before the drums leaves
+the STANDARD kit. The kit renders on whichever core had more room in the last block, inside VARIA's CPU budget (its
+time counts toward shedding, not toward a voice's measured cost); it plays on while a patch loads.
+
+## The TRACKER: songs
+
+fm1-dock's tracker (`modules/lib/tracker.c`, [docs/TRACKER.md](../../docs/TRACKER.md), the one the packs have) plays
+VARIA: five tracks, parts 1..4 and the drums (channel 10, up to 3 hits a row), 64 patterns of up to 16 rows (a row a
+16th), a song of up to 128 patterns, a cell a note or a chord of 3, OFF, its velocity and two FX (each a CC or a
+program change). It plays from the audio interrupt, each row at its place in the block (the 32-frame grid, as the
+arp), and goes out over MIDI on the tracks' channels. Its notes are VARIA's parts' own: their patches, levels and
+the kit as MULTI and DRUMS have them, which the song may set:
+
+- **program change** on parts 1..4: the part's patch from the set (0..8 OWN 1..9, 9 the set's patch 1, 10 its 2 ...),
+  as MULTI's PATCHES; only that part's voices are faded for it (all of them only when the new patch needs more room).
+  On the drum track: a kit (0 STANDRD .. 5 ELECTRO). MIDI in's program changes do the same.
+- **CC 74**: the part's cutoffs moved by (value - 64) x 8 from its patch's, as PLAY's K5 moves them; **CC 7**: its
+  level (MULTI's LEVELS). Both from MIDI in too.
+
+**The TRACKER page**: FX after DRUMS' KIT (FX x8 from PLAY); HOME back to PLAY; on the SMK-37 `<` `>` too.
+
+| FM-1 (SMK-37) | |
+| --- | --- |
+| PLAY (SEQ PLAY) | play / stop: the pattern, or on the song view the song from the top |
+| REC | edit: the keys write the cell (a chord: keys within 40 ms), then the next row |
+| GLO (GLOBE) | the song view: PRESETS the place, SELECT its pattern, KNOB1 that pattern's length, FX a place inserted, EDIT one gone |
+| SAVE (BT) | the song to flash (NOT SAVED: it does not fit two banks) |
+| PRESETS (K4) / SELECT (K2) | the row / the track (the keys then play its part, or the drums) |
+| ALGORITHM (K3) | the tempo |
+| KNOB1..4 (K5..K8) | the cell's note(s), velocity, its FX's CC number (left from none: PC) and value |
+| SEL (SCALE) | the FX slot KNOB3 and KNOB4 edit (F1, F2) |
+| FX / EDIT / SEQ | OFF in the cell / the cell cleared / the next row (a rest) |
+| ENV / LFO / ARP | the pattern before / after / copied into the next |
+
+**Songs as files.** A song is kept in VARIA's banks 10 and 11 (its empty cells packed: a 90-second song with drums is
+two banks, a sparser one one), apart from the patches' banks, so a set sent never touches it, nor it the patches. It
+travels as a `.hbk`, as any preset: `tools/dock.py bank-put lift-off.hbk VARIA` or the fm1-dock page's Presets box
+(Restore from a file); `tools/dock.py bank-get VARIA -o mine.hbk` keeps one. `tools/midi2hbk.py` makes one from a MIDI
+file (channels 1..4 and 10, on the 16th grid, equal bars one pattern; `--pc`, `--level` the parts' setup).
+
+**The demo songs** (`songs/`, they play the public set's patches: send `sets/varia-public-56.vaz` first):
+
+- **Zero-G Circuit**: big beat, E minor, 136 BPM, 106 s; an acid hook with accents and slides, a Reese-style bass,
+  call-and-response stabs, risers, breaks on the TIGHT kit.
+- **Lift Off**: progressive house, 128 BPM, 94 s; the saws' filter moved by CC 74, drums on the CLUB kit.
+- **Orbital Tides**: ambient, D minor, 72 BPM, 147 s; string machines, a gentle sequence, a theremin-like lead, wind,
+  sea and space effects, program changes swapping the sounds as it moves, a soft pulse on the LOFI kit.
+
+All three are this repository's own; `songs/*.mid` are their sources, `songs/build.sh` makes the `.hbk` from them with
+`tools/midi2hbk.py` (a program change in the file becomes one in its row).
+
+The banks are the unit's, nine for every module there together: the public set takes one, a song one or two.
+
+## Known limits
+
+- **CPU and voices.** Up to 12 voices, as many as fit: VARIA measures what a voice of the patch costs and allows as
+  many as both cores carry. A 1-partial patch plays 12 (a SuperSAW one too), a 4-partial one about 5, a unison patch
+  fewer (its stacks are voices' worth). A chord beyond that steals the oldest notes. The four parts share the same voices and the same budget.
+- **No effects.** VARIA has no reverb, chorus or delay of its own; every patch is made to sound good dry. The dock's
+  EFFECT add-ons (OPTIONS > EFFECT) can play under it, where there is CPU left.
+- **The pages edit part 1 only** (above). Parts 2..4 change patch when nothing of theirs sounds.
+- A patch's EQ plays (a patch sent from a computer may have one); the panel does not edit it.
+
+## Feedback
+
+This is 0.1. Tell us what you hear and what you miss: [issues](https://github.com/joakimeriksson/fm1-dock/issues),
+with the unit (FM-1, SMK-37 model), the patch and what you did.
+
+## Inside
+
+**Two cores.** A voice renders on the core with fewer voices; a voice with both pairs of partials or unison shares
+its work between the cores. How many voices a patch gets is measured as it plays (both cores timed every block):
+as many as fit 60 % of each core; a new key takes a sounding voice when the lighter core would pass 67 %; a core over
+72 % for 8 blocks sheds its oldest voice. The log says what it decided (`dock.py logs`: `varia: limit`, `cost/1000`).
+Measured at 360 MHz (`dock.py emu --mhz 360` with `FM1_STRICT=1`), a voice's cost in one core's time: a 1-partial
+saw voice ~4 % (SQR, TRI, SIN ~5 %, TRI2 ~6 %, TRI3 ~7 %), a 2-partial one ~9 %, a 4-partial one ~22 %, a SuperSAW
+one ~8 %.
+
+**No clicks.** A voice taken for a new note fades out over one block (5.8 ms) first. VARIA hands its settings to the
+host so that the flash write (which stops the sound for its time) happens in silence: while anything sounds, the
+write is put off.
+
+**Waveforms** are drawn at run time, no wave tables: a patch or a new waveform plays at once. Each is straight
+segments or a sine, band-limited where it jumps (polyBLEP) and where its slope breaks (polyBLAMP), and PW shapes every
+one: SAW (towards a triangle), SQR (a pulse), TRI (its peak moves), SIN (a bent phase), RAMP (a slow rise, a quick
+fall), SAWPLS (a saw with a pulse mixed in), TRI2 (a triangle clipped into a trapezoid), TRI3 (a triangle folded at its
+peaks), SIN2 (a sine with its octave). A SYNC slave's reset is band-limited too. The formulas: `engine/va_engine.c`
+(`rt_prepare`, `rt_raw`).
+
+**Tables.** The envelope times, the filters' cutoff and resonance laws, the LFO rates and the rest are made by
+formulas: `tools/gen_public_tables.mjs` writes `engine/va_tables_public.h`, each law beside its table.
+
+**The banks.** VARIA's banks 1..9 hold the set as VAZ records (a name and the fields that differ from a neutral
+default), banks 10..11 the tracker's song. A set of 64 patches takes about three banks. The flash has nine banks for
+every module on the unit together (fm1-dock's bank area): the public set (one bank) and a song (one or two) leave six
+or seven for the rest.
+
+**Memory.** The `.dock` is 146 KB of the 272 KiB a deploy can carry (no wave tables: the waveforms are drawn).
+RAM: 121 KB.
+
+## Building
+
+    tools/hbmod.py modules/varia                 # build/modules/varia.dock (JIELI_TOOLCHAIN set)
+    ./build.sh --modules varia --only            # a package with it built in, for fm1-emu
+    modules/varia/emu_check.py                   # the editor in fm1-emu: every scenario
+    modules/varia/load_check.py                  # the CPU: patches and chords at 360 MHz
+
+The engine (`engine/`), its tables' generator (`tools/gen_public_tables.mjs`) and the patch tools (`tools/vapatch.py`,
+`tools/vapz.py`) are copied from va-fm1 by `take.py`; `make_presets.py` makes the nine OWN patches,
+`make_public_set.py` the public set.
