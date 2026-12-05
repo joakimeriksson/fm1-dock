@@ -72,6 +72,8 @@ jobs:
           fi
           echo "modules: ${names:-(none)}"
           echo "names=$names" >> "$GITHUB_OUTPUT"
+          echo "JIELI_TOOLCHAIN=$HOME/.jieli/toolchain" >> "$GITHUB_ENV"     # (for every later step)
+          echo "FM1_LIVE=$HOME/fm1-live/fm1-live" >> "$GITHUB_ENV"
 
       - name: JieLi Linux toolchain (cached)
         if: steps.which.outputs.names != ''
@@ -109,8 +111,7 @@ jobs:
         env:
           NAMES: ${{ steps.which.outputs.names }}
         run: |
-          echo "JIELI_TOOLCHAIN=$HOME/.jieli/toolchain ($(readlink ~/.jieli/toolchain))"
-          export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain FM1_LIVE=$HOME/fm1-live/fm1-live
+          echo "JIELI_TOOLCHAIN=$JIELI_TOOLCHAIN ($(readlink ~/.jieli/toolchain))"
           # shellcheck disable=SC2086
           python3 tools/check_module.py --markdown "$GITHUB_STEP_SUMMARY" $NAMES
 

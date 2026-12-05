@@ -7,6 +7,7 @@ comments, pushes branches (only ever agent/*), opens draft pull requests and set
   tools/factory.py plan                      what a tick would do now, and why; runs nothing
   tools/factory.py tick [--dry-run]          one round: at most one item per role (launchd runs this)
   tools/factory.py run ROLE N [--dry-run]    one role on issue / pull request N now (triage, builder, fixer, reviewer)
+  tools/factory.py run builder 0 --spec F --dry-run    the builder on a local spec, never pushed (a trial)
   tools/factory.py labels                    create the factory's labels on the repository
   tools/factory.py ledger                    the runs so far, and what they cost
   --base BRANCH   what the agents' worktrees start from (default main)
@@ -52,7 +53,7 @@ READ = ["Read", "Grep", "Glob"]
 BUILD = READ + ["Edit", "Write", "Bash(tools/check_module.py:*)", "Bash(python3 tools/check_module.py:*)",
                 "Bash(tools/hbsim.py:*)", "Bash(python3 tools/hbsim.py:*)", "Bash(python3 tools/hbmod.py:*)",
                 "Bash(git add:*)", "Bash(git commit:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
-                "Bash(ls:*)"]
+                "Bash(ls:*)", "Bash(tail:*)", "Bash(head:*)", "Bash(wc:*)"]
 TOOLS = {"triage": READ, "reviewer": READ, "builder": BUILD, "fixer": BUILD}
 
 
@@ -237,12 +238,16 @@ def find_builder(state):
 
 def do_builder(n, a):
     who = maintainer()
-    by = labelled_by(n, "agent-ready")
-    if by != who:
-        print(f"  builder #{n}: agent-ready was added by {by}, not the maintainer ({who}): not starting")
-        return
-    it = issue(n)
-    spec = spec_of(it, who)
+    if a.spec:                                  # a local trial: the spec from a file, no issue, never pushed
+        if not a.dry_run:
+            raise SystemExit("factory: --spec only with --dry-run (a spec the maintainer approved lives on an issue)")
+        spec = Path(a.spec).read_text()
+    else:
+        by = labelled_by(n, "agent-ready")
+        if by != who:
+            print(f"  builder #{n}: agent-ready was added by {by}, not the maintainer ({who}): not starting")
+            return
+        spec = spec_of(issue(n), who)
     d = spec_dir(spec)
     if not spec or not d:
         print(f"  builder #{n}: no spec comment by {who} with a dir = \"...\": not starting")
@@ -376,6 +381,7 @@ def main():
     ap.add_argument("n", nargs="?", type=int)
     ap.add_argument("--base", default="main")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--spec", help="builder: a spec from this file instead of an issue (with --dry-run; N is 0)")
     ap.add_argument("--roles", default="triage,reviewer,fixer,builder", help="the roles a tick runs, in order")
     a = ap.parse_args()
     if a.cmd == "labels":
@@ -399,7 +405,7 @@ def main():
         print("factory: another tick is running")
         return
     if a.cmd == "run":
-        if not a.role or not a.n:
+        if not a.role or (a.n is None):
             raise SystemExit("factory: run ROLE N")
         ROLES[a.role][1](a.n, a)
         return

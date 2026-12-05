@@ -18,3 +18,20 @@ CI and the maintainer then see. The two decisions stay with the maintainer: `age
 Labels: `module-request`, `triaged`, `agent-ready`, `agent-building`, `fix-1`, `fix-2`, `needs-human`
 (`tools/factory.py labels` creates them). Every run is a line in `~/.fm1-factory/ledger.jsonl` (role, item, cost,
 turns, outcome).
+
+## Running it
+
+On the Mac that runs the agents (signed in to `gh` and to Claude Code, Docker running, the JieLi toolchain and
+fm1-live in place, as for `tools/check_module.py`):
+
+```sh
+tools/factory.py labels                         # once: the labels on the repository
+tools/factory.py plan                           # what a tick would do now; runs nothing
+tools/factory.py run triage 160 --dry-run       # one agent on one item; prints instead of posting or pushing
+tools/factory.py run builder 0 --spec tests/factory/specs/pebble.md --base main --dry-run   # a builder trial
+tools/factory.py tick                           # one round for real
+tools/factory.py ledger                         # what the runs cost
+```
+
+Every ten minutes: `agents/se.fm1.factory.plist` (launchd; edit its paths, then load it). A tick takes a lock, so a
+long builder run is never started twice. To stop the factory: unload the plist, or remove `agent-ready` from issues.
