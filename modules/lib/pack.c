@@ -58,7 +58,9 @@ static uint32_t focus, on_mask, refresh = 1, banner_t;
 static volatile uint32_t cur = N_PART;          /* the part being called (N_PART: none drawn; the audio interrupt's) */
 #define BANNER_MS 900u
 
-static uint32_t front(void) { return cur == focus; }
+/* a part draws only while it is the one called and in front (cur N_PART, none called, is also the tracker's page:
+ * with the tracker in front, no part is) */
+static uint32_t front(void) { return cur == focus && focus < N_PART; }
 static void p_fill(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c) { if (front()) H->fill(x, y, w, h, c); }
 static void p_text(int32_t x, int32_t y, int32_t w, uint32_t big, const char *s, uint16_t fg, uint32_t c)
 {
@@ -486,6 +488,19 @@ static void t_ui(uint32_t ev, int32_t arg)
     }
 }
 
+/* the lights on the tracker's and the mix page: the buttons that do something there glow (the host's dim light: what
+ * can be pressed), those in lit lit; the keys dark (a part's page lights them while its notes sound). SEL and HOME
+ * are the host's. Set every draw: the part in front before had its own */
+static void leds(uint32_t use, uint32_t lit)
+{
+    uint32_t i;
+    for (i = 0; i < 14u; i++)
+        if (i != HB_BTN_SEL && i != HB_BTN_HOME)
+            H->led(i, lit >> i & 1u ? 1u : use >> i & 1u ? 2u : 0u);
+    for (i = 0; i < 27u; i++)
+        H->led(HB_LED_KEY(i), 0u);
+}
+
 /* drawing: a line a canvas (240 x 16), what it shows hashed, drawn again when that changes */
 #define C_BG   0x0000u
 #define C_DIM  HB_RGB(110, 110, 120)
@@ -635,9 +650,10 @@ static void t_draw(uint32_t full)
         H->cv_text(4, 0, 0, t, C_DIM);
         H->cv_blit(0, 222);
     }
-    H->led(HB_BTN_PLAY, t_run);
-    H->led(HB_BTN_REC, editing);
-    H->led(HB_BTN_GLO, song_view);
+    leds((1u << HB_BTN_PLAY | 1u << HB_BTN_REC | 1u << HB_BTN_GLO | 1u << HB_BTN_SAVE | 1u << HB_BTN_EDIT |
+          1u << HB_BTN_ENV | 1u << HB_BTN_LFO | 1u << HB_BTN_ARP) | (song_view || editing ? 1u << HB_BTN_FX : 0u) |
+         (song_view ? 0u : 1u << HB_BTN_SEQ),
+         (t_run ? 1u << HB_BTN_PLAY : 0u) | (editing ? 1u << HB_BTN_REC : 0u) | (song_view ? 1u << HB_BTN_GLO : 0u));
 }
 
 /* ---- the mix page (after the tracker): KNOB1..4 the levels of four parts, SELECT the next four (more than four
@@ -715,6 +731,7 @@ static void m_draw(uint32_t full)
         lv_dirty = 0;
         H->save(&lv, sizeof lv);
     }
+    leds(1u << HB_BTN_PLAY | (has_seq(m_sel) ? 1u << HB_BTN_SEQ : 0u), t_run ? 1u << HB_BTN_PLAY : 0u);
 }
 
 /* ---- the pack */
