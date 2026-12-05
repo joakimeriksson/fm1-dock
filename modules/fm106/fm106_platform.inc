@@ -47,8 +47,13 @@ static void str_cpy(char *d, const char *s, unsigned max)   /* (Dinghy's libc.c)
 }
 
 /* the main loop's few moments with the audio interrupt's state (the CPU's own flag, no register) */
+#ifdef HB_SIM                                   /* sdk/host/hb_host_sim.c: no interrupts to mask */
+static void fm1_irq_off(void) {}
+static void fm1_irq_on(void) {}
+#else
 static void fm1_irq_off(void) { __asm__ volatile("cli" ::: "memory"); }
 static void fm1_irq_on(void) { __asm__ volatile("csync\n\tsti" ::: "memory"); }
+#endif
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
 static uint32_t fm106_now_ms(void) { return fm1_ms; }
 

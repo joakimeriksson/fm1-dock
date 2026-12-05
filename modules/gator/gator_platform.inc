@@ -21,8 +21,13 @@ int memcmp(const void *a, const void *b, unsigned n);
 #define FW_FRAME_MS 15u                         /* main.c's frame */
 
 /* the main loop's few moments with the audio interrupt's state (the CPU's own flag, no register) */
+#ifdef HB_SIM                                   /* sdk/host/hb_host_sim.c: no interrupts to mask */
+static void fm1_irq_off(void) {}
+static void fm1_irq_on(void) {}
+#else
 static void fm1_irq_off(void) { __asm__ volatile("cli" ::: "memory"); }
 static void fm1_irq_on(void) { __asm__ volatile("csync\n\tsti" ::: "memory"); }
+#endif
 
 /* ---- the panel: GATOR's FW_BTN_* and FW_KNOB_* from the host's ids (input.c's matrix) */
 static const uint8_t GATOR_BTN[FW_BTN_COUNT] = {HB_BTN_FX, HB_BTN_SEL, HB_BTN_ENV, HB_BTN_LFO, HB_BTN_EDIT, HB_BTN_GLO,

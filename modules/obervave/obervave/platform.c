@@ -40,8 +40,13 @@ static int memcmp(const void *a, const void *b, unsigned n)
 }
 
 /* the main loop's few moments with the audio interrupt's state (the CPU's own flag, no register) */
+#ifdef HB_SIM                                   /* sdk/host/hb_host_sim.c: no interrupts to mask */
+static void fm1_irq_off(void) {}
+static void fm1_irq_on(void) {}
+#else
 static void fm1_irq_off(void) { __asm__ volatile("cli" ::: "memory"); }
 static void fm1_irq_on(void) { __asm__ volatile("csync\n\tsti" ::: "memory"); }
+#endif
 
 /* ---- the LEDs: lit, and the glow under it */
 static uint64_t obv_lit, obv_glow, obv_sent_lit, obv_sent_glow;

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# The module check, on every pull request that touches a module or what modules build on: the module factory's
+# (joakimeriksson/fm1-dock-mf) .github/workflows/check.yml, run on this pull request's tree. It builds and sizes each
+# module the change touches, runs a synth under ASan and UBSan on the factory's behaviour script, then boots it alone
+# in the host in fm1-emu and plays it. The factory's CLAUDE.md says what each check means.
+name: module-check
+
+on:
+  pull_request:
+    paths:
+      - modules/**
+      - firmware/dock/**
+      - tools/hbmod.py
+      - tools/build.py
+      - tools/dock.py
+      - .github/workflows/module-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: joakimeriksson/fm1-dock-mf/.github/workflows/check.yml@main
+    with:
+      dock: true
