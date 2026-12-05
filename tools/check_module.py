@@ -14,7 +14,12 @@ Exit 1 if any module fails a check. What runs today (the rest of the plan's leve
 
   1. builds and fits   tools/hbmod.py builds the .dock (it fails the build on RAM, .ram_text, relocation and ROM
                        address errors); the .dock must fit in a deploy file (272 KiB)
-  2. runs              a synth is packed alone into the host's XIP image (tools/build.py --no-package --only: no
+  2-3. on this computer sdk/host/hb_host_sim.c runs the synth's own sources under ASan and UBSan on
+                       sdk/scripts/behaviour.txt: no memory error, no NaN reaching an int, nothing beyond 4x full scale,
+                       nothing written past the block; a note sounds and stops after its note off, a chord sounds,
+                       sixteen notes steal voices and all stop, a note held by CC64 stops when it comes up. Ignoring
+                       CC64 or CC123 (the host leaves both to the module) and headroom over full scale are warnings.
+  2. in fm1-emu        a synth is packed alone into the host's XIP image (tools/build.py --no-package --only: no
                        SDK), booted in fm1-live, picked, and played: a key on the panel, a MIDI note into the DIN
                        jack, a three-note MIDI chord. Each must sound; the host must load it and strike nothing; no
                        block may overrun; the worst block must stay under CPU_GATE % of the emulator's budget.
@@ -43,6 +48,7 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC / "tools"))
 import hbmod  # noqa: E402
+import hbsim  # noqa: E402
 
 CPU_GATE = 50.0                     # % of a block (BLOCK_TICKS) in fm1-emu, for a new module
 BASELINE = SRC / "tests" / "factory" / "cpu_baseline.json"
@@ -50,7 +56,7 @@ SESSIONS = SRC / "tests" / "factory" / "sessions.json"     # a module's own sess
 DEPLOY_MAX = 272 * 1024             # one deploy file (hb_module.h, tools/hbdeploy.py)
 NOT_PLAYED = hbmod.HB_F_FX | hbmod.HB_F_BLE | hbmod.HB_F_MIRROR | hbmod.HB_F_PROBE | getattr(hbmod, "HB_F_STAGE", 0)
 EVERYTHING = ("firmware/dock/", "modules/lib/", "modules/module.ld", "modules/fx.ld", "tools/hbmod.py",
-              "tools/build.py", "tools/check_module.py")   # a change here can break any module
+              "tools/build.py", "tools/check_module.py", "tools/hbsim.py", "sdk/")   # a change here can break any module
 
 # The session (ms; fm1-live's FM1_BENCH_KEYS, tools/dock.py): the picker opens and picks slot 1 (the module; the
 # built-in sine is 0), then a panel key, a MIDI note, a MIDI chord. WINDOWS: where each must sound, in the WAV's
@@ -117,24 +123,32 @@ class Report:
         self.d = {"module": name, "checks": [], "ok": True}
         self.out = out
 
-    def check(self, check, ok, why, **data):
-        self.d["checks"].append({"check": check, "ok": bool(ok), "why": why, **data})
-        self.d["ok"] &= bool(ok)
-        print(f"  {'ok  ' if ok else 'FAIL'} {check}: {why}")
+    def check(self, check, ok, why, warn=False, **data):
+        """warn: a failure is reported but does not fail the module (a behaviour the host leaves to it)"""
+        self.d["checks"].append({"check": check, "ok": bool(ok), "why": why, **({"warn": True} if warn else {}), **data})
+        if not warn:
+            self.d["ok"] &= bool(ok)
+        print(f"  {'ok  ' if ok else 'warn' if warn else 'FAIL'} {check}: {why}")
         return ok
 
     def save(self):
         (self.out / "report.json").write_text(json.dumps(self.d, indent=2) + "\n")
 
 
+def module_dir(name):
+    """modules/NAME, or a directory given as a path (a module outside modules/: tests/factory/broken/nan)"""
+    return Path(name).resolve() if "/" in name else SRC / "modules" / name
+
+
 def check_module(name, out_root, emu=True, baseline=None):
+    mdir = module_dir(name)
+    name = mdir.name
     out = out_root / name
     out.mkdir(parents=True, exist_ok=True)
     rep = Report(name, out)
     print(f"{name}:")
-    mdir = SRC / "modules" / name
     if not mdir.is_dir():
-        rep.check("exists", False, f"no modules/{name}")
+        rep.check("exists", False, f"no module directory {shown(mdir)}")
         rep.save()
         return rep.d
 
@@ -155,20 +169,147 @@ def check_module(name, out_root, emu=True, baseline=None):
               f"{len(blob) / 1024:.1f} KiB of {DEPLOY_MAX // 1024} KiB a deploy file; RAM {size['ram'] / 1024:.1f} KiB, "
               f".ram_text {size['ram_text']} B (hbmod checked their limits)")
 
-    # 2. runs
+    session = json.loads(SESSIONS.read_text()).get(name, {}) if SESSIONS.exists() else {}
+    # 2 and 3. runs safely and behaves, on this computer (sdk/host/hb_host_sim.c)
+    if h["flags"] & NOT_PLAYED:
+        rep.d["sim"] = "skipped: not a synth (effects run through tests/fx_host.c, not yet here)"
+    elif hbmod.read_cfg(mdir).get("parts"):
+        rep.d["sim"] = "skipped: a pack (its parts are checked as their own modules)"
+    else:
+        check_sim(mdir, out, rep, session)
+
+    # 2. runs, in fm1-emu
     if h["flags"] & NOT_PLAYED:
         rep.d["emu"] = "skipped: not a synth (effects, BLUETOOTH, BIG SCREEN, stages wait for the Phase 1 host harness)"
         print(f"  skip emu: {rep.d['emu']}")
     elif not emu:
         rep.d["emu"] = "skipped: --no-emu"
     else:
-        check_emu(name, h["name"], out, rep, baseline or {})
+        check_emu(name if mdir.parent == SRC / "modules" else str(mdir), h["name"], out, rep, baseline or {})
     rep.save()
     return rep.d
 
 
+def levels(wav, windows):
+    """{name: (peak, rms)} of the WAV's samples in each (t0, t1) window, in seconds"""
+    w = wave.open(str(wav))
+    d = w.readframes(w.getnframes())
+    x = struct.unpack(f"<{len(d) // 2}h", d)
+    out = {}
+    for name, (t0, t1) in windows.items():
+        seg = x[int(t0 * 44100) * 2:int(t1 * 44100) * 2] or (0,)
+        out[name] = (max(abs(v) for v in seg), math.sqrt(sum(v * v for v in seg) / len(seg)))
+    return out
+
+
+def ac_rms(x, a, b):
+    """rms of the left channel's samples a..b (frames) with their mean taken out, and the mean"""
+    seg = x[2 * a:2 * b:2] or (0,)
+    mean = sum(seg) / len(seg)
+    return math.sqrt(sum((v - mean) ** 2 for v in seg) / len(seg)), mean
+
+
+def stops(wav, end_s):
+    """does the sound stop by end_s: (ok, why, dc). Quiet, or a tail still falling at TAIL_DB_PER_S; a level that
+    holds is a stuck note"""
+    w = wave.open(str(wav))
+    d = w.readframes(w.getnframes())
+    x = struct.unpack(f"<{len(d) // 2}h", d)
+    f = lambda t: int(t * 44100)
+    last, dc = ac_rms(x, f(end_s - 0.5), f(end_s))
+    earlier, _ = ac_rms(x, f(end_s - 2.5), f(end_s - 2.0))
+    lv, ev = dbfs(last), dbfs(earlier)
+    if lv <= QUIET_DBFS:
+        return True, f"{lv:.1f} dBFS", dc
+    rate = (ev - lv) / 2.0
+    if rate >= TAIL_DB_PER_S:
+        return True, f"{lv:.1f} dBFS and falling {rate:.0f} dB/s (a tail)", dc
+    return False, f"{lv:.1f} dBFS, holding ({rate:+.0f} dB/s)", dc
+
+
+def dbfs(v):
+    return 20 * math.log10(max(v, 0.5) / 32767)
+
+
+QUIET_DBFS = -60.0                  # AC rms (DC removed) of the last 0.5 s of a let-go phase: quiet
+TAIL_DB_PER_S = 3.0                 # or still falling this fast over its last 2 s: a tail (reverb, delay), not a stuck note
+DC_DBFS = -50.0                     # a DC offset over this in the last 0.5 s is a warning
+UB_FAILS = {"nan-or-overflow-to-int", "out-of-bounds", "null", "division", "misaligned", "other"}
+
+
+def check_sim(mdir, out, rep, session):
+    r = hbsim.run(mdir, out=out / "sim", packs=session.get("packs", ()))
+    if not rep.check("sim build", r["built"], "the module's sources with sdk/host/hb_host_sim.c, ASan and UBSan"
+                     if r["built"] else f"does not build on this computer (see {r['log']})"):
+        return
+    st = r.get("stats") or {}
+    findings = hbsim.sanitizer_findings(r["sanitizer"])
+    asan = [f for f in findings if f[0].startswith("asan")]
+    rep.check("sim runs", r["ran"] and r["rc"] == 0 and not asan and st.get("init", 1) == 0,
+              "the behaviour script to its end" if r["ran"] and r["rc"] == 0 and not asan and st.get("init") == 0 else
+              f"{asan[0][0]} in {asan[0][1]}: {asan[0][2]}" if asan else
+              f"init() returned {st['init']}" if st.get("init") else f"stopped (exit {r['rc']}; see {r['log']})")
+    ub = [f for f in findings if f[0].startswith("ubsan")]
+    bad = [f for f in ub if f[0].split()[1] in UB_FAILS]
+    rep.check("undefined behaviour", not bad, "none that changes the sound" if not bad else
+              "; ".join(f"{k.split()[1]} at {w}: {t}" for k, w, t in bad[:3]) + (f" (+{len(bad) - 3})" if len(bad) > 3 else ""))
+    soft = [f for f in ub if f[0].split()[1] not in UB_FAILS]
+    if soft:
+        rep.check("undefined behaviour (fixed point)", False, "; ".join(f"{k.split()[1]} at {w}" for k, w, _ in soft[:3])
+                  + (f" (+{len(soft) - 3})" if len(soft) > 3 else "") + ": wraps on the chip as on this computer, "
+                  "but a compiler may assume it never happens", warn=True)
+    rep.d["sanitizer"] = [{"kind": k, "where": w, "text": t} for k, w, t in findings]
+    phases = {p["name"]: p for p in st.get("phases", [])}
+    if not phases:
+        return
+    wild = [p for p in phases.values() if p["wild"]]
+    rep.check("range", not wild, "nothing beyond 4x full scale" if not wild else
+              f"{wild[0]['wild']} samples beyond 4x full scale (an overflow or garbage), first at "
+              f"{wild[0]['first_wild_ms']} ms in '{wild[0]['name']}'")
+    guard = [p for p in phases.values() if p["guard"]]
+    rep.check("render stays in its buffer", not guard, "nothing written past n frames" if not guard else
+              f"render() wrote past its 256 frames, first at {guard[0]['first_guard_ms']} ms in '{guard[0]['name']}'")
+    over = [p for p in phases.values() if p["clip"]]
+    if over:
+        rep.check("headroom", False, ", ".join(f"'{p['name']}' {dbfs(p['peak']):+.1f} dBFS" for p in over)
+                  + " before MASTER (the host scales and clamps after; tests/level_test.py judges real clipping)", warn=True)
+    if session.get("sim") == "safety":
+        rep.d["sim_behaviour"] = "skipped: " + session.get("why", "its own session")
+        return
+    win = lambda n, a, b: (phases[n]["start_ms"] / 1000 + a, phases[n]["start_ms"] / 1000 + b)
+    tail = lambda n: (phases[n]["end_ms"] / 1000 - 0.5, phases[n]["end_ms"] / 1000)
+    lv = levels(r["wav"], {"note": win("note", 0.1, 0.9), "release": tail("release"),
+                           "sustained": win("sustained", 0.3, 0.9), "sustain_release": tail("sustain_release"),
+                           "chord8": win("chord8", 0.1, 1.9), "all_off": tail("all_off"),
+                           "steal": win("steal", 0.4, 1.9), "steal_release": tail("steal_release")})
+    rep.d["sim_levels"] = {k: {"peak_dbfs": round(dbfs(p), 1), "rms_dbfs": round(dbfs(q), 1)} for k, (p, q) in lv.items()}
+    sounds = lambda k: lv[k][0] >= SOUNDS
+    rep.check("a note sounds", sounds("note"), f"MIDI C4: peak {dbfs(lv['note'][0]):.1f} dBFS")
+    end = lambda n: phases[n]["end_ms"] / 1000
+    dcs = []
+
+    def let_go(check, phase, after, stuck):
+        ok, why, dc = stops(r["wav"], end(phase))
+        dcs.append(dc)
+        rep.check(check, ok, f"{why}, 3.5-4 s after {after}" + ("" if ok else f": {stuck}"))
+    let_go("silent after release", "release", "the note off", "a stuck note")
+    rep.check("sustain holds", sounds("sustained"), f"{dbfs(lv['sustained'][0]):.1f} dBFS with CC64 down after the "
+              "note off" + ("" if sounds("sustained") else ": CC64 ignored"), warn=True)
+    let_go("silent after sustain", "sustain_release", "CC64 up", "a note stuck under the pedal")
+    rep.check("a chord sounds", sounds("chord8"), f"eight notes: peak {dbfs(lv['chord8'][0]):.1f} dBFS")
+    ok, why, dc = stops(r["wav"], end("all_off"))
+    rep.check("all notes off", ok, f"{why}, 3.5-4 s after CC123" + ("" if ok else
+              ": CC123 ignored (the host leaves it to the module)"), warn=True)
+    rep.check("voice stealing", sounds("steal"), f"sixteen notes held: peak {dbfs(lv['steal'][0]):.1f} dBFS")
+    let_go("silent after stealing", "steal_release", "all sixteen let go", "a voice stuck after stealing")
+    worst_dc = max(dcs, key=abs)
+    if dbfs(abs(worst_dc)) > DC_DBFS:
+        rep.check("DC offset", False, f"{worst_dc:+.0f} ({dbfs(abs(worst_dc)):.1f} dBFS) when silent: the host's "
+                  "output and the next effect get it too", warn=True)
+
+
 def check_emu(dirname, modname, out, rep, baseline):
-    session = json.loads(SESSIONS.read_text()).get(dirname, {}) if SESSIONS.exists() else {}
+    session = json.loads(SESSIONS.read_text()).get(Path(dirname).name, {}) if SESSIONS.exists() else {}
     if session:
         rep.d["session"] = session.get("why", "its own (tests/factory/sessions.json)")
     r, secs = run([sys.executable, SRC / "tools" / "build.py", "--no-package", "--only", "--modules", dirname],
@@ -211,7 +352,7 @@ def check_emu(dirname, modname, out, rep, baseline):
     rep.check("no strikes", strikes and strikes[1].strip() == "none",
               f"strikes: {strikes[1].strip() if strikes else '(no line in the log)'}")
     rep.check("no overruns", overruns == 0, f"{overruns} of {blocks} blocks late")
-    base = baseline.get(dirname)
+    base = baseline.get(Path(dirname).name) if "/" not in dirname else None
     if base is None:
         rep.check("cpu", worst <= CPU_GATE, f"worst block {worst:.1f} % in fm1-emu (gate {CPU_GATE:.0f} %; "
                   f"~{worst * 1.5:.0f}-{worst * 2:.0f} % on an FM-1, unmeasured)")
@@ -251,7 +392,7 @@ def markdown(results):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("names", nargs="*", help="modules/<NAME> directories")
+    ap.add_argument("names", nargs="*", help="modules/<NAME>, or a module directory's path")
     ap.add_argument("--changed", metavar="REF", help="the modules a diff against REF touches")
     ap.add_argument("--list-changed", metavar="REF", help="print the modules a diff against REF touches, and stop")
     ap.add_argument("--no-emu", action="store_true")

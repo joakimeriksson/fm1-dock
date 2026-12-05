@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# The module factory's check (Phase 0): on a pull request, every module it touches goes through
-# tools/check_module.py: built and sized, then a synth packed alone into the host, booted in fm1-emu's fm1-live
-# (headless), picked and played. The reports, the audio and the screens are the run's artifact; the summary is
+# The module factory's check: on a pull request, every module it touches goes through tools/check_module.py: built
+# and sized; a synth run on this runner under ASan and UBSan on the standard behaviour script (sdk/host/hb_host_sim.c,
+# the runner's gcc); then packed alone into the host, booted in fm1-emu's fm1-live (headless), picked and played.
+# The deliberately broken modules (tests/factory/broken) must fail, each for its own reason. The reports, the audio and the screens are the run's artifact; the summary is
 # on the run's page. A change to the module interface, modules/lib or the build tools checks every module.
 #
 # fm1-live is built from fm1-emu at FM1_EMU (a pinned commit) and kept in the Actions cache under its hash: a new
@@ -18,6 +19,8 @@ on:
       - tools/build.py
       - tools/dock.py
       - tools/check_module.py
+      - tools/hbsim.py
+      - sdk/**
       - tests/factory/**
       - .github/workflows/module-check.yml
   workflow_dispatch:
@@ -110,6 +113,10 @@ jobs:
           export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain FM1_LIVE=$HOME/fm1-live/fm1-live
           # shellcheck disable=SC2086
           python3 tools/check_module.py --markdown "$GITHUB_STEP_SUMMARY" $NAMES
+
+      - name: The broken modules fail, each for its own reason
+        if: steps.which.outputs.names != ''
+        run: python3 tests/factory/broken/expect.py
 
       - name: Reports, audio and screens
         if: always() && steps.which.outputs.names != ''

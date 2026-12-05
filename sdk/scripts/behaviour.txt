@@ -1,0 +1,61 @@
+# The standard behaviour script (sdk/host/hb_host_sim.c; tools/check_module.py reads its phases). Every synth plays it.
+# Times in ms. The first 3 s are the module's own start (VECTOR37's boot flight takes 3 s, and MIDI waits for it):
+# nothing is played, as a person picks a module and then plays. Each phase that ends in a let-go has 4 s to fall quiet: what still sounds then is a stuck note.
+0 phase start
+3500 phase note
+3500 on 60 100
+4500 off 60
+4500 phase release
+8500 phase sustain
+8500 cc 64 127
+8600 on 64 100
+9000 off 64
+9000 phase sustained
+10000 cc 64 0
+10000 phase sustain_release
+14000 phase chord8
+14000 on 48 100
+14010 on 52 100
+14020 on 55 100
+14030 on 59 100
+14040 on 60 100
+14050 on 64 100
+14060 on 67 100
+14070 on 71 100
+16000 cc 123 0
+16000 phase all_off
+20000 phase steal
+20000 on 36 100
+20020 on 39 100
+20040 on 43 100
+20060 on 46 100
+20080 on 48 100
+20100 on 51 100
+20120 on 55 100
+20140 on 58 100
+20160 on 60 100
+20180 on 63 100
+20200 on 67 100
+20220 on 70 100
+20240 on 72 100
+20260 on 75 100
+20280 on 79 100
+20300 on 82 100
+22000 off 36
+22000 off 39
+22000 off 43
+22000 off 46
+22000 off 48
+22000 off 51
+22000 off 55
+22000 off 58
+22000 off 60
+22000 off 63
+22000 off 67
+22000 off 70
+22000 off 72
+22000 off 75
+22000 off 79
+22000 off 82
+22000 phase steal_release
+26000 end

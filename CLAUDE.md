@@ -16,21 +16,35 @@ Run it before every push. It writes `build/check/NAME/report.json` and, for a sy
 listen to", nothing more. CI (`.github/workflows/module-check.yml`) runs the same command on every pull request that
 touches a module, and on every module when `firmware/dock/`, `modules/lib/` or the build tools change.
 
-What it checks today (Phase 0 of the module factory):
+What it checks today (Phases 0 and 1 of the module factory):
 
 1. **Builds and fits.** `tools/hbmod.py` builds the `.dock` and fails on RAM, `.ram_text`, relocation and ROM-address
    errors; the file must be under 272 KiB.
-2. **Runs.** A synth is packed alone into the host (`tools/build.py --no-package --only --modules NAME`; no SDK),
-   booted in fm1-live, picked, played with a panel key, a MIDI note and a MIDI chord. Each must sound; the host must
-   load it, strike nothing and see no late block; the worst block must stay under **50 % in fm1-emu**. Effects,
-   BLUETOOTH, BIG SCREEN and stages are built and sized only for now.
+2. **Runs safely, on this computer.** `sdk/host/hb_host_sim.c` runs the synth's own sources under ASan and UBSan on
+   `sdk/scripts/behaviour.txt`. It fails on a memory error, a NaN reaching an int, any other undefined behaviour that
+   changes the sound, a sample beyond 4x full scale, or `render()` writing past its 256 frames.
+3. **Behaves.** On the same run: a note sounds and is quiet (-60 dBFS) 4 s after its note off; a note held by CC64
+   stops when the pedal comes up; an eight-note chord sounds; sixteen notes steal voices and all stop. Ignoring CC64
+   or CC123 (the host leaves both to the module), signed overflow and shifts in fixed point, and headroom over full
+   scale before MASTER are warnings: reported, not failed.
+4. **Runs in fm1-emu.** A synth is packed alone into the host (`tools/build.py --no-package --only --modules NAME`;
+   no SDK), booted in fm1-live, picked, played with a panel key, a MIDI note and a MIDI chord. Each must sound; the
+   host must load it, strike nothing and see no late block; the worst block must stay under **50 % in fm1-emu**.
+
+Effects, BLUETOOTH, BIG SCREEN, stages and packs are built and sized only for now.
+
+`tools/hbsim.py modules/NAME [SCRIPT]` runs level 2-3 alone (seconds; Docker on a Mac, as modules use ELF sections):
+`build/hbsim/NAME/sim.wav`, `sim.json` (per phase: peak, over full scale, wild samples, guard) and `sanitizer.txt`.
+Write your own script in its format (`sdk/host/hb_host_sim.c` lists the commands) to test a feature while you work.
+`tests/factory/broken/` holds three modules broken on purpose; `tests/factory/broken/expect.py` checks that each
+still fails for its own reason. Never "fix" them.
 
 A module that does not play notes the usual way (a rhythm machine) gets its own session in
 `tests/factory/sessions.json`. A module in the tree that was over the CPU gate before the factory is listed in
 `tests/factory/cpu_baseline.json`: it may not get worse.
 
 Needs: `JIELI_TOOLCHAIN` (default `~/.jieli/toolchain`, from `tools/get_toolchain.sh`; on macOS the build runs it in
-Docker) and `FM1_LIVE` (default `~/work/fm1-emu/target/release/fm1-live`).
+Docker), `FM1_LIVE` (default `~/work/fm1-emu/target/release/fm1-live`), and gcc with ASan (Linux) or Docker (`gcc:14`).
 
 ## A module
 
@@ -81,7 +95,7 @@ ones that touch what you changed. A change to `firmware/` also runs `./build.sh`
 
 ## The factory's plan
 
-`check_module.py` grows phase by phase: a host harness on this computer under ASan/UBSan (Phase 1), measured CPU,
+`check_module.py` grows phase by phase: the host harness (Phase 1, here now; preset save and load still to come), measured CPU,
 flash and RAM figures and the device ratio (Phase 2), measurements against a module's `spec.toml` and a reference
 (Phase 3), then agents for triage, building, fixing and review (Phase 4). Until a phase lands, its checks are not
 there: do not claim them.
