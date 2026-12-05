@@ -714,6 +714,56 @@
   "accent": "#00e5a3",
   "alt": "S1Vave's PERFORM page: POLY SAW, program 01, with cutoff, resonance, envelope amount and portamento time"
  },
+ "varia": {
+  "file": "varia.dock",
+  "version": "0.1",
+  "source": "modules/varia: fm1-dock, tools/hbmod.py modules/varia; its engine va-fm1 26eff36, public build (modules/varia/take.py); fm1-dock's tracker (modules/lib/tracker.c)",
+  "by": "Joakim Eriksson",
+  "songs": "two songs of its own: Lift Off and Harbor Lights (.hbk: the page's Presets box, Restore from a file; they play the public set's patches, sent first with send.py)",
+  "title": "VARIA",
+  "module": "VARIA",
+  "author_url": "https://github.com/joakimeriksson",
+  "links": [
+   {
+    "label": "manual",
+    "url": "https://github.com/joakimeriksson/fm1-dock/tree/main/modules/varia#readme"
+   },
+   {
+    "label": "source",
+    "url": "https://github.com/joakimeriksson/fm1-dock/tree/main/modules/varia"
+   },
+   {
+    "label": "patches: the public set",
+    "url": "https://github.com/joakimeriksson/fm1-dock/raw/main/modules/varia/sets/varia-public-32.vaz"
+   },
+   {
+    "label": "song: Lift Off",
+    "url": "https://github.com/joakimeriksson/fm1-dock/raw/main/modules/varia/songs/lift-off.hbk"
+   },
+   {
+    "label": "song: Harbor Lights",
+    "url": "https://github.com/joakimeriksson/fm1-dock/raw/main/modules/varia/songs/harbor-lights.hbk"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "up to 12, on both cores, as many as the patch's cost allows; a drum kit beside them",
+  "description": "A four-partial virtual-analog synth with its whole editor on the panel: four oscillators a voice (saw, square, triangle, sine and their variants drawn at run time, SuperSAW, noise; sync, ring and cross-modulation between pairs), each with its filter (ladder or multimode), envelopes and two LFOs, a modulation matrix, a 16-step LFO, unison, an arpeggiator, and four parts on MIDI channels 1..4. A synthesized drum kit on channel 10 and the SMK-37's pads (16 instruments, their types, six kits), and fm1-dock's tracker playing the parts and the drums: songs made on the unit or from a MIDI file. Version 0.1, for feedback.",
+  "save": "SAVE, then a name with KNOB1 and KNOB2, then SAVE again: the patch goes into VARIA's banks. SAVE on the TRACKER page saves the song. The patch picked, the parts and the kit are kept by themselves.",
+  "tags": [
+   "synth",
+   "poly",
+   "virtual analog",
+   "multitimbral",
+   "drums",
+   "tracker",
+   "songs"
+  ],
+  "kind": "analog",
+  "untested": false,
+  "screenshot": "media/screen_varia.png",
+  "accent": "#ffb000",
+  "alt": "VARIA's screen: the FILTER page, the ladder's response over the last note's harmonics"
+ },
  "fxtrio": {
   "file": "fxtrio.dock",
   "version": "1",
