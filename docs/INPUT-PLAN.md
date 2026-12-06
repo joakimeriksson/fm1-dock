@@ -387,7 +387,8 @@ A synth of parts plays several synths at once, each on its own MIDI channel; the
   audio interrupt on a 32-frame grid (0.7 ms: a row's hits land 22048 samples apart where 22050 is exact); MIDI clock
   (HB_F_MIDI_RT: in the audio interrupt) paces it at 6 clocks a row while it comes, start and stop too. Its notes go
   out over MIDI from the main loop, up to a block (5.8 ms) after they sound. The song is the pack's bank (SAVE).
-  Controls: the comment at the top of pack.c.
+  Controls: the comment at the top of pack.c. It is a library now (modules/lib/tracker.c, docs/TRACKER.md): a module
+  can host it with its own number of tracks, patterns and FX slots.
 - **Timing under the screen**: a full screen takes a few hundred ms to draw, and the stage ran only between draws.
   The host now runs the stage's tick while the main loop waits for a screen transfer (`lcd_yield`, once a ms, never
   from within the input path or the stage).
