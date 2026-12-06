@@ -1730,8 +1730,9 @@ static int din_get(uint8_t *st_, uint8_t *d1, uint8_t *d2)
         din_fr++;
         if (b >= 0xF8u)
             continue;                           /* real time: din_pull took it (rt_in) */
-        if (b == 0xF7u && din_sx > 1u)
-            df_din_n = din_sx - 1u;
+        if (b == 0xF7u && din_sx > 5u && df_din[0] == 0x7Du && df_din[1] == 0x48u && df_din[2] == 0x42u)
+            df_din_n = din_sx - 1u;             /* ours only, as hb_sysex: a shorter one (an identity request,
+                                                 * a KeyStep Pro's) made deploy_frame unpack n - 5 bytes (#132) */
         if (din_sx && b < 0x80u) {
             if (din_sx <= DF_MAX)
                 df_din[din_sx++ - 1u] = (uint8_t)b;
@@ -2947,6 +2948,10 @@ static uint32_t deploy_frame(void)
     uint32_t rn = 1;
     char name[24];
     memset(r, 0, sizeof r);
+    if (n < 5u || n > DF_MAX) {                 /* (both sources check this before; never unpack n - 5 < 0) */
+        if (usb_src) df_usb_r++; else df_din_n = 0;
+        return 0;
+    }
     cmd = p[3];
     seq = p[4];
     len = ota_unpack7(p + 5, n - 5u, d_msg, sizeof d_msg);

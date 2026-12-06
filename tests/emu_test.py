@@ -570,6 +570,15 @@ def main():
     check("boot_safe", "safe boot" in log and "started 00000000" in log and peak(s, 0.9, 1.3) > 1000 and peak(s, 1.8, 2.0) == 0,
           "OCT+ held at power-on: the built-in sine starts and plays a key")
 
+    # #132: SysEx that is not ours into the DIN jack, among clock and transport (a KeyStep Pro): short ones (an
+    # identity request, 4 bytes; F0 F7) hung the main loop in deploy_frame and then crashed; a note after them plays
+    sx = ["f07e7f0601f7", "f0f7", "f07ef7", "f0002064010203f7", "f07e7f060102f7"]
+    k = [f"{600 + 23 * i}:mf8" for i in range(60)] + ["590:mfa", "2000:mfc"]
+    k += [f"{700 + 150 * i}:m{x}" for i, x in enumerate(sx)] + ["1600:m903c7f", "2100:m803c00"]
+    s, log = run("din_sysex", ",".join(k), 2600)
+    check("din_sysex", "FAULT" not in log and peak(s, 1.5, 1.9) > 1000 and peak(s, 2.3, 2.4) == 0,
+          "short and foreign SysEx with clock into the DIN jack: no hang, a note after them plays (#132)")
+
     # OPTIONS, ABOUT: its page, the version on its first line in the accent colour (8 px a character, from x 4);
     # HOME: OPTIONS again, ABOUT the line picked
     at = f"700:8,750:8^,900:e6:{1 + len(names) + O_ABOUT},1100:3,1150:3^"
