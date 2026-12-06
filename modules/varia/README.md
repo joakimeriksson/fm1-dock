@@ -109,6 +109,19 @@ added. [sets/varia-public-56.md](sets/varia-public-56.md) lists the public set: 
 leads, pads, brass, keys, bells, effects, showcases for the step LFO and the matrix, and 24 made for the songs: acid
 lines, basses, stabs, pads, string machines, a theremin-like lead, wind, sea and space effects).
 
+## Importing tones in the browser
+
+VARIA's page on the site ([docs/varia/import.html](../../docs/varia/import.html), and the section *Import tones* of
+the VARIA page) reads your own tone files of the ZEN-Core family, `.svz` and `.b67` tone libraries, in the browser,
+and turns their virtual-analog tones (partials built from VA, SuperSAW and noise oscillators) into VARIA patches: play
+them on VARIA's engine there (a play button, or the computer's keys), pick up to 64 into a set, and send it to VARIA
+over Web MIDI (the port you pick), or save it as a `.vaz` for `send.py`. Partials that play samples and the tones'
+effects are left out; matrix routes VARIA does not model are shown. Nothing of the files leaves the browser.
+
+The pieces: `docs/varia/svz.js` and `b67.js` (the readers), `vapatch.js` and `vapz.js` (`tools/vapatch.py`'s
+layout and `tools/vapz.py`'s packer, byte for byte), `varia.wasm` with `varia-worklet.js` (the audition) and
+`import.js` (the page). `node tests/varia_import_test.mjs` checks them without any tone file of anyone's.
+
 ## Four parts on MIDI channels 1..4
 
 VARIA plays four parts at once, one on each of MIDI channels 1..4 (notes on other channels play part 1; channel 10 is
@@ -300,6 +313,11 @@ RAM: 121 KB.
     ./build.sh --modules varia --only            # a package with it built in, for fm1-emu
     modules/varia/emu_check.py                   # the editor in fm1-emu: every scenario
     modules/varia/load_check.py                  # the CPU: patches and chords at 360 MHz
+    modules/varia/wasm/build.sh                  # docs/varia/varia.wasm: the engine for the import page
+
+`wasm/build.sh` needs a clang that targets wasm32 (Homebrew's LLVM, `brew install llvm`: Apple's clang has none) and
+a linker for wasm: `$WASM_LD`, LLVM's `wasm-ld`, or Rust's `rust-lld` (any rustup toolchain). The engine is
+freestanding (no libc), so the same sources give the same `varia.wasm`.
 
 The engine (`engine/`), its tables' generator (`tools/gen_public_tables.mjs`) and the patch tools (`tools/vapatch.py`,
 `tools/vapz.py`) are copied from va-fm1 by `take.py`; `make_presets.py` makes the nine OWN patches,
