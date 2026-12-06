@@ -10,7 +10,7 @@ tools/fm1_install.py checks a package before it installs one (identity, update l
 
 A release may carry the SMK-37's packages beside the FM-1's (fm1-dock: NAME-X.Y-smk37.fwsc, -smk37-elite, -smk37-mke):
 those go into the firmware's "variants", by the model their identity names, for the page to pick by the keyboard.
-The empty dock and the synth packs (NAME-X.Y.Z-empty.fwsc, -analog, -digital, and their -smk37...) go into the
+The empty dock and the synth packs (NAME-X.Y.Z-empty.fwsc, -analog, -digital, -klingklang, and their -smk37...) go into the
 firmware's "packs", by name, each with its own variants (a pack may have no FM-1 package, or no SMK-37 one): the page
 offers them beside the normal package.
 
@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-PACK = re.compile(r"-(empty|analog|digital)(-smk37[-a-z]*)?\.fwsc$")
+PACK = re.compile(r"-(empty|analog|digital|klingklang)(-smk37[-a-z]*)?\.fwsc$")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fm1_install  # noqa: E402
@@ -111,7 +111,7 @@ def main(argv):
         fid, _, repo = arg.partition("=")
         rel = gh_json(f"repos/{repo}/releases/latest")
         releases[fid] = {**rel, "repo": repo}
-        # the normal packages, and fm1-dock's empty dock and synth packs (NAME-X.Y.Z-empty.fwsc, -analog, -digital,
+        # the normal packages, and fm1-dock's empty dock and synth packs (NAME-X.Y.Z-empty.fwsc, -analog, -digital, -klingklang,
         # each also -smk37...) under the entry's "packs", for the page's package picker
         fwsc = [a for a in rel["assets"] if a["name"].endswith(".fwsc")]
         groups = {}
