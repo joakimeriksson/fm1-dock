@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VARIA import · fm1-dock</title>
+<meta name="description" content="Read your own .svz and .b67 tone files in the browser, play their virtual-analog tones on VARIA's engine, and send a set of them to VARIA on the FM-1 or SMK-37.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0d0c11" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f5fb" media="(prefers-color-scheme: light)">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<link rel="icon" href="../media/fm1-dock-icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="fm1-dock, its page"><img class="logo-light" src="../media/fm1-dock-light.svg" alt="fm1-dock"><img class="logo-dark" src="../media/fm1-dock.svg" alt="fm1-dock"></a>
+  <nav aria-label="Sections"><a href="../">fm1-dock</a><a href="./">VARIA</a><a href="#import">Import tones</a></nav>
+</header>
+
+<main id="main">
+<!-- the same section docs/varia/index.html carries; this page is its stand-alone test harness -->
+<section id="import" aria-labelledby="import-h">
+  <div class="sec-h"><h2 id="import-h">Import tones</h2></div>
+  <p class="sub">VARIA reads the tone files of the ZEN-Core family: <b>.svz</b> files (Zenology and the instruments
+    that save them) and <b>.b67</b> tone libraries. It plays their virtual-analog tones, the ones built from VA,
+    SuperSAW and noise oscillators; partials that play samples, and the tones' effects, are left out. Play a tone
+    here on VARIA's own engine, pick up to 64 into a set and send it to VARIA on your FM-1 or SMK-37, or save it as a
+    .vaz. Your files are read in this browser and go nowhere else.</p>
+  <div id="import-app"></div>
+</section>
+</main>
+
+<script type="module" src="import.js"></script>
+</body>
+</html>

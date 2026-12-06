@@ -279,6 +279,23 @@ export class Dock {
     return { at: rd32(d, 4), info, restarting: d[2] === 1 };
   }
 
+  // a file to the module playing, in MODULE frames (hb_module.h "a file to a module"; tools/hbdeploy.py send_file, as
+  // tools/dock.py send): B [size][arg], D [at][bytes] in order, E (asked once, with time: the module may write flash).
+  // progress(0..1). -> null when it was taken, else { step: "B" | "D" | "E", d: the reply } (d[0] fm1-dock's status:
+  // 9 no module playing that takes files, 11 the module refused it and d[1] says why)
+  async sendFile(bytes, arg = 0, progress = () => {}) {
+    const steps = [cat([0x42], u32(bytes.length), u32(arg))];
+    for (let at = 0; at < bytes.length; at += CHUNK) steps.push(cat([0x44], u32(at), bytes.subarray(at, at + CHUNK)));
+    steps.push(Uint8Array.of(0x45));
+    for (let i = 0; i < steps.length; i++) {
+      const end = i === steps.length - 1;
+      const d = await this.ask(CMD.MODULE, steps[i], end ? { timeout: 10000, tries: 1 } : { timeout: 1500, tries: 3 });
+      if (!d.length || d[0]) return { step: String.fromCharCode(steps[i][0]), d };
+      progress((i + 1) / steps.length);
+    }
+    return null;
+  }
+
   // ---- the modules' banks (their user presets; dock.c "the banks from the computer", tools/hbdeploy.py)
 
   // the banks in use: { banks: [{ slot, name (null: of no module on the unit), idx, key, size, crc }], slots, free },

@@ -13,6 +13,9 @@ panel, which patches you miss? Open an issue at [joakimeriksson/fm1-dock](https:
 VARIA is an add-on (`varia.dock`) for fm1-dock **1.1 or later** (the host with the input path: TRANSPOSE, PLAY's
 arpeggiator, sequencer and scale lock reach VARIA's keys). On an older host it still plays, without those.
 
+- **VARIA's page:** [joakimeriksson.github.io/fm1-dock/varia/](https://joakimeriksson.github.io/fm1-dock/varia/)
+  installs VARIA, sends the public set and loads the demo songs from the browser, and plays the songs. It serves copies
+  of `sets/varia-public-56.vaz` and `songs/*.hbk`, `*.mid` from `docs/varia/files/` (`songs/build.sh` copies them).
 - **From the page:** [the fm1-dock page](https://joakimeriksson.github.io/fm1-dock/): connect the unit, then drop
   `varia.dock` on the console's **Deploy** (or add it from the catalog once it is there).
 - **From a computer:** `uv run --with python-rtmidi tools/dock.py deploy varia.dock` (the unit connected over USB,
@@ -105,6 +108,19 @@ A `.vaz` is a set (a pack of patches), a `.vap` one patch. A set replaces every 
 added. [sets/varia-public-56.md](sets/varia-public-56.md) lists the public set: 56 patches made for VARIA (basses,
 leads, pads, brass, keys, bells, effects, showcases for the step LFO and the matrix, and 24 made for the songs: acid
 lines, basses, stabs, pads, string machines, a theremin-like lead, wind, sea and space effects).
+
+## Importing tones in the browser
+
+VARIA's page on the site ([docs/varia/import.html](../../docs/varia/import.html), and the section *Import tones* of
+the VARIA page) reads your own tone files of the ZEN-Core family, `.svz` and `.b67` tone libraries, in the browser,
+and turns their virtual-analog tones (partials built from VA, SuperSAW and noise oscillators) into VARIA patches: play
+them on VARIA's engine there (a play button, or the computer's keys), pick up to 64 into a set, and send it to VARIA
+over Web MIDI (the port you pick), or save it as a `.vaz` for `send.py`. Partials that play samples and the tones'
+effects are left out; matrix routes VARIA does not model are shown. Nothing of the files leaves the browser.
+
+The pieces: `docs/varia/svz.js` and `b67.js` (the readers), `vapatch.js` and `vapz.js` (`tools/vapatch.py`'s
+layout and `tools/vapz.py`'s packer, byte for byte), `varia.wasm` with `varia-worklet.js` (the audition) and
+`import.js` (the page). `node tests/varia_import_test.mjs` checks them without any tone file of anyone's.
 
 ## Four parts on MIDI channels 1..4
 
@@ -222,9 +238,14 @@ the kit as MULTI and DRUMS have them, which the song may set:
 
 **Songs as files.** A song is kept in VARIA's banks 10 and 11 (its empty cells packed: a 90-second song with drums is
 two banks, a sparser one one), apart from the patches' banks, so a set sent never touches it, nor it the patches. It
-travels as a `.hbk`, as any preset: `tools/dock.py bank-put lift-off.hbk VARIA` or the fm1-dock page's Presets box
-(Restore from a file); `tools/dock.py bank-get VARIA -o mine.hbk` keeps one. `tools/midi2hbk.py` makes one from a MIDI
+travels as a `.hbk`: load it with the **Load song** buttons on [VARIA's page](https://joakimeriksson.github.io/fm1-dock/varia/#install)
+(or its "Your own .hbk"), or `tools/dock.py bank-put lift-off.hbk VARIA`. Both write only the song's banks; the
+patches stay. `tools/dock.py bank-get VARIA -o mine.hbk` keeps one. `tools/midi2hbk.py` makes one from a MIDI
 file (channels 1..4 and 10, on the 16th grid, equal bars one pattern; `--pc`, `--level` the parts' setup).
+
+> **Not the dock page's Presets box.** Its "Restore from a file" replaces **all** of VARIA's banks with the file's:
+> a song file has only the song, so the patch set in banks 1..9 is erased and has to be sent again
+> (`sets/varia-public-56.vaz`, from VARIA's page or `send.py`).
 
 **The demo songs** (`songs/`, they play the public set's patches: send `sets/varia-public-56.vaz` first):
 
@@ -292,6 +313,11 @@ RAM: 121 KB.
     ./build.sh --modules varia --only            # a package with it built in, for fm1-emu
     modules/varia/emu_check.py                   # the editor in fm1-emu: every scenario
     modules/varia/load_check.py                  # the CPU: patches and chords at 360 MHz
+    modules/varia/wasm/build.sh                  # docs/varia/varia.wasm: the engine for the import page
+
+`wasm/build.sh` needs a clang that targets wasm32 (Homebrew's LLVM, `brew install llvm`: Apple's clang has none) and
+a linker for wasm: `$WASM_LD`, LLVM's `wasm-ld`, or Rust's `rust-lld` (any rustup toolchain). The engine is
+freestanding (no libc), so the same sources give the same `varia.wasm`.
 
 The engine (`engine/`), its tables' generator (`tools/gen_public_tables.mjs`) and the patch tools (`tools/vapatch.py`,
 `tools/vapz.py`) are copied from va-fm1 by `take.py`; `make_presets.py` makes the nine OWN patches,

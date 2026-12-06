@@ -467,7 +467,7 @@
  },
  "keys": {
   "file": "keys.dock",
-  "version": "2",
+  "version": "4",
   "source": "modules/keys, fm1-dock",
   "by": "Joakim Eriksson",
   "songs": "",
@@ -719,11 +719,15 @@
   "version": "0.1",
   "source": "modules/varia: fm1-dock, tools/hbmod.py modules/varia; its engine va-fm1 26eff36, public build (modules/varia/take.py); fm1-dock's tracker (modules/lib/tracker.c)",
   "by": "Joakim Eriksson",
-  "songs": "three songs of its own: Zero-G Circuit, Lift Off, Orbital Tides (.hbk: the page's Presets box, Restore from a file; they play the public set's 56 patches, sent first with send.py)",
+  "songs": "three songs of its own: Zero-G Circuit, Lift Off, Orbital Tides (.hbk: load them with VARIA's page, Load song, or tools/dock.py bank-put FILE.hbk VARIA; not the Presets box's Restore from a file, which replaces all of VARIA's banks and erases the patch set; they play the public set's 56 patches, sent first from VARIA's page or with send.py)",
   "title": "VARIA",
   "module": "VARIA",
   "author_url": "https://github.com/joakimeriksson",
   "links": [
+   {
+    "label": "VARIA page",
+    "url": "https://joakimeriksson.github.io/fm1-dock/varia/"
+   },
    {
     "label": "manual",
     "url": "https://github.com/joakimeriksson/fm1-dock/tree/main/modules/varia#readme"
@@ -994,7 +998,9 @@
   "license": "GPL-3.0-only",
   "untested": false,
   "accent": "#e61e1e",
-  "version": "2",
+  "screenshot": "media/screen_klingklang.png",
+  "alt": "KLINGKLANG's VOCODER singing KLING KLANG: its twenty bands in red under the words",
+  "version": "3",
   "title": "KLINGKLANG",
   "module": "KLINGKLANG",
   "kind": "analog",
@@ -1008,31 +1014,35 @@
   ],
   "voices": "four synths at once: MINIMOOG, VOCODER, POLYMOOG, ROBODRUMS",
   "songs": "three songs of its own: MASCHINEN-ZEIT, AUTOMAT, SATELLIT (.hbk: the page's Presets box, Restore from a file)",
-  "description": "The four as one module, each on its own MIDI channel (MINIMOOG 1, VOCODER 2, POLYMOOG 3, ROBODRUMS 10), with fm1-dock's tracker playing them: patterns, a song, the vocoder's words. Three songs come with it, in the Kling Klang manner: download one (the links below) and load it with this page's Presets box (Restore from a file), pick another module and KLINGKLANG again, then SEL (the SMK-37's SCALE) to the tracker, GLO (GLOBE) for the song, PLAY. Needs fm1-dock firmware from main (210526c) or later; switch the EFFECT off while it plays.",
+  "description": "The four as one module, each on its own MIDI channel (MINIMOOG 1, VOCODER 2, POLYMOOG 3, ROBODRUMS 10), with fm1-dock's tracker playing them: patterns, a song, the vocoder's words. Three songs come with it, in the Kling Klang manner: load one with the page's Presets box (Restore from a file), pick another module and KLINGKLANG again, then SEL (the SMK-37's SCALE) to the tracker, GLO (GLOBE) for the song, PLAY.",
   "save": "SAVE on the tracker's page saves the song.",
   "file": "klingklang.dock",
-  "source": "modules/klingklang: joakimeriksson/fm1-klingklang v0.2.0, built with fm1-dock main (210526c)",
+  "source": "modules/klingklang: joakimeriksson/fm1-klingklang v0.3.0, built with fm1-dock main and #171",
   "original": "https://github.com/joakimeriksson/fm1-klingklang",
   "links": [
+   {
+    "label": "KLINGKLANG's page",
+    "url": "https://joakimeriksson.github.io/fm1-klingklang/"
+   },
    {
     "label": "source",
     "url": "https://github.com/joakimeriksson/fm1-klingklang/tree/main/modules/klingklang"
    },
    {
     "label": "release",
-    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/tag/v0.2.0"
+    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/tag/v0.3.0"
    },
    {
     "label": "song: MASCHINEN-ZEIT",
-    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/download/v0.2.0/maschinen-zeit.hbk"
+    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/download/v0.3.0/maschinen-zeit.hbk"
    },
    {
     "label": "song: AUTOMAT",
-    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/download/v0.2.0/automat.hbk"
+    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/download/v0.3.0/automat.hbk"
    },
    {
     "label": "song: SATELLIT",
-    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/download/v0.2.0/satellit.hbk"
+    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/download/v0.3.0/satellit.hbk"
    }
   ]
  },
@@ -1042,7 +1052,9 @@
   "license": "GPL-3.0-only",
   "untested": true,
   "accent": "#e61e1e",
-  "version": "2",
+  "screenshot": "media/screen_minimoog.png",
+  "alt": "MINIMOOG's Synthanorma sequencer running: sixteen steps of D2, F3 and C3, step 1 of 16",
+  "version": "3",
   "title": "MINIMOOG",
   "module": "MINIMOOG",
   "kind": "analog",
@@ -1057,7 +1069,7 @@
   "description": "A Minimoog Model D with the Synthanorma-style step sequencer that drove Kling Klang's bass: three oscillators with their ranges and six waves, OSC 3 as an LFO, the mixer with noise and the output looped back, the 24 dB ladder with emphasis and keyboard control, two contours with the DECAY switch, glide, the modulation wheel; up to 32 steps that the keys transpose; a ring modulator (OSC 1 x OSC 2) and twenty patches, among them resonant sweeps, ring-modulated bells and hits, wind and zaps.",
   "save": "Press SAVE once: the patch goes to its USER slot (from a factory patch to USER 1). On the SEQ pages SAVE saves the sequence instead.",
   "file": "minimoog.dock",
-  "source": "modules/minimoog: joakimeriksson/fm1-klingklang v0.2.0, built with fm1-dock main (210526c)",
+  "source": "modules/minimoog: joakimeriksson/fm1-klingklang v0.3.0, built with fm1-dock main and #171",
   "original": "https://github.com/joakimeriksson/fm1-klingklang",
   "links": [
    {
@@ -1066,7 +1078,7 @@
    },
    {
     "label": "release",
-    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/tag/v0.2.0"
+    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/tag/v0.3.0"
    }
   ]
  },
@@ -1076,7 +1088,9 @@
   "license": "GPL-3.0-only",
   "untested": true,
   "accent": "#e61e1e",
-  "version": "3",
+  "screenshot": "media/screen_vocoder.png",
+  "alt": "VOCODER in LPC ROBOT singing I AM A MACHINE, the line on its screen over its twenty bands",
+  "version": "4",
   "title": "VOCODER",
   "module": "VOCODER",
   "kind": "analog",
@@ -1088,11 +1102,11 @@
    "voice"
   ],
   "voices": "4 carrier notes and a drone",
-  "songs": "fifteen phrases for its built-in speaker, and a song's own words",
-  "description": "The robot voice: a twenty-band vocoder after the Sennheiser VSM 201 (100 Hz to 8 kHz) with a built-in phoneme speaker in the manner of the Votrax, so the FM-1 talks on its own; the keys play the carrier. A computer or phone can send a real voice's band levels over USB, DIN or BLE MIDI (tools/voice2midi.py) KEYS RETRIG, FREE or CUE (a song says each line, the keys give its pitch).",
+  "songs": "German and English phrases for its built-in speakers, and a song's own words, shown on its screen as it sings them",
+  "description": "The robot voice: a twenty-band vocoder after the Sennheiser VSM 201 (100 Hz to 8 kHz) with a built-in phoneme speaker in the manner of the Votrax, so the FM-1 talks on its own, and an LPC mode with an English speaker (its sounds measured from Kokoro-82M's speech) that sings a song's words; the keys play the carrier. A computer or phone can send a real voice's band levels over USB, DIN or BLE MIDI (tools/voice2midi.py) KEYS RETRIG, FREE or CUE (a song says each line, the keys give its pitch).",
   "save": "Press SAVE once: the patch goes to its USER slot (from a factory patch to USER 1).",
   "file": "vocoder.dock",
-  "source": "modules/vocoder: joakimeriksson/fm1-klingklang v0.2.0, built with fm1-dock main (210526c)",
+  "source": "modules/vocoder: joakimeriksson/fm1-klingklang v0.3.0, built with fm1-dock main and #171",
   "original": "https://github.com/joakimeriksson/fm1-klingklang",
   "links": [
    {
@@ -1101,7 +1115,7 @@
    },
    {
     "label": "release",
-    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/tag/v0.2.0"
+    "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/tag/v0.3.0"
    }
   ]
  }

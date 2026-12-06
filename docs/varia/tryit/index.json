@@ -1,0 +1,24 @@
+{
+ "mhz": 240,
+ "module": "VARIA",
+ "song": "lift-off",
+ "set": "varia-public-56.vaz",
+ "boards": {
+  "fm1": {
+   "package": "fm1-dock-1.0.1.fwsc",
+   "name": "fm1-dock 1.0.1",
+   "sha256": "3c3a6afd47af11de3b654bcb3a4a1bb2ed95159835da036e8f4f7c84c00616d1",
+   "flash": "varia-fm1.flash",
+   "sectors": 48,
+   "script": "play-fm1.txt"
+  },
+  "smk37": {
+   "package": "fm1-dock-1.0.1-smk37.fwsc",
+   "name": "fm1-dock 1.0.1",
+   "sha256": "1d25e36e62b92d5068ecd4e6a74b8a1e34a23791a64d2f301ad79ce7b25a8f2f",
+   "flash": "varia-smk37.flash",
+   "sectors": 48,
+   "script": "play-smk37.txt"
+  }
+ }
+}
