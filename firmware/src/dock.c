@@ -3644,9 +3644,10 @@ static void app_main(void)
     if (safe)
         hb_log("safe boot (OCT+): the sine only, the radio not started");
     k = safe ? 0 : find_key(st.sel_key);
-#ifdef HB_SOLO
+#if defined(HB_SOLO) || defined(HB_FIRST)
     if (!safe && !st.sel_key && n_mods > 1u && mods[1].kind == K_IMAGE)
-        k = 1;                                  /* a solo app's new install (nothing picked yet): its module */
+        k = 1;                                  /* a solo app's new install (nothing picked yet): its module; so too a
+                                                 * package built --first (-klingklang) */
 #endif
     if (k && mods[k].state != M_OK) {
         hb_log_u32("skipped at boot", k);

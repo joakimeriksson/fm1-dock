@@ -227,7 +227,8 @@ def build_app():
     flags = [*CFLAGS, *BOARD_DEFS, "-Ifirmware/hal", "-Ifirmware/src", "-Ifirmware/gen", "-Ifirmware/dock",
              f'-DFELUCCA_ID="{PRODUCT}"', f'-DAPP_VER="{VERSION or git_build()}"',
              *([f'-DAPP_BUILD="{git_build()}"'] if VERSION else []),
-             *([f'-DAPP_NAME="{APP_NAME}"'] if APP_NAME else []), *(["-DHB_SOLO=1"] if SOLO else [])]
+             *([f'-DAPP_NAME="{APP_NAME}"'] if APP_NAME else []), *(["-DHB_SOLO=1"] if SOLO else []),
+             *(["-DHB_FIRST=1"] if FIRST else [])]
     cmds = [("cc", "-c", FW / "crt0.S", "-o", OUT / "crt0.o"),
             ("cc", "-c", FW / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
             ("cc", "-c", FW / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
@@ -395,10 +396,12 @@ def mmio_check():
 APP_NAME = None                     # --app-name: the crash and rescue screens' name (dock.c's own: FM1-DOCK)
 SOLO = False                        # --name: a solo app (a new install starts its module, not the sine; no BLE-MIDI:
                                     # its module and its data take HX's place)
+FIRST = False                       # --first: fm1-dock whose new install starts its first module (the -klingklang
+                                    # package), not the sine; everything else as fm1-dock
 
 
 def main():
-    global PRODUCT, VERSION, APP, APP_NAME, SOLO, BOARD, BOARD_DEFS, APP_SLOT
+    global PRODUCT, VERSION, APP, APP_NAME, SOLO, FIRST, BOARD, BOARD_DEFS, APP_SLOT
     ap = argparse.ArgumentParser()
     ap.add_argument("--board", choices=("fm1", "smk37"), help="the board: fm1 (default: $BOARD, else fm1) or smk37")
     ap.add_argument("--model", choices=sorted(MODELS), help="smk37: the model's name, pro (default: $MODEL, else pro), "
@@ -415,6 +418,8 @@ def main():
     ap.add_argument("--app-name", help="the name on the crash and USB rescue screens")
     ap.add_argument("--identity", help="the package identity (FM-1_9NN) in place of fm1-dock's")
     ap.add_argument("--pack", type=Path, help="data for the module, right after the modules (in the app slot)")
+    ap.add_argument("--first", action="store_true", help="a new install starts the first module (--modules), not the "
+                    "sine (the -klingklang package)")
     a = ap.parse_args()
     BOARD = (a.board or os.environ.get("BOARD") or "fm1").lower().replace("-", "")
     model = (a.model or os.environ.get("MODEL") or "pro").lower()
@@ -431,6 +436,7 @@ def main():
     APP = a.name or APP
     APP_NAME = a.app_name
     SOLO = bool(a.name)
+    FIRST = a.first
     if a.identity:
         if not re.fullmatch(r"FM-1_9\d\d", a.identity):
             raise SystemExit(f"--identity {a.identity}: FM-1_9NN (the installers' loader wants 9NN)")

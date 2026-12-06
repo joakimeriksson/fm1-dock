@@ -18,7 +18,9 @@
  * The tracker (modules/lib/tracker.c, docs/TRACKER.md; its page after the parts): a track for each of the first four parts, 16 patterns of up to 16
  * rows, a song of up to 128 patterns in order (4 minutes at 123 BPM). The song may carry words: up to 24 lines
  * of text that the pack hands at its start to one part (w_part) by that part's data(): 'w' (all cleared), then
- * 'W' [index] [text, NUL-terminated] each (VOCODER's song words, its CC 75 64..87). A cell is a note (or a chord of up to 3, OFF, or nothing: the note
+ * 'W' [index] [text, NUL-terminated] each (VOCODER's song words, its CC 75 64..87), and after each, where the song
+ * has it, the line as written for the part's screen: 'T' [index] [text, NUL-terminated] (a part may not take it).
+ * A cell is a note (or a chord of up to 3, OFF, or nothing: the note
  * before goes on), its velocity, and a CC or a program change to the track's part (FX). It plays in the audio interrupt, a row at a time,
  * on a 32-frame grid (0.7 ms); MIDI clock (any input), while it comes, paces it instead (6 a row), start and stop
  * too. What it plays also goes out over MIDI, on the part's channel. Its song is the pack's bank (SAVE).
@@ -464,6 +466,14 @@ static void words_give(void)
         for (k = 0; k + 1u < TR_WLEN && w[k]; k++) m[2u + k] = (uint8_t)w[k];
         m[2u + k] = 0;
         if (PART[p].m->data(m, 3u + k)) H->log("pack: a word not taken");
+#if TR_TEXT
+        if (S.text[i][0]) {                     /* (as written, for its screen: a part may not take it) */
+            m[0] = 'T';
+            for (k = 0; k + 1u < TR_TLEN && S.text[i][k]; k++) m[2u + k] = (uint8_t)S.text[i][k];
+            m[2u + k] = 0;
+            PART[p].m->data(m, 3u + k);
+        }
+#endif
     }
     cur = N_PART;
 }

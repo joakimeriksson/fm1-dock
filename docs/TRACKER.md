@@ -12,7 +12,8 @@ channel.
 - **The song:** up to `TR_ORDER` places, each a pattern; PLAY on the song view plays them in order, round and round.
 - **A cell:** up to `TR_NOTES` notes (a chord), OFF, or nothing (the note before goes on); a velocity; and `TR_FX`
   FX slots, each a CC (1..127) or a program change (`TR_PC`), given before the row's notes.
-- **Words** (`TR_WORDS` lines, 0 for none): text a pack hands to one part at its start (KLINGKLANG's VOCODER).
+- **Words** (`TR_WORDS` lines, 0 for none): text a pack hands to one part at its start (KLINGKLANG's VOCODER), and
+  with `TR_TEXT` each line as written too, for that part's screen (data `'T'` index text after its `'W'`).
 - **Tempo:** 40..240 BPM, or MIDI clock (any input) while one comes: 6 clocks a row, Start and Stop too.
 
 ## Its size, chosen when it is built
@@ -28,9 +29,11 @@ Set by `-D` in the module's `cflags` (the same values for `tracker.c` and every 
 | `TR_NOTES` | 3 | notes a cell |
 | `TR_FX` | 1 | FX slots a cell |
 | `TR_WORDS` | 24 | lines of words (0: none) |
+| `TR_TEXT` | 1 | the lines as written too, 24 bytes each (0: none) |
 | `TR_MAGIC` | `"PKS2"` | the song's magic: give your own with another layout |
 
-With the defaults the song is the packs' "PKS2" layout, 7448 bytes (a pack's earlier "PKS1" songs load too). It is
+With the defaults the song is the packs' "PKS2" layout, 8024 bytes: 7448, then the lines as written (a song saved
+without them, 7448 bytes, and a pack's earlier "PKS1" songs load too). It is
 `tr_song_t tr_song`; its size is `sizeof tr_song` (`TR_TRACKS * 6 + ...` bytes a row, more with more FX slots).
 
 ## Using it

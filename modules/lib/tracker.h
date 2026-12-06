@@ -4,10 +4,12 @@
  * plays goes to the module through callbacks, and out over MIDI on each track's channel. docs/TRACKER.md says how to
  * use it.
  *
- * Its size is set when it is built (the defaults are a pack's: its song is the "PKS2" layout, 7448 bytes):
+ * Its size is set when it is built (the defaults are a pack's: its song is the "PKS2" layout, 8024 bytes with the
+ * words as written, 7448 without; a song saved without them loads too):
  *   TR_TRACKS  tracks (4)            TR_PATS  patterns (16)        TR_ROWS  rows a pattern, at most (16)
  *   TR_ORDER   places in the song (128)                           TR_NOTES notes a cell, a chord (3)
  *   TR_FX      FX slots a cell (1): each a CC or a program change  TR_WORDS lines of words (24; 0 none)
+ *   TR_TEXT    the words as written too, for the part's screen (1; 0 none)
  *   TR_MAGIC   the song's magic ("PKS2"); a module with another layout gives its own
  * A module builds tracker.c with the same values as the files that include this header (module.cfg cflags). */
 #ifndef TRACKER_H
@@ -37,6 +39,10 @@
 #define TR_WORDS 24u
 #endif
 #define TR_WLEN 48u
+#ifndef TR_TEXT
+#define TR_TEXT 1
+#endif
+#define TR_TLEN 24u                             /* a line as written, its NUL in it */
 #ifndef TR_MAGIC
 #define TR_MAGIC 0x32534B50u                    /* "PKS2" */
 #endif
@@ -52,6 +58,9 @@ typedef struct {
     tr_cell_t c[TR_PATS][TR_ROWS][TR_TRACKS];
 #if TR_WORDS
     char words[TR_WORDS][TR_WLEN];              /* NUL-padded; the first n_words of them */
+#if TR_TEXT
+    char text[TR_WORDS][TR_TLEN];               /* each as written (NUL-padded): empty in a song saved without */
+#endif
 #endif
 } tr_song_t;
 

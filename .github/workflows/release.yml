@@ -3,7 +3,8 @@
 # builds fm1-dock-X.Y.fwsc and the SMK-37's packages (fm1-dock-X.Y-smk37.fwsc for the SMK-37 Pro and the Starrykey 37
 # Play, -smk37-elite, -smk37-mke), each also as an empty dock (fm1-dock-X.Y-empty.fwsc, ...: only the sine) and as
 # synth packs (-analog: CS-1, Scintilla, OberVave, PROPHET; -digital: FM6, ARTIHIVE, GATOR; the SMK-37's -digital:
-# FM6, ARTIHIVE, KEYS; its normal package is already the analog one), attests them and publishes them as the release of that tag (the hub's "Built from
+# FM6, ARTIHIVE, KEYS; its normal package is already the analog one), and -klingklang: KLINGKLANG built in (its four
+# synths, the tracker, MASCHINEN-ZEIT to play when it starts), attests them and publishes them as the release of that tag (the hub's "Built from
 # source on GitHub"). A pull request builds without a release, to show that it still builds there. The FM-1's build
 # comes last: the boards share the build's intermediate files.
 # Do not replace the .fwsc on a release by hand: the hub compares it with the attested one. (The .syms may be added.)
@@ -26,12 +27,17 @@ jobs:
           for m in pro elite mke; do
             ./build.sh --board smk37 --model "$m" --modules none --release "$v-empty"
             ./build.sh --board smk37 --model "$m" --modules fm6,artihive,keys --release "$v-digital"
+            ./build.sh --board smk37 --model "$m" --modules klingklang --first --release "$v-klingklang"
           done
           ./build.sh --modules none --release "$v-empty"
           ./build.sh --modules cs1,scintilla,obervave,prophet --release "$v-analog"
           ./build.sh --modules fm6,artihive,gator --release "$v-digital"
+          ./build.sh --modules klingklang --first --release "$v-klingklang"
           set -- --release "$v"
-        else set --; fi
+        else                                    # (a pull request: the -klingklang image too, so it breaks here first)
+          ./build.sh --modules klingklang --first --only --no-package
+          set --
+        fi
         for m in pro elite mke; do ./build.sh --board smk37 --model "$m" "$@"; done
         ./build.sh "$@"
       packages: build/fm1-dock*.fwsc
