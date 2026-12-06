@@ -17,6 +17,8 @@
  * Voices: Melodee's: INIT VOICE, F1..F8 (Felucca's own, tools/gen_fm6_patches.py) and F9..F24 (Melodee's own,
  * eng_fm6_rom.h); no Yamaha voice. Send DX7 SysEx (a 32-voice bank, VMEM, or single voices, VCED) with `tools/dock.py send FILE.syx`: it is
  * kept in the module's flash banks after Melodee's voices, and the first voice sent is played.
+ * Voices of your own: SAVE, PRESETS for USER 1..32, SAVE again keeps the voice as it plays (its VOICES mode and
+ * the EDIT macros too) in the module's first bank; PRESETS lists them after Melodee's voices.
  *
  *   PRESETS   the voice            ALGORITHM the voice's algorithm (1..32)    SELECT  the page
  *   KNOB1..4  the page's controls  MIDI      notes, velocity, CC 1 wheel, 2 breath, 4 foot, 5 portamento time,
@@ -508,12 +510,44 @@ static void render(int32_t *out, uint32_t n)
 #define IMP_MAGIC 0x4D493646u                   /* "F6IM": the imported voices in the module's flash banks 1.. */
 static struct { uint32_t magic, count; uint8_t pk[IMP_MAX][FM6_PACKED]; } imp;
 
-static uint32_t npatches(void) { return NOWN + imp.count; }
+/* the player's own voices: SAVE, PRESETS for USER 1..32, SAVE again keeps the voice as it plays (with its VOICES
+ * mode and the EDIT macros) in the module's first flash bank. PRESETS lists the used ones after Melodee's voices,
+ * before the imported ones */
+#define NUSR 32u
+#define USR_MAGIC 0x52553646u                   /* "F6UR" */
+typedef struct { uint8_t pk[FM6_PACKED], mode; int8_t e[7]; } usr_voice_t;
+static struct { uint32_t magic, used; usr_voice_t s[NUSR]; } usr;
+
+static uint32_t nusr(void) { return (uint32_t)__builtin_popcount(usr.used); }
+static uint32_t usr_slot(uint32_t i)            /* the i-th used slot */
+{
+    uint32_t s;
+    for (s = 0; s < NUSR; s++)
+        if ((usr.used >> s & 1u) && !i--)
+            return s;
+    return 0;
+}
+static uint32_t usr_index(uint32_t s)           /* slot s's place on PRESETS */
+{
+    return NOWN + (uint32_t)__builtin_popcount(usr.used & ((1u << s) - 1u));
+}
+static int is_usr(uint32_t k) { return k >= NOWN && k < NOWN + nusr(); }
+static void usr_load(void)
+{
+    if (!HB_HOST_HAS(H, bank_load) || H->bank_load(&usr, sizeof usr) || usr.magic != USR_MAGIC)
+        memset(&usr, 0, sizeof usr);
+}
+
+static uint32_t npatches(void) { return NOWN + nusr() + imp.count; }
 static void patch_get(uint32_t k, uint8_t *v)   /* voice k as the 155-byte layout */
 {
     uint8_t pk[FM6_PACKED];
+    if (is_usr(k)) {
+        fm6_unpack(usr.s[usr_slot(k - NOWN)].pk, v);
+        return;
+    }
     if (k >= NOWN) {
-        fm6_unpack(imp.pk[k - NOWN], v);
+        fm6_unpack(imp.pk[k - NOWN - nusr()], v);
         return;
     }
     if (!k) {
@@ -532,6 +566,8 @@ static uint32_t cur, page, want_stage, save_at;
 static struct { uint32_t magic; uint16_t patch; uint8_t page, mode, engine, bend, pad[2]; } rec;
 #define REC_MAGIC 0x31364D46u
 static uint8_t bank_cc;
+static uint32_t arm, arm_slot, said_at, said_slot;   /* SAVE's question (arm: asked, arm_slot: USER arm_slot + 1),
+                                                 * then SAVED TO USER said_slot + 1 until said_at */
 
 static void stage_patch(void)
 {
@@ -545,15 +581,34 @@ static void set_mode(uint32_t m)
     ui_mode = (uint8_t)m;
     ev_put(EV_MODE, m, 0);
 }
+static void macro(uint32_t k, int32_t v)
+{
+    static const int8_t LO[7] = {0, -7, -64, -16, -64, -7, 0}, HI[7] = {32, 7, 63, 16, 63, 7, 127};
+    v = clamp(v, LO[k], HI[k]);
+    if (ui_e[k] == v)
+        return;
+    ui_e[k] = (int8_t)v;
+    ev_put(EV_MACRO, k, (uint32_t)(v + 128));
+}
 static void patch_select(uint32_t k)
 {
+    uint32_t i;
     if (k >= npatches())
         return;
     cur = k;
     patch_get(k, ui_v);
     stage_patch();
-    if (k && k < NOWN)                          /* (Melodee's presets: the bass and lead voices are MONO) */
-        set_mode(FM6_PRESETS[k - 1u].mono ? V_LEGATO : V_POLY);
+    if (is_usr(k)) {                            /* a voice of the player's: as it was saved */
+        const usr_voice_t *u = &usr.s[usr_slot(k - NOWN)];
+        set_mode(u->mode <= V_LEGATO ? u->mode : V_POLY);
+        for (i = 0; i < 7u; i++)
+            macro(i, u->e[i]);
+    } else {                                    /* another voice: as it is, the macros neutral */
+        for (i = 0; i < 7u; i++)
+            macro(i, 0);
+        if (k && k < NOWN)                      /* (Melodee's presets: the bass and lead voices are MONO) */
+            set_mode(FM6_PRESETS[k - 1u].mono ? V_LEGATO : V_POLY);
+    }
     save_at = H->ms() + 2000u;
 }
 static void edit(uint32_t i, int32_t v)
@@ -564,14 +619,54 @@ static void edit(uint32_t i, int32_t v)
     ui_v[i] = (uint8_t)v;
     ev_put(EV_EDIT, i, (uint32_t)v);
 }
-static void macro(uint32_t k, int32_t v)
+
+/* SAVE: the question (USER arm_slot + 1: the voice's own slot when it is one, else the first empty one) */
+static void save_ask(void)
 {
-    static const int8_t LO[7] = {0, -7, -64, -16, -64, -7, 0}, HI[7] = {32, 7, 63, 16, 63, 7, 127};
-    v = clamp(v, LO[k], HI[k]);
-    if (ui_e[k] == v)
+    uint32_t s = 0;
+    if (is_usr(cur))
+        s = usr_slot(cur - NOWN);
+    else
+        while (s < NUSR - 1u && (usr.used >> s & 1u))
+            s++;
+    arm = 1;
+    arm_slot = s;
+    said_at = 0;
+    H->led(HB_BTN_SAVE, 1);
+}
+static void save_cancel(void)
+{
+    if (arm)
+        H->led(HB_BTN_SAVE, 0);
+    arm = 0;
+}
+/* SAVE again: the voice as it plays into USER arm_slot + 1. A save that fails changes nothing (the host says NOT
+ * SAVED) */
+static void save_do(void)
+{
+    uint32_t s = arm_slot % NUSR, used = usr.used, i;
+    usr_voice_t was = usr.s[s];
+    save_cancel();
+    if (!HB_HOST_HAS(H, bank_save))
         return;
-    ui_e[k] = (int8_t)v;
-    ev_put(EV_MACRO, k, (uint32_t)(v + 128));
+    memset(&usr.s[s], 0, sizeof usr.s[s]);
+    fm6_pack(ui_v, usr.s[s].pk);
+    usr.s[s].mode = ui_mode;
+    for (i = 0; i < 7u; i++)
+        usr.s[s].e[i] = ui_e[i];
+    usr.magic = USR_MAGIC;
+    usr.used |= 1u << s;
+    if (H->bank_save(&usr, sizeof usr)) {
+        usr.s[s] = was;
+        usr.used = used;
+        H->log("fm6: the voice is not saved (the flash banks)");
+        return;
+    }
+    H->log_u32("fm6: saved to USER", s + 1u);
+    cur = usr_index(s);                         /* (the same sound: nothing to load) */
+    said_slot = s;
+    said_at = H->ms() + 1500u;
+    save_at = H->ms() + 2000u;
 }
 static void fn(uint32_t k, uint32_t v) { ev_put(EV_FN, k, v); }
 
@@ -658,9 +753,17 @@ static void knob(uint32_t k, int32_t c)
 static void ui(uint32_t ev, int32_t arg)
 {
     uint32_t id = HB_EV_ID(ev);
+    if (HB_EV_KIND(ev) == HB_EV_BTN_DOWN) {     /* SAVE asks, SAVE again saves; any other button: no */
+        if (id != HB_BTN_SAVE) save_cancel();
+        else if (arm) save_do();
+        else save_ask();
+        return;
+    }
     if (HB_EV_KIND(ev) != HB_EV_ENC)
         return;
-    if (id == HB_ENC_PRESETS) {
+    if (id == HB_ENC_PRESETS && arm) {          /* the slot to save into */
+        arm_slot = (uint32_t)clamp((int32_t)arm_slot + arg, 0, (int32_t)NUSR - 1);
+    } else if (id == HB_ENC_PRESETS) {
         int32_t k = (int32_t)cur + arg, n = (int32_t)npatches();
         patch_select((uint32_t)(k < 0 ? 0 : k >= n ? n - 1 : k));
     } else if (id == HB_ENC_ALGORITHM) {
@@ -750,7 +853,7 @@ static void value_text(const page_t *pg, const ctl_t *x, char *s)
 static void draw(uint32_t full)
 {
     char s[40], name[12];
-    uint32_t k, now = H->ms(), c1 = audio_worker_online ? 2u : c1_dead ? 0u : 1u;
+    uint32_t k, hdr, now = H->ms(), c1 = audio_worker_online ? 2u : c1_dead ? 0u : 1u;
     if (want_stage && !stage_pending) {
         want_stage = 0;
         stage_patch();
@@ -770,19 +873,42 @@ static void draw(uint32_t full)
         d_cur = d_page = d_voices = d_c1 = d_alg = ~0u;
         d_name[0] = 1;
     }
-    fm6_name(name, ui_v);
-    if (cur != d_cur || memcmp(name, d_name, sizeof d_name)) {
+    if (said_at && (int32_t)(now - said_at) >= 0)
+        said_at = 0;
+    hdr = arm ? 1000u + arm_slot : said_at ? 2000u + said_slot : cur;   /* (cur < 1000) */
+    if (arm) {                                  /* what the slot holds now */
+        uint8_t v[FP_SIZE + 1u];
+        fm6_unpack(usr.s[arm_slot].pk, v);
+        fm6_name(name, v);
+        if (!(usr.used >> arm_slot & 1u))
+            memcpy(name, "EMPTY", 6);
+    } else {
+        fm6_name(name, ui_v);
+    }
+    if (hdr != d_cur || memcmp(name, d_name, sizeof d_name)) {
         char t[8];
-        d_cur = cur;
+        d_cur = hdr;
         memcpy(d_name, name, sizeof d_name);
-        s[0] = 0;                               /* "FM6 3 OF 24" (Melodee's), "BANK 12 OF 32" (sent) */
-        cat(s, !cur ? "FM6  INIT" : cur < NOWN ? "FM6 " : "BANK ");
-        if (cur) {
-            num(t, (int32_t)(cur < NOWN ? cur : cur - NOWN + 1u), 0);
+        s[0] = 0;                               /* "FM6 3 OF 24" (Melodee's), "USER 5" (the player's), "BANK 12 OF 32"
+                                                 * (sent); SAVE's question, then its answer */
+        if (arm || said_at) {
+            cat(s, arm ? "SAVE TO USER " : "SAVED TO USER ");
+            num(t, (int32_t)((arm ? arm_slot : said_slot) + 1u), 0);
             cat(s, t);
-            cat(s, " OF ");
-            num(t, (int32_t)(cur < NOWN ? NOWN - 1u : imp.count), 0);
+            if (arm) cat(s, "? SAVE");
+        } else if (is_usr(cur)) {
+            cat(s, "USER ");
+            num(t, (int32_t)(usr_slot(cur - NOWN) + 1u), 0);
             cat(s, t);
+        } else {
+            cat(s, !cur ? "FM6  INIT" : cur < NOWN ? "FM6 " : "BANK ");
+            if (cur) {
+                num(t, (int32_t)(cur < NOWN ? cur : cur - NOWN - nusr() + 1u), 0);
+                cat(s, t);
+                cat(s, " OF ");
+                num(t, (int32_t)(cur < NOWN ? NOWN - 1u : imp.count), 0);
+                cat(s, t);
+            }
         }
         H->fill(0, 28, 240, 16, 0);
         H->text(0, 28, 240, 0, s, C_GREY, 1);
@@ -954,7 +1080,7 @@ static int data(const uint8_t *p, uint32_t n)
     kept = !imp_save();
     if (!kept)
         H->log("fm6: the voices are not kept (the flash banks)");
-    patch_select(NOWN + first);
+    patch_select(NOWN + nusr() + first);
     return kept ? 0 : 6;                        /* 6: it plays, but is gone at power-off (the host says so on the screen) */
 }
 
@@ -965,6 +1091,7 @@ static int init(const hb_host_t *h)
     dsp_tables_init();                          /* (the sine, MARK I and OPL tables in RAM) */
     fm6_init();
     imp_load();
+    usr_load();
     if (!H->load(&rec, sizeof rec) && rec.magic == REC_MAGIC) {
         cur = rec.patch < npatches() ? rec.patch : 0;
         page = rec.page < NPAGES ? rec.page : 0;
@@ -982,6 +1109,14 @@ static int init(const hb_host_t *h)
     fm6_fn_set(0, FN_PBDN, ui_fn_bend);
     trk[0].p[P_VOICE] = ui_mode;
     trk[0].p[P_PRIO] = 2;
+    if (is_usr(cur)) {                          /* a voice of the player's: its macros too */
+        const usr_voice_t *u = &usr.s[usr_slot(cur - NOWN)];
+        uint32_t i;
+        for (i = 0; i < 7u; i++) {
+            ui_e[i] = u->e[i];
+            trk[0].p[P_E0 + i] = u->e[i];
+        }
+    }
     H->log_u32("fm6: Melodee 165d177, voices", npatches());
     return 0;
 }
@@ -994,6 +1129,7 @@ static void release(void)
     trk[0].nmono = trk[0].mono_note = 0;
     ev_r = ev_w;
     stage_pending = 0;
+    arm = said_at = 0;
 }
 
 HB_DESC = {HB_ABI, "FM6", init, release, note, cc, render, ui, draw, 0, 0, HB_F_DATA, midi, data};
