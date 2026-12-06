@@ -40,6 +40,8 @@ export const FIRMWARES = {
         why: "The analog-style polysynths, PROPHET included. FM-1 only." },
       { id: "digital", label: "Digital pack", has: "FM6, ARTIHIVE and GATOR built in", smk: "FM6, ARTIHIVE and KEYS built in",
         why: "FM pianos and bells, the hive and the drum machine." },
+      { id: "klingklang", label: "KLINGKLANG", has: "KLINGKLANG built in: MINIMOOG, VOCODER, POLYMOOG and ROBODRUMS",
+        why: "Starts in KLINGKLANG with its song MASCHINEN-ZEIT: SEL four times, GLO, PLAY. From 1.1." },
       { id: "empty", label: "Empty dock", has: "Only the sine built in",
         why: "Only the synths you pick, from the catalog. From 0.10 the most room for add-ons (744 KiB on the FM-1); in 0.9 the same room as Standard (#107)." },
     ] },
