@@ -1,0 +1,785 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""VARIA's editor in fm1-emu: each scenario plays the panel (fm1-live's key script) and checks what the audio does.
+    modules/varia/emu_check.py [NAME ...]        (build/fm1-dock.fwsc with VARIA: ./build.sh --modules varia --only)
+Scenarios: cutoff (EDIT's filter page on a held note), mute (SEL), form (a new waveform while the note plays
+on), tempo (GLO's tempo: the step pattern's length), mono (GLO: mono + portamento), save (SAVE, then a
+restart from the same flash: the patch comes back). Ids: buttons SEL 3, ENV 4, LFO 5, EDIT 6, GLO 7, SAVE 9,
+PLAY 12; encoders e0 SELECT, e1 ALGORITHM, e2..e5 KNOB1..4, e6 PRESETS; key k is 14 + k."""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from scipy.io import wavfile
+
+ROOT = Path(__file__).resolve().parents[2]
+PICK = ["600:8", "2300:8^", "2700:e0:1", "3000:12", "3100:12^"]
+SR = 44100
+
+
+def press(keys):
+    """a button entry `ms:id` (buttons are ids < 14) is pressed and let go 50 ms later (a repeat is a new press),
+    unless the script lets it go itself (`ms:id^`: held)"""
+    out, held = [], {k.split(":", 1)[1][:-1] for k in keys if k.endswith("^")}
+    for k in keys:
+        t, rest = k.split(":", 1)
+        out.append(k)
+        if rest.isdigit() and int(rest) < 14 and rest not in held and not k.startswith(("600:", "2300:", "3000:", "3100:")):
+            out.append(f"{int(t) + 50}:{rest}^")
+    return sorted(out, key=lambda e: int(e.split(":")[0]))
+
+
+def run(keys, ms, out, flash=None, fwsc="build/fm1-dock.fwsc"):
+    keys = press(keys) if "smk" not in fwsc else sorted(keys, key=lambda e: int(e.split(":")[0]))
+    cmd = [sys.executable, str(ROOT / "tools/dock.py"), "emu", "--fwsc", str(ROOT / fwsc), "--ms",
+           str(ms), "--keys", ",".join(keys), "--out", str(out)] + (["--flash", str(flash)] if flash else [])
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(r.stdout + r.stderr)
+    sr, d = wavfile.read(out / "audio.wav")
+    return d.mean(axis=1) / 32768, (out / "log.txt").read_text()
+
+
+def rms_db(x, a, b):
+    s = x[int(a * SR):int(b * SR)]
+    return 10 * np.log10(np.mean(s ** 2) + 1e-12)
+
+
+def centroid(x, a, b):
+    s = x[int(a * SR):int(b * SR)]
+    S = np.abs(np.fft.rfft(s * np.hanning(len(s))))
+    f = np.fft.rfftfreq(len(s), 1 / SR)
+    return float((S * f).sum() / S.sum())
+
+
+def odd_even(x, a, b, f0):
+    """the 2nd harmonic against the 3rd (a pulse at PW 48 has both; a triangle almost no even ones)"""
+    s = x[int(a * SR):int(b * SR)]
+    S = np.abs(np.fft.rfft(s * np.hanning(len(s))))
+    f = np.fft.rfftfreq(len(s), 1 / SR)
+    h = lambda k: S[np.argmin(np.abs(f - k * f0))]
+    return 20 * np.log10(h(2) / h(3))
+
+
+def check(name, ok, msg):
+    print(f"{'PASS' if ok else 'FAIL'}  {name:7} {msg}")
+    return ok
+
+
+def s_cutoff(wd):
+    # Saw Bass held; EDIT, PRESETS +2 (FILTER), KNOB3 +40 clicks (CUTOFF +160)
+    x, _ = run(PICK + ["4500:26", "5500:6", "5600:e6:2", "6500:e4:40", "8500:26^"], 9000, wd)
+    a, b = centroid(x, 5.9, 6.4), centroid(x, 7.0, 7.5)
+    return check("cutoff", b > a * 1.3, f"brightness {a:.0f} -> {b:.0f} Hz after CUTOFF +160 on the held note")
+
+
+def s_mute(wd):
+    # Brass Stab (patch 7: two saws), held; SEL, SELECT +1 (partial 1), KNOB2 +1 (mute), later KNOB2 -1
+    x, _ = run(PICK + ["4000:e0:6", "5000:26", "6000:3", "6100:e0:1", "6500:e3:1", "7500:e3:-1", "9000:26^"], 9500, wd)
+    a, m, b = rms_db(x, 6.0, 6.4), rms_db(x, 6.7, 7.3), rms_db(x, 7.8, 8.5)
+    return check("mute", m < a - 2 and abs(b - a) < 1.5, f"level {a:.1f} -> {m:.1f} (partial 1 muted) -> {b:.1f} dB")
+
+
+def s_form(wd):
+    # Pulse Lead (patch 3: an analytic pulse), held; EDIT (OSC), KNOB1 +1 (SQR -> TRI)
+    x, log = run(PICK + ["4000:e0:2", "5000:26", "6000:6", "6500:e2:1", "9000:26^"], 9500, wd)
+    # (the brightness: the pulse's 2nd harmonic depends on where its free-running PWM is, since notes take the
+    # LFOs' running clock)
+    a, b = centroid(x, 5.8, 6.4), centroid(x, 7.5, 8.5)
+    gap = rms_db(x, 6.45, 7.4)
+    return check("form", b < a * 0.7 and gap > rms_db(x, 5.8, 6.4) - 6,
+                 f"brightness {a:.0f} -> {b:.0f} Hz (pulse -> triangle), no gap")
+
+
+def step_period(x, t0, t1):
+    """the step pattern's period: the loudness envelope's autocorrelation peak (2 .. 4 s)"""
+    hop = 441
+    s = x[int(t0 * SR):int(t1 * SR)]
+    env = np.array([np.sqrt(np.mean(s[i:i + hop] ** 2)) for i in range(0, len(s) - hop, hop)])
+    env = env - env.mean()
+    ac = np.correlate(env, env, "full")[len(env) - 1:]
+    lo, hi = int(1.5 / 0.01), min(len(ac) - 1, int(4.0 / 0.01))
+    return (lo + int(np.argmax(ac[lo:hi]))) * 0.01
+
+
+def s_tempo(wd):
+    # Step Bass (patch 8) at 120 BPM: a 16-step cycle of 2 s; GLO x4 (the TEMPO page), KNOB1 -30 (90 BPM): 2.67 s
+    x1, _ = run(PICK + ["4000:e0:7", "5000:26", "12500:26^"], 13000, wd)
+    p1 = step_period(x1, 5.3, 12.3)
+    x2, _ = run(PICK + ["4000:e0:7", "4200:7", "4300:7", "4400:7", "4500:7", "4800:e2:-30", "5000:26", "12500:26^"], 13000, wd)
+    p2 = step_period(x2, 5.3, 12.3)
+    return check("tempo", abs(p1 - 2.0) < 0.05 and abs(p2 - 2.667) < 0.07, f"step cycle {p1:.2f} s at 120 BPM, {p2:.2f} s at 90")
+
+
+def s_mono(wd):
+    # Saw Bass; GLO, GLO (MONO page): MONO on, LEGATO on, PORTA on, TIME +40; then two overlapping keys
+    keys = PICK + ["4000:7", "4100:7", "4300:e2:1", "4400:e3:1", "4500:e4:1", "4600:e5:40",
+                   "5500:14", "6500:26", "8000:26^", "8100:14^"]
+    x, _ = run(keys, 9000, wd)
+
+    def pitch(a, b):
+        s = x[int(a * SR):int(b * SR)]
+        S = np.abs(np.fft.rfft(s * np.hanning(len(s))))
+        f = np.fft.rfftfreq(len(s), 1 / SR)
+        S[f < 60] = 0
+        return f[np.argmax(S)]
+    lo, mid, hi = pitch(6.0, 6.45), pitch(6.52, 6.62), pitch(7.3, 7.9)
+    return check("mono", hi > lo * 1.8 and lo * 1.05 < mid < hi * 0.97,
+                 f"legato glide: {lo:.0f} Hz, {mid:.0f} Hz just after the second key, then {hi:.0f} Hz (an octave)")
+
+
+def s_save(wd):
+    flash = Path(wd) / "flash.bin"
+    if flash.exists():
+        flash.unlink()
+    # Glass Bell (patch 6); EDIT, FILTER page, CUTOFF -60; SAVE, K2 +1 (the name's first letter), SAVE again
+    run(PICK + ["4000:e0:5", "4500:6", "4600:e6:2", "4800:e4:-60", "5500:9", "5800:e3:1", "6500:9"], 10000, wd, flash)   # (the host writes the settings record ~2 s later)
+    log1 = (Path(wd) / "log.txt").read_text()
+    x, log = run(["4000:26", "5500:26^"], 6500, wd, flash)   # (the dock starts what played last: VARIA)
+    return check("save", "varia: saved" in log1 and "varia: ready" in log and rms_db(x, 4.1, 5.4) > -70,
+                 f"stored; after a restart from the same flash VARIA plays it (screen: {wd}/panel.png)")
+
+
+def pitch(x, a, b):
+    s = x[int(a * SR):int(b * SR)]
+    S = np.abs(np.fft.rfft(s * np.hanning(len(s))))
+    f = np.fft.rfftfreq(len(s), 1 / SR)
+    S[f < 40] = 0
+    return f[np.argmax(S)]
+
+
+MATRIX = ["5500:6", "6200:6^"]                  # EDIT held 0.7 s: MATRIX (slot 1)
+
+
+def s_mtx_vel(wd):
+    # Saw Bass, a key at velocity 127 held; MATRIX: KNOB1 +1 (VELO), KNOB2 +4 (CUTOFF), KNOB3 -10: darker at once
+    x, _ = run(PICK + ["4500:m90307f"] + MATRIX + ["6400:e2:1", "6600:e3:4", "6800:e4:-10", "8500:m80307f"], 9000, wd)
+    a, b = centroid(x, 4.9, 5.4), centroid(x, 7.3, 7.9)
+    la, lb = rms_db(x, 4.9, 5.4), rms_db(x, 7.3, 7.9)
+    return check("mtxvel", b < a * 0.8 and lb > la - 30,
+                 f"VELO -> CUTOFF -10 on the held note: brightness {a:.0f} -> {b:.0f} Hz ({la:.1f} -> {lb:.1f} dB)")
+
+
+def s_mtx_lfo(wd):
+    # Saw Bass, held; MATRIX: LFO1 -> PW +63: the saw's shape moves (its 2nd harmonic against the 3rd swings)
+    x, _ = run(PICK + ["4500:m90307f"] + MATRIX + ["6400:e2:3", "6600:e3:1", "6800:e4:63", "9500:m80307f"], 10000, wd)
+    f0 = 440 * 2 ** ((48 - 69) / 12)
+    spread = lambda a, b: np.std([odd_even(x, t, t + 0.1, f0) for t in np.arange(a, b, 0.1)])
+    s0, s1 = spread(4.9, 5.5), spread(7.2, 9.3)
+    return check("mtxlfo", s1 > s0 + 2, f"LFO1 -> PW +63: the pulse's 2nd/3rd harmonic swing {s0:.1f} -> {s1:.1f} dB (std)")
+
+
+def s_mtx_mod(wd):
+    # Saw Bass held; MATRIX: KNOB1 +10 (CC1 MOD), KNOB2 +3 (PITCH), KNOB3 +63; then the mod wheel up: an octave
+    x, _ = run(PICK + ["4500:m903064"] + MATRIX + ["6400:e2:10", "6600:e3:3", "6800:e4:63", "7500:mb0017f", "9000:m803000"], 9500, wd)
+    a, m, b = pitch(x, 4.9, 5.4), pitch(x, 6.9, 7.4), pitch(x, 8.0, 8.8)
+    return check("mtxmod", abs(m / a - 1) < 0.02 and 1.9 < b / a < 2.1,
+                 f"MOD -> PITCH +63: {a:.0f} Hz, {m:.0f} with the wheel down, {b:.0f} up")
+
+
+def s_mtx_save(wd):
+    flash = Path(wd) / "flash.bin"
+    if flash.exists():
+        flash.unlink()
+    # as mtxvel, then SAVE, SAVE: a new patch; a restart plays it: velocity 127 darker than the patch it came from
+    x0, _ = run(PICK + ["4500:m90307f", "5500:m80307f"], 6000, wd)
+    base = centroid(x0, 4.9, 5.4)
+    run(PICK + MATRIX + ["6400:e2:1", "6600:e3:4", "6800:e4:-8", "7500:9", "8000:9"], 11000, wd, flash)
+    log1 = (Path(wd) / "log.txt").read_text()
+    x, _ = run(["4000:m90307f", "5500:m80307f"], 6000, wd, flash)
+    c = centroid(x, 4.4, 4.9)
+    return check("mtxsave", "varia: saved" in log1 and c < base * 0.9 and rms_db(x, 4.4, 4.9) > -60,
+                 f"saved; after a restart VELO -> CUTOFF plays: brightness {base:.0f} (the patch) -> {c:.0f} Hz (saved)")
+
+
+SMK = "build/fm1-dock-smk37.fwsc"
+SPICK = ["900:patch", "1000:patch^", "1400:e1:-40", "2300:e1:2", "2600:scale", "2700:scale^"]   # VARIA: the list's second
+
+
+def btn(t, name):
+    return [f"{t}:{name}", f"{t + 60}:{name}^"]
+
+
+def s_fad_page(wd):
+    # SMK: Saw Bass (its filter envelope at its sustain by 5 s: a steady brightness; cutoff 520 = fader 65), PLAY page,
+    # a key held; fader 1 (CUTOFF in PAGE) to 300 (37: below, never met: nothing), then 700 (87: crossed, taken
+    # over), then 450 (56: below the patch's)
+    x, _ = run(SPICK + ["3800:k17@100", "6000:a16:300", "7500:a16:700", "9000:a16:450", "10500:k17^"], 11000, wd, fwsc=SMK)
+    # (0.3 s windows clear of each move: the audio runs about 0.3 s ahead of the key script's times)
+    a, b, c, d = centroid(x, 5.5, 5.8), centroid(x, 6.5, 6.8), centroid(x, 8.0, 8.3), centroid(x, 9.4, 9.7)
+    return check("fadpage", abs(b / a - 1) < 0.08 and c > a * 1.15 and d < a * 0.95 and d < c * 0.75,
+                 f"fader 1: {a:.0f} Hz, below the value (not met) {b:.0f}, crossed it {c:.0f}, then down {d:.0f}")
+
+
+def s_fad_perf(wd):
+    # SMK: EDIT's OSC page (PAGE: fader 1 would be FORM); FADER BANK -> PERF: fader 1 is the cutoff; the form stays
+    x, _ = run(SPICK + ["3400:e1:3", "4000:k17@100"] + btn(4300, "para") + btn(4600, "fader bank")
+               + ["5000:a16:300", "5400:a16:700", "5800:a16:1023", "8000:k17^"], 8500, wd, fwsc=SMK)
+    a, b = centroid(x, 4.4, 4.9), centroid(x, 6.5, 7.5)
+    return check("fadperf", b > a * 1.3, f"PERF: fader 1 up (cutoff), brightness {a:.0f} -> {b:.0f} Hz (OSC page's FORM untouched)")
+
+
+def s_fad_mix(wd):
+    # SMK: FADER BANK twice -> MIX: fader 1 is partial 1's level: up to meet it (127), then down to 0
+    x, _ = run(SPICK + ["3400:e1:3", "4000:k17@100"] + btn(4300, "fader bank") + btn(4500, "fader bank")
+               + ["5000:a16:1023", "6000:a16:0", "8000:k17^"], 8500, wd, fwsc=SMK)
+    a, b = rms_db(x, 5.2, 5.8), rms_db(x, 6.5, 7.5)
+    return check("fadmix", b < a - 20, f"MIX: fader 1 (partial 1's level) met at the top, then down: {a:.1f} -> {b:.1f} dB")
+
+
+def s_xbtn(wd):
+    # SMK: KNOB BANK (partial 1), > x3 (SEL, EDIT OSC, EDIT OSC 2): the screen; then the step editor and a pad
+    run(SPICK + btn(4000, "knob bank") + btn(4300, ">") + btn(4600, ">") + btn(4900, ">"), 5600, wd, fwsc=SMK)
+    import shutil
+    shutil.copy(Path(wd) / "panel.png", Path(wd) / "nav.png")
+    run(SPICK + btn(4000, "note repeat") + btn(4300, "note repeat") + ["5000:a10:700", "5200:a10:0"], 6000, wd, fwsc=SMK)
+    return check("xbtn", True, f"screens to look at: {wd}/nav.png (P1, EDIT OSC 2 2/5, FADER bar), {wd}/panel.png "
+                 "(the step editor, step 11 picked by the bottom row's 3rd pad)")
+
+
+def onsets(x, t0, t1):
+    """where each note starts: the loudness (0.25 ms steps) rising fastest, 3 dB in 4 ms or more, one a 40 ms"""
+    hop = 22
+    s = x[int(t0 * SR):int(t1 * SR)]
+    env = np.sqrt(np.convolve(s ** 2, np.ones(20 * hop) / (20 * hop), "same")[::hop]) + 1e-9   # (10 ms: a low
+    # note's own waveform is no onset)
+    db = 20 * np.log10(env)
+    rise = db[20:] - db[:-20]
+    out, last = [], -1e9
+    for i in np.argsort(-rise):
+        if rise[i] < 6:
+            break
+        t = (i + 10) * hop / SR
+        if all(abs(t - u) > 0.04 for u in out):
+            out.append(t)
+    out = sorted(out)
+    # each, sharpened: the first sample over half way up its rise
+    res = []
+    for t in out:
+        a, b = int((t - 0.012) * SR), int((t + 0.012) * SR)
+        seg = np.abs(s[max(a, 0):b])
+        e = np.maximum.accumulate(seg)
+        k = np.flatnonzero(e > 0.5 * (e[-1] + e[0]))
+        res.append(t0 + (max(a, 0) + (k[0] if len(k) else 0)) / SR)
+    return np.array(res)
+
+
+def click_saw(wd, fw="build/fm1-dock.fwsc"):
+    """a flash with VARIA and one more patch (the 10th): a plain saw, no attack, no release, the filter open: each
+    note's start and end sharp (made here from vapatch's fields; send.py puts it in the banks)"""
+    import struct
+    sys.path.insert(0, str(ROOT / "modules/varia/tools"))
+    import vapatch as V
+    import vapz as Z
+    flash = Path(wd).parent / f"emu-check-clicksaw-{Path(fw).stem}.bin"
+    if fw in getattr(click_saw, "done", set()):
+        return flash
+    NC, NP = len(V.COMMON), len(V.PARTIAL)
+    vals = list(Z.DEFAULT)
+    for k, v in {"UNISON_SW": 0, "ANALOG_FEEL": 0, "LEVEL": 110}.items():
+        vals[V.COMMON.index(k)] = v
+    for i in range(4):
+        vals[NC + i * NP] = 0
+    for k, v in dict(INCL=1, OSC_KIND=0, VA_FORM=0, PW=64, LEVEL=127, FMODE=0, SVF_TYPE=1, CUTOFF=1023, RESO=0, ADSR=1,
+                     AENV_T1=0, AENV_T3=0, AENV_T4=0, AENV_L1=1023, AENV_L2=1023, AENV_L3=1023, FENV_DEPTH=0, PIT_RND=0,
+                     OSC_ATT=255, WAV_GAIN=2).items():
+        vals[NC + V.PARTIAL.index(k)] = v
+    vap = Path(wd).parent / "clicksaw.vap"
+    vap.write_bytes(V.MAGIC + b"CLICK SAW       " + struct.pack(f"<{len(vals)}h", *vals))
+    if flash.exists():
+        flash.unlink()
+    subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(vap), "--emu", "--no-note", "--flash",
+                    str(flash), "--fwsc", str(ROOT / fw)], check=True, capture_output=True)
+    click_saw.done = getattr(click_saw, "done", set()) | {fw}
+    return flash
+
+
+def arun(wd, keys, ms, fw="build/fm1-dock.fwsc"):
+    """the click saw (VARIA starts with the flash: SELECT -1, the 10th patch), the arp on, then keys"""
+    f = Path(wd) / "flash.bin"
+    f.write_bytes(click_saw(wd, fw).read_bytes())
+    return run(["2500:e0:-1", "3500:10"] + keys, ms, wd, f, fwsc=fw)
+
+
+def s_arp_time(wd, fw="build/fm1-dock.fwsc", tag="arptime"):
+    # the arp on (UP, 1/16, gate 50 %, 120 BPM), one key held 4 s: a note every 125 ms
+    x, _ = arun(wd, ["4500:m903c64", "8700:m803c00"], 9200, fw)
+    on = onsets(x, 4.4, 8.8)
+    d = np.diff(on)
+    k = np.round((on - on[0]) / 0.125)
+    err = (on - on[0]) - k * 0.125
+    jit = (err.max() - err.min()) * 1000
+    return check(tag, len(on) >= 30 and abs(np.median(d) - 0.125) < 0.001,
+                 f"{len(on)} notes, median {np.median(d) * 1000:.2f} ms apart (1/16 at 120 BPM: 125), "
+                 f"onsets {jit:.2f} ms peak to peak off the grid")
+
+
+def f0_ac(x, a, b):
+    """a note's pitch: the autocorrelation's first peak (a short window, a precise lag)"""
+    s = x[int(a * SR):int(b * SR)]
+    s = s - s.mean()
+    ac = np.correlate(s, s, "full")[len(s) - 1:]
+    lo, hi = int(SR / 1000), int(SR / 60)
+    k = lo + int(np.argmax(ac[lo:hi]))
+    if 1 <= k < len(ac) - 1:                    # (between two lags)
+        y0, y1, y2 = ac[k - 1], ac[k], ac[k + 1]
+        k = k + 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2)
+    return SR / k
+
+
+def s_arp_modes(wd):
+    # a C E G chord held (played C G E), 2 octaves (ARP again: its page; KNOB2 +1), each mode (KNOB1): a cycle of
+    # its notes (the keys land one after another: the cycle is read once it has all three)
+    cyc = {0: [48, 52, 55, 60, 64, 67], 1: [67, 64, 60, 55, 52, 48], 2: [48, 52, 55, 60, 64, 67, 64, 60, 55, 52],
+           3: [48, 52, 55, 60, 64, 67, 67, 64, 60, 55, 52, 48], 5: [48, 55, 52, 60, 67, 64]}
+    ok, msg = True, []
+    for mode, c in cyc.items():
+        keys = ["3800:10", f"4000:e2:{mode}", "4100:e3:1", "4500:m903064", "4500:m903764", "4500:m903464",
+                "8000:m803000", "8000:m803700", "8000:m803400"]
+        x, _ = arun(wd, keys, 8400)
+        on = onsets(x, 4.4, 7.9)
+        got = [int(round(69 + 12 * np.log2(f0_ac(x, t + 0.003, t + 0.055) / 440))) for t in on][4:4 + 2 * len(c)]
+        good = len(got) == 2 * len(c) and any(got == (c[r:] + c[:r]) * 2 for r in range(len(c)))
+        ok &= good
+        msg.append(f"{['UP', 'DOWN', 'UP-DN', 'UP-DN2', '', 'PLAYED'][mode]} {'ok' if good else got}")
+    return check("arpmode", ok, "; ".join(msg) + " (C3 E3 G3 played C G E, 2 octaves: two cycles each)")
+
+
+def s_arp_swing(wd):
+    # SWING 66 % (ARP page 2: KNOB1 +16): a pair's first step 0.66 of the pair
+    x, _ = arun(wd, ["3800:10", "4000:e6:1", "4100:e2:16", "4500:m903c64", "8500:m803c00"], 9000)
+    on = onsets(x, 4.4, 8.6)
+    d = np.diff(on)
+    m = min(len(d[0::2]), len(d[1::2]))
+    r = np.median(d[0::2][:m] / (d[0::2][:m] + d[1::2][:m]))
+    r = max(r, 1 - r)
+    return check("arpswing", abs(r - 0.66) < 0.005, f"swing 66 %: a pair split {r:.3f} / {1 - r:.3f}")
+
+
+def s_arp_clock(wd):
+    # MIDI clock at 100 BPM (25 ms a clock), Start first: 1/16 = 6 clocks = 150 ms
+    ticks = ["4400:mfa"] + [f"{4400 + 25 * k}:mf8" for k in range(0, 200)]
+    x, _ = arun(wd, ticks + ["4600:m903c64", "9000:m803c00"], 9300)
+    on = onsets(x, 4.6, 9.0)
+    d = float(np.median(np.diff(on)))
+    return check("arpclock", abs(d - 0.150) < 0.002, f"MIDI clock at 100 BPM: {len(on)} notes, {d * 1000:.1f} ms apart (150)")
+
+
+def s_arp_save(wd):
+    # the arp on, DOWN, 1/8; SAVE, SAVE (over the click saw); a restart: a held key arpeggiates, 250 ms apart
+    f = Path(wd) / "flash.bin"
+    f.write_bytes(click_saw(wd).read_bytes())
+    run(["2500:e0:-1", "3500:10", "3800:10", "4000:e2:1", "4100:e4:-2", "5000:9", "5100:e4:1", "5500:9"], 11000, wd, f)
+    log1 = (Path(wd) / "log.txt").read_text()
+    x, _ = run(["4000:m903c64", "6500:m803c00"], 7000, wd, f)
+    on = onsets(x, 3.9, 6.6)
+    d = float(np.median(np.diff(on))) if len(on) > 2 else 0
+    return check("arpsave", "varia: saved" in log1 and len(on) >= 8 and abs(d - 0.25) < 0.002,
+                 f"after a restart the saved patch arpeggiates: {len(on)} notes, {d * 1000:.1f} ms apart (1/8: 250)")
+
+
+def s_packs(wd):
+    """packs replace every bank patch: 64, the same 64 again, 30, two single patches (appended), then 64 - the count
+    after each from VARIA's log (made-up patches: a saw at 64 cutoffs, no tone of anyone's)"""
+    import struct
+    sys.path.insert(0, str(ROOT / "modules/varia/tools"))
+    import vapatch as V
+    import vapz as Z
+    NC, NP = len(V.COMMON), len(V.PARTIAL)
+    d = Path(wd) / "packs"
+    for sub in ("p64", "p30", "one"):
+        (d / sub).mkdir(parents=True, exist_ok=True)
+        for f in (d / sub).glob("*.vap"):
+            f.unlink()
+    for i in range(66):
+        vals = list(Z.DEFAULT)
+        vals[NC + V.PARTIAL.index("INCL")] = 1
+        vals[NC + V.PARTIAL.index("CUTOFF")] = 300 + 10 * i
+        vals[NC + V.PARTIAL.index("RESO")] = 7 * i
+        vap = V.MAGIC + f"PACK TEST {i:02d}".ljust(16).encode() + struct.pack(f"<{len(vals)}h", *vals)
+        if i < 64:
+            (d / "p64" / f"{i:02d}.vap").write_bytes(vap)
+        if i < 30:
+            (d / "p30" / f"{i:02d}.vap").write_bytes(vap)
+        if i >= 64:
+            (d / "one" / f"{i:02d}.vap").write_bytes(vap)
+    flash = d / "flash.bin"
+    if flash.exists():
+        flash.unlink()
+    got = []
+    for what in ("p64", "p64", "p30", "one/64.vap", "one/65.vap", "p64"):
+        subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(d / what), "--emu", "--no-note",
+                        "--flash", str(flash)], capture_output=True)
+        log = (ROOT / "build/emu-varia-send/log.txt").read_text(errors="replace")
+        line = [ln for ln in log.splitlines() if "varia: pack in" in ln or "varia: patch in" in ln][-1:]
+        got.append(int(line[0].split()[-1], 16) if line and "pack in" in line[0] else "kept" if line and "kept" in line[0] else "?")
+    return check("packs", got == [64, 64, 30, "kept", "kept", 64],
+                 f"after 64, 64, 30, a patch, a patch, 64: {got} (a pack replaces every bank patch)")
+
+
+def s_multi(wd):
+    """4 parts on MIDI channels 1..4: four made-up patches (a saw at 0, +7, +12, +19 semitones) picked for parts
+    1..4 (PLAY's SELECT, then MULTI: FX, KNOB2..4); a C3 on each channel sounds at its part's pitch; channel 2's
+    note-off leaves channel 1's same key sounding; after a restart the parts keep their patches"""
+    import struct
+    sys.path.insert(0, str(ROOT / "modules/varia/tools"))
+    import vapatch as V
+    import vapz as Z
+    NC = len(V.COMMON)
+    d = Path(wd) / "multi"
+    d.mkdir(parents=True, exist_ok=True)
+    for f in d.glob("*.vap"):
+        f.unlink()
+    for i, st in enumerate((0, 7, 12, 19)):
+        vals = list(Z.DEFAULT)
+        for k, v in {"INCL": 1, "CUTOFF": 1023, "RESO": 0, "PIT_CRS": st, "AENV_T4": 0}.items():
+            vals[NC + V.PARTIAL.index(k)] = v
+        (d / f"{i}.vap").write_bytes(V.MAGIC + f"MULTI {st:+d}".ljust(16).encode() + struct.pack(f"<{len(vals)}h", *vals))
+    flash = d / "flash.bin"
+    if flash.exists():
+        flash.unlink()
+    subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(d), "--emu", "--no-note", "--flash", str(flash)],
+                   capture_output=True)
+    hz = [440 * 2 ** ((48 + st - 69) / 12) for st in (0, 7, 12, 19)]
+    keys = ["2500:e0:9", "3000:2", "3200:e3:10", "3300:e4:11", "3400:e5:12",
+            "6000:m903064", "6000:m913064", "6000:m923064", "6000:m933064", "7500:m813000",
+            "9000:m803000", "9000:m823000", "9000:m833000"]
+    f = Path(wd) / "flash.bin"
+    f.write_bytes(flash.read_bytes())
+    x, _ = run(keys, 10500, wd, f)
+
+    def level(a, b, h):
+        s = x[int(a * SR):int(b * SR)]
+        S = np.abs(np.fft.rfft(s * np.hanning(len(s))))
+        fr = np.fft.rfftfreq(len(s), 1 / SR)
+        return 20 * np.log10(S[(fr > h * 0.98) & (fr < h * 1.02)].max() / S.max() + 1e-12)
+    all4 = [level(6.6, 7.4, h) for h in hz]
+    after = [level(7.9, 8.8, h) for h in hz]
+    x2, _ = run(["3500:m913064", "4500:m813000"], 5000, wd, f)      # (restarted: part 2 keeps its patch)
+    s2 = x2[int(3.7 * SR):int(4.4 * SR)]
+    S2 = np.abs(np.fft.rfft(s2 * np.hanning(len(s2))))
+    f2 = np.fft.rfftfreq(len(s2), 1 / SR)
+    p2 = f2[np.argmax(S2 * (f2 > 60))]
+    ok = all(v > -20 for v in all4) and after[1] < -30 and after[0] > -20 and abs(p2 / hz[1] - 1) < 0.03
+    return check("multi", ok, f"parts 1-4 at C3: {[round(v) for v in all4]} dB (each its own pitch); after channel 2's "
+                 f"note-off: {[round(v) for v in after]} (ch 1's C3 on); restarted, channel 2 plays {p2:.0f} Hz ({hz[1]:.0f})")
+
+
+def s_keys(wd):
+    """MULTI's KEYS (key_ch): from the multi scenario's flash (parts 1..4 a saw at 0, +7, +12, +19 semitones).
+    FX three times (PATCHES, LEVELS, KEYS), KNOB1 +1: the keys play part 2; key 7 (C4) then sounds a G4 (+7), not
+    a C4; KNOB1 -1 (part 1 again) and the same key sounds a C4; a key held across the change ends on the part it
+    began on (nothing stays sounding)"""
+    s_multi_flash = Path(wd) / "flash.bin"
+    src = ROOT / "build" / "emu-check-multi" / "flash.bin"   # (multi's, after its run: the parts' patches kept)
+    if not src.exists():
+        s_multi(ROOT / "build" / "emu-check-multi")
+    s_multi_flash.write_bytes(src.read_bytes())
+    keys = ["3300:2", "3500:2", "3700:2", "3900:e2:1",
+            "4000:21", "5000:21^",                  # key 7 on part 2
+            "5500:e2:-1", "6000:21", "7000:21^",    # part 1
+            "7500:e2:1", "8000:21", "8500:e2:-1", "9000:21^"]   # held across KEYS back to part 1
+    x, log = run(keys, 10500, wd, s_multi_flash)
+
+    def peak(a, b):
+        s = x[int(a * SR):int(b * SR)]
+        S = np.abs(np.fft.rfft(s * np.hanning(len(s))))
+        f = np.fft.rfftfreq(len(s), 1 / SR)
+        return f[np.argmax(S * (f > 60))]
+    c4, g4 = 440 * 2 ** ((60 - 69) / 12), 440 * 2 ** ((67 - 69) / 12)
+    p2, p1, p3 = peak(4.3, 4.9), peak(6.3, 6.9), peak(8.6, 8.95)
+    tail = rms_db(x, 9.6, 10.4)
+    ok = abs(p2 / g4 - 1) < 0.03 and abs(p1 / c4 - 1) < 0.03 and abs(p3 / g4 - 1) < 0.03 and tail < -60
+    return check("keys", ok, f"KEYS 2: {p2:.0f} Hz ({g4:.0f}); KEYS 1: {p1:.0f} Hz ({c4:.0f}); held across the change: "
+                 f"{p3:.0f} Hz ({g4:.0f}), after its key up {tail:.0f} dB (silent)")
+
+
+def s_arp_quant(wd):
+    # the same on a build that starts the arp's notes on the 256-frame grid (build/fm1-dock-arpq.fwsc: -DARP_QUANT)
+    s_arp_time(wd, "build/fm1-dock-arpq.fwsc", "arpquant")
+    return True                                 # (a comparison: its jitter is the point, not a pass)
+
+
+def ram(wd, name, n=4, fw="build/fm1-dock.fwsc"):
+    """a static of VARIA's from the RAM at the run's end (module.syms: its address)"""
+    import re
+    syms = (ROOT / "build/modules/varia/module.syms").read_text()
+    at = int(re.search(rf"^([0-9a-f]{{8}}) .*\s{name}$", syms, re.M).group(1), 16) - 0x01C00000
+    return (Path(wd) / "ram.bin").read_bytes()[at:at + n]
+
+
+FX4 = ["4000:2", "4200:2", "4400:2", "4600:2"]   # FX x4: MULTI's PATCHES, LEVELS, KEYS, then DRUMS (SOUND)
+SEC_DRUMS = 11
+
+
+def old_host(wd):
+    """a host before 1.1 (fm1-dock v1.0.0: no key channel, no key_note), VARIA deployed into its flash through the DIN
+    jack: build/fm1-dock-1.0.0.fwsc (the v1.0.0 tag's ./build.sh --modules none); None when it is not there"""
+    fw = ROOT / "build/fm1-dock-1.0.0.fwsc"
+    if not fw.exists():
+        return None
+    flash, dk = Path(wd) / "old-flash.bin", ROOT / "build/modules/varia.dock"
+    if not flash.exists() or flash.stat().st_mtime < dk.stat().st_mtime:   # (VARIA deployed anew when it is built anew)
+        if flash.exists():
+            flash.unlink()
+        r = subprocess.run([sys.executable, str(ROOT / "tools/dock.py"), "emu", "--fwsc", str(fw), "--ms", "90000",
+                            "--deploy", str(ROOT / "build/modules/varia.dock"), "--flash", str(flash), "--out", str(wd)],
+                           capture_output=True, text=True)
+        if r.returncode or "varia: ready" not in (Path(wd) / "log.txt").read_text():
+            raise SystemExit("VARIA did not deploy into the v1.0.0 host: " + (r.stdout + r.stderr)[-500:])
+    return fw, flash
+
+
+def s_drums_ui(wd):
+    """the FM-1's way to DRUMS (no REC, no < >, no pads): FX x4 from PLAY is the DRUMS SOUND page; MULTI's KEYS on DRUMS
+    (FX x3, KNOB1 +4), EDIT opens DRUMS; OCT- twice, the keys play the kit (key 7: 36, KICK), not the synth; and the same
+    keys on a v1.0.0 host (no key channel): VARIA routes them to the kit itself"""
+    ok = True
+    run(PICK + FX4, 5500, wd)
+    sec, pg = ram(wd, "sec")[0], ram(wd, "d_pg")[0]
+    ok &= check("drumsui", sec == SEC_DRUMS and pg == 0, f"FX x4: page {sec} ({SEC_DRUMS}: DRUMS), drum page {pg + 1} (SOUND)")
+    keys = ["4000:2", "4200:2", "4400:2", "4600:e2:4", "5000:6", "5600:0", "5800:0", "6500:21", "7000:21^"]
+    x, _ = run(PICK + keys, 8000, wd)
+    sec, k = ram(wd, "sec")[0], ram(wd, "settings", 24)[22]
+    lv, c = rms_db(x, 6.4, 6.8), centroid(x, 6.4, 6.9)
+    ok &= check("drumsui", sec == SEC_DRUMS and k == 4 and lv > -40 and c < 400,
+                f"KEYS DRUMS ({k + 1}), EDIT: page {sec} (DRUMS); key 7 at OCT -2: {lv:.1f} dB, centroid {c:.0f} Hz (KICK)")
+    o = old_host(wd)
+    if o:
+        fw, flash = o
+        f = Path(wd) / "flash.bin"
+        f.write_bytes(flash.read_bytes())
+        x, _ = run(["4000:2", "4500:2", "5000:2", "5500:e2:4", "6000:0", "6400:0", "7000:21", "7500:21^"], 8500, wd, f,
+                   fwsc=str(fw.relative_to(ROOT)))
+        k = ram(wd, "settings", 24)[22]
+        lv, c = rms_db(x, 6.9, 7.3), centroid(x, 6.9, 7.4)
+        ok &= check("drumsui", k == 4 and lv > -40 and c < 400,
+                    f"v1.0.0 host (no key channel): KEYS DRUMS ({k + 1}), key 7: {lv:.1f} dB, centroid {c:.0f} Hz (KICK)")
+    else:
+        print("skip  drumsui no build/fm1-dock-1.0.0.fwsc (the v1.0.0 tag's ./build.sh --modules none)")
+    return ok
+
+
+def s_drums(wd):
+    """VARIA DRUMS: channel 10 plays the kit (a kick low, a closed hat high); in the step editor the pads (36..51 on
+    channel 10) pick steps and play nothing, out of it they play again; the kit's settings (DRUMS page: KICK's TYPE,
+    the kit's CHARACTER) survive a restart; a record from a VARIA without drums (24 bytes) reads as the STANDARD kit
+    with VARIA's own settings kept (build/fm1-dock-nodrums.fwsc: VARIA built with -DVARIA_DRUMS=0)"""
+    ok = True
+    # 1. channel 10: KICK (36), CL HAT (42), SNARE (38); nothing before
+    x, _ = run(PICK + ["4000:m99247f", "5000:m992a7f", "6000:m99267f"], 7000, wd)
+    quiet, kick, hat, sn = rms_db(x, 3.4, 3.8), rms_db(x, 3.9, 4.3), rms_db(x, 4.9, 5.0), rms_db(x, 5.9, 6.2)
+    ck, ch = centroid(x, 3.9, 4.4), centroid(x, 4.87, 4.95)
+    ok &= check("drums", quiet < -80 and kick > -40 and hat > -45 and sn > -40 and ck < 400 and ch > 6000,
+                f"ch 10: silence {quiet:.0f} dB, KICK {kick:.1f} dB (centroid {ck:.0f} Hz), CL HAT {hat:.1f} dB "
+                f"({ch:.0f} Hz), SNARE {sn:.1f} dB")
+    # 2. the step editor (LFO, LFO): pad 46 (the top row's 3rd) picks step 3 and is silent; HOME (PLAY): it plays
+    x, _ = run(PICK + ["4000:5", "4300:5", "5000:m992e7f", "6000:7", "6500:m992e7f"], 7500, wd)
+    st = int.from_bytes(ram(wd, "step_sel"), "little")
+    a, b = rms_db(x, 4.9, 5.8), rms_db(x, 6.4, 6.9)
+    ok &= check("drums", st == 2 and a < -80 and b > -50,
+                f"step editor: pad 46 picked step {st + 1} (3), {a:.0f} dB; on GLO it plays OP HAT {b:.1f} dB")
+    # 3. the settings: FX x4 (DRUMS), KNOB1 +2 (KICK TIGHT), PRESETS +2 (MIX), KNOB3 +20 (CHARACTER 36); a restart
+    flash = Path(wd) / "flash.bin"
+    if flash.exists():
+        flash.unlink()
+    run(PICK + FX4 + ["4900:e2:2", "5100:e6:2", "5300:e4:20"], 10000, wd, flash)
+    x, _ = run(["4000:m99247f"], 5000, wd, flash)
+    c = ram(wd, "dcfg", 148)
+    ok &= check("drums", c[0] == 2 and c[145] == 36 and c[147] == 0xD6 and rms_db(x, 3.9, 4.3) > -40,
+                f"after a restart: KICK's type {c[0]} (2: TIGHT), CHARACTER {c[145]} (36); the kick plays")
+    # 4. an older record (24 bytes, VARIA without drums): patch 3 picked, a restart with the drums: patch 3, STANDARD
+    old = ROOT / "build/fm1-dock-nodrums.fwsc"
+    if old.exists():
+        flash.unlink()
+        run(PICK + ["4000:e0:2"], 9000, wd, flash, fwsc=str(old.relative_to(ROOT)))
+        oldf = flash.read_bytes()
+        flash.unlink()                          # (a flash holds its firmware: the new one's, the old settings sector in)
+        run(PICK, 3500, wd, flash)
+        new = bytearray(flash.read_bytes())
+        for at in (0x95000, 0xBA000):           # (firmware/src/dock.c SETTINGS_AT, by board)
+            new[at:at + 0x1000] = oldf[at:at + 0x1000]
+        flash.write_bytes(bytes(new))
+        run(["4000:m99247f"], 5000, wd, flash)
+        c, sel = ram(wd, "dcfg", 148), int.from_bytes(ram(wd, "sel"), "little", signed=True)
+        ok &= check("drums", sel == 2 and c[0] == 0 and c[145] == 16 and c[144] == 88,
+                    f"a 24-byte record: VARIA's patch kept ({sel + 1}: 3), the kit STANDARD (KICK type {c[0]}, "
+                    f"CHARACTER {c[145]}, LEVEL {c[144]})")
+    return ok
+
+
+def bank_put(hbk, t0, seq=0):
+    """a .hbk's banks written through the DIN jack (BANK_WRITE frames, as tools/dock.py bank-put sends them over USB): the
+    script's entries and when the last is in (the module restarts on them: init() loads what is there)"""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import hbdeploy as hd
+    keys, t = [], t0
+    for e in hd.hbk_unpack(Path(hbk).read_bytes()):
+        for p in hd.bank_write_frames(e["name"], e["idx"], e["data"]):
+            f = hd.frame(hd.BANK_WRITE, seq, p)
+            seq += 1
+            keys.append(f"{int(t)}:m{f.hex()}")
+            t += len(f) * hd.BYTE_MS + (2500 if p[:1] == b"E" else 60 if p[:1] == b"B" else 5)
+    return keys, t
+
+
+def tracker_flash(wd):
+    """a flash with VARIA and the public set (the songs' parts are its patches)"""
+    flash, fw = Path(wd).parent / "emu-check-tracker-set.bin", ROOT / "build/fm1-dock.fwsc"
+    if not flash.exists() or flash.stat().st_mtime < fw.stat().st_mtime:   # (a flash holds its firmware: made anew
+        if flash.exists():                                                 # with every build)
+            flash.unlink()
+        subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-56.vaz"),
+                        "--emu", "--no-note", "--flash", str(flash)], check=True, capture_output=True)
+    f = Path(wd) / "flash.bin"
+    f.write_bytes(flash.read_bytes())
+    return f
+
+
+FX8 = [f"{t}:2" for t in range(0, 8 * 250, 250)]  # FX x8 from PLAY: MULTI x3, DRUMS x4, the TRACKER
+
+
+def s_tracker(wd):
+    """the tracker (modules/lib/tracker.c) playing VARIA: Lift Off (modules/varia/songs/lift-off.hbk) written into the
+    banks (a .hbk, as the page's Presets box or dock.py bank-put), FX x8 to the TRACKER page, GLO (the song view), PLAY:
+    its first row sets the parts (program changes: the set's #18 #1 #4 #29, levels 127 120 127 127) and the CLUB kit,
+    the parts and the drums sound; REC, a key writes a cell, SAVE: after a restart it is there; a pack sent after keeps
+    the song (its banks are not the patches')"""
+    ok = True
+    f = tracker_flash(wd)
+    put, t = bank_put(ROOT / "modules/varia/songs/lift-off.hbk", 3000)
+    t0 = int(t) + 3000
+    keys = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)]
+    keys += [f"{t0 + 2500}:7", f"{t0 + 2800}:12"]          # GLO, PLAY
+    x, log = run(keys, t0 + 2800 + 24000, wd, f)
+    syms = lambda n, k=4: ram(wd, n, k)                    # noqa: E731
+    sel = int.from_bytes(syms("sel"), "little", signed=True)
+    pl = [int.from_bytes(syms("ploaded", 16)[4 * i:4 * i + 4], "little", signed=True) for i in range(4)]
+    st = syms("settings", 24)
+    kit = syms("dcfg", 148)
+    a = (t0 + 2800) / 1000
+    lv = rms_db(x, a + 2, a + 22)
+
+    def hi(t0, t1):                             # the share above 6 kHz (the hats), dB
+        S = np.abs(np.fft.rfft(x[int(t0 * SR):int(t1 * SR)])) ** 2
+        fr = np.fft.rfftfreq(int(t1 * SR) - int(t0 * SR), 1 / SR)
+        return 10 * np.log10(S[fr > 6000].sum() / S.sum() + 1e-12)
+    # the drums: none in bars 1..4 (7.5 s at 128 BPM), closed hats from bar 5, the kick and a clap from bar 9 (15 s)
+    h0, h1 = hi(a + 1, a + 7), hi(a + 16, a + 22)
+    ok &= check("tracker", sel == 26 and pl[1:] == [9, 12, 37] and list(st[18:22]) == [127, 120, 127, 127]
+                and kit[145] == 30 and lv > -35 and h1 > h0 + 10,
+                f"Lift Off from its .hbk: part 1 patch {sel - 8} (#18), parts 2-4 {[p - 8 for p in pl[1:]]} (#1 #4 #29), "
+                f"levels {list(st[18:22])}, kit CHARACTER {kit[145]} (CLUB 30); {lv:.1f} dB; above 6 kHz {h0:.1f} dB "
+                f"without drums, {h1:.1f} with (bars 9..12)")
+    led = list(ram(wd, "led_lv", 14))           # the buttons' lights: 1 lit, 2 the glow (FX 2, GLO 7, HOME 8, PLAY 12, REC 13)
+    ok &= check("tracker", led[12] == 1 and led[7] == 1 and led[13] == 2 and led[2] == 2 and led[8] == 2 and led[9] == 2,
+                f"the lights on the TRACKER page playing the song (song view): PLAY {led[12]}, GLO {led[7]} (1 lit), "
+                f"REC {led[13]}, FX {led[2]}, HOME {led[8]}, SAVE {led[9]} (2 the glow)")
+    import shutil
+    shutil.copy(Path(wd) / "audio.wav", Path(wd) / "lift-off.wav")
+    # REC, a key (key 7: C4, 60) writes pattern 1 row 1 track 1 (the setup row's cell), SAVE; a restart
+    keys = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)]
+    keys += [f"{t0 + 2500}:13", f"{t0 + 2800}:21", f"{t0 + 3000}:21^", f"{t0 + 3400}:9"]
+    run(keys, t0 + 6000, wd, f)
+    run([], 4000, wd, f)
+    c = syms("tr_song", 210)
+    ok &= check("tracker", c[200] == 60 and c[:4] == b"VRT1",
+                f"REC, key C4 into the first cell, SAVE; after a restart it holds {c[200]} (60)")
+    subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-56.vaz"),
+                    "--emu", "--no-note", "--flash", str(f)], check=True, capture_output=True)
+    run([], 4000, wd, f)
+    c2 = syms("tr_song", 210)
+    ok &= check("tracker", c2[200] == 60 and c2[:4] == b"VRT1", f"after a pack sent: the song kept ({c2[200]})")
+    return ok
+
+
+def s_song_stop(wd):
+    """a song stopped gives the user's setup back, and the patch changes again (as on a real FM-1: Lift Off played,
+    then SELECT did nothing): before the song, PLAY's SELECT +2 (OWN 3) and MULTI's part 2 on patch 6; the song (its
+    program changes, levels and the CLUB kit) played 6 s, stopped (PLAY); then FX leaves the TRACKER page (MULTI), HOME
+    is PLAY, SELECT +1: OWN 4 loads (its "vz" in the log) and a key sounds"""
+    f = tracker_flash(wd)
+    put, t = bank_put(ROOT / "modules/varia/songs/lift-off.hbk", 3000)
+    t0 = int(t) + 3000
+    keys = put + [f"{t0}:e0:2", f"{t0 + 1000}:2", f"{t0 + 1300}:e3:5"]
+    keys += [f"{t0 + 1600 + 250 * i}:2" for i in range(7)]                 # on to the TRACKER page
+    tp = t0 + 4000
+    keys += [f"{tp}:7", f"{tp + 300}:12", f"{tp + 6300}:12", f"{tp + 6600}:7"]   # GLO, PLAY, 6 s, PLAY (stop), GLO
+    keys += [f"{tp + 7600}:2", f"{tp + 8600}:8", f"{tp + 9600}:e0:1", f"{tp + 11000}:21", f"{tp + 12000}:21^"]
+    x, log = run(keys, tp + 13000, wd, f)
+    sec, sel = ram(wd, "sec")[0], int.from_bytes(ram(wd, "sel"), "little", signed=True)
+    st, kit = ram(wd, "settings", 24), ram(wd, "dcfg", 148)
+    psel = [int.from_bytes(st[12 + 2 * i:14 + 2 * i], "little", signed=True) for i in range(3)]
+    vz_after = [ln for ln in log.splitlines() if " vz " in ln and int(ln.split()[0]) > tp + 9600]
+    played = rms_db(x, (tp + 6000) / 1000 - 1, (tp + 6000) / 1000)
+    key = rms_db(x, (tp + 11100) / 1000, (tp + 11900) / 1000)
+    led = list(ram(wd, "led_lv", 14))
+    return check("songstop", led[12] == 1 and led[2] == 2 and led[13] == 0 and sel == 3 and psel == [5, 0, 0] and list(st[18:22]) == [127] * 4 and kit[145] == 16
+                 and sec == 0 and len(vz_after) == 1 and played > -40 and key > -45,
+                 f"the song played ({played:.0f} dB), stopped: parts 2-4 back to {psel} ([5, 0, 0]), levels {list(st[18:22])}, "
+                 f"kit CHARACTER {kit[145]} (16); FX, HOME: page {sec} (PLAY); SELECT +1: patch {sel + 1} (OWN 4, "
+                 f"{len(vz_after)} load), a key {key:.0f} dB; PLAY page lights: PLAY {led[12]}, FX {led[2]}, REC {led[13]}")
+
+
+def s_mono_multi(wd):
+    """a mono patch is its part's, not VARIA's: part 1 Acid Line (the public set's #3: mono, glide) with part 2 Super
+    Strings (#15) holding a 3-note chord: every note sounds (4 voices, no "limit 1"), part 1 glides A2 -> A3; then Acid
+    Line on part 2 and Saw Bass on part 1: part 2 glides, part 1 plays a chord beside it"""
+    ok = True
+
+    def setup(sel, p2):                         # PLAY's SELECT: part 1; MULTI (FX) KNOB2: part 2; HOME: PLAY
+        return [f"3000:e0:{sel}", "3600:2", f"3900:e3:{p2}", "4400:8"]
+
+    def glide(x, t):
+        """the pitch before the second key, the time it takes from it to the new one (a jump: ~0, a glide: tens of ms;
+        4 ms steps, 3 in a row to count), and the new one"""
+        lo, hi = f0_ac(x, t - 0.6, t - 0.4), f0_ac(x, t + 0.6, t + 1.0)
+        tr = np.arange(t - 0.4, t + 0.4, 0.004)
+        f = np.array([f0_ac(x, u, u + 0.015) for u in tr])
+        run = lambda m: next((i for i in range(len(m) - 2) if m[i] and m[i + 1] and m[i + 2]), None)   # noqa: E731
+        a, b = run(f > lo * 1.15), run(f > hi * 0.95)
+        return lo, (tr[b] - tr[a]) * 1000 if a is not None and b is not None else 0.0, hi
+    f = tracker_flash(wd)
+    # 1. part 1 mono: A2 then A3 legato on channel 1, alone; then part 2's chord with part 1 held
+    keys = setup(11, 23) + ["5000:m90" + "2d64", "6000:m90" + "3964", "6100:m80" + "2d00",
+                            "7500:m91" + "3c64", "7500:m91" + "4064", "7500:m91" + "4364", "8500:m90" + "3564"]
+    x, log = run(keys, 9500, wd, f)
+    v1 = ram(wd, "voices_pub")[0]
+    lo, ms, hi = glide(x, 6.0)
+    lim1 = [ln for ln in log.splitlines() if "varia: limit 00000001" in ln]
+    ok &= check("monomulti", v1 >= 4 and not lim1 and hi > lo * 1.8 and ms >= 12,
+                f"part 1 Acid Line (mono): {lo:.0f} Hz to {hi:.0f}, gliding {ms:.0f} ms; with "
+                f"part 2's chord {v1} voices sounding (4), 'limit 1' in the log {len(lim1)} times")
+    # 2. part 2 mono (Acid Line), part 1 Saw Bass: part 2 glides; then part 1's chord beside it
+    keys = setup(0, 11) + ["5000:m91" + "2d64", "6000:m91" + "3964", "6100:m81" + "2d00",
+                           "7500:m90" + "3064", "7500:m90" + "3464", "7500:m90" + "3764", "8500:m91" + "3564"]
+    x, log = run(keys, 9500, wd, f)
+    v2 = ram(wd, "voices_pub")[0]
+    lo, ms, hi = glide(x, 6.0)
+    ok &= check("monomulti", v2 >= 4 and hi > lo * 1.8 and ms >= 12,
+                f"part 2 Acid Line (mono): {lo:.0f} Hz to {hi:.0f}, gliding {ms:.0f} ms; with part 1's chord {v2} voices (4)")
+    return ok
+
+
+SCEN = {"tracker": s_tracker, "monomulti": s_mono_multi, "songstop": s_song_stop, "drums": s_drums, "drumsui": s_drums_ui, "cutoff": s_cutoff, "mute": s_mute, "form": s_form, "tempo": s_tempo, "mono": s_mono, "save": s_save,
+        "mtxvel": s_mtx_vel, "mtxlfo": s_mtx_lfo, "mtxmod": s_mtx_mod, "mtxsave": s_mtx_save,
+        "fadpage": s_fad_page, "fadperf": s_fad_perf, "fadmix": s_fad_mix, "xbtn": s_xbtn,
+        "arptime": s_arp_time, "arpmode": s_arp_modes, "arpswing": s_arp_swing, "arpclock": s_arp_clock,
+        "arpsave": s_arp_save, "arpquant": s_arp_quant, "packs": s_packs, "multi": s_multi,
+        "keys": s_keys}
+
+
+def main():
+    names = sys.argv[1:] or [n for n in SCEN if n != "arpquant"]
+    ok = True
+    for n in names:
+        wd = ROOT / "build" / f"emu-check-{n}"
+        wd.mkdir(parents=True, exist_ok=True)
+        ok &= SCEN[n](wd)
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
