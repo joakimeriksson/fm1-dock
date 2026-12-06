@@ -85,6 +85,8 @@ void tr_stop(void);                             /* (audio interrupt) */
 void tr_key(uint32_t ch, uint32_t key, uint32_t vel);   /* a key on channel ch (editing: it writes the cell) */
 void tr_ui(uint32_t ev, int32_t arg);           /* the page's controls (docs/TRACKER.md) */
 void tr_draw(uint32_t full);                    /* the page */
+uint32_t tr_buttons(uint32_t *lit);             /* the page's buttons that do something now (bit id), *lit those lit
+                                                 * (PLAY playing, REC editing, GLO the song): for a host of its own lights */
 void tr_flush(void);                            /* what it played, out over MIDI (main loop: before and after drawing) */
 
 #endif

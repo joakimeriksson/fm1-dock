@@ -476,6 +476,14 @@ void tr_draw(uint32_t full)
     H->led(HB_BTN_GLO, song_view);
 }
 
+uint32_t tr_buttons(uint32_t *lit)
+{
+    *lit = (tr_run ? 1u << HB_BTN_PLAY : 0u) | (editing ? 1u << HB_BTN_REC : 0u) | (song_view ? 1u << HB_BTN_GLO : 0u);
+    return (1u << HB_BTN_PLAY | 1u << HB_BTN_REC | 1u << HB_BTN_GLO | 1u << HB_BTN_SAVE | 1u << HB_BTN_EDIT |
+            1u << HB_BTN_ENV | 1u << HB_BTN_LFO | 1u << HB_BTN_ARP) | (song_view || editing ? 1u << HB_BTN_FX : 0u) |
+           (song_view ? 0u : 1u << HB_BTN_SEQ);
+}
+
 void tr_flush(void)                             /* the tracker's notes out over MIDI (before, between and after
                                                  * the drawing: a page drawn takes some ms) */
 {
