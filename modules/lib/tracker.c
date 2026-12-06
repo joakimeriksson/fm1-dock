@@ -514,12 +514,30 @@ static void song_new(void)
 /* the song from flash: one of this layout as it is; a pack's "PKS1" (3104 bytes: 8 patterns, 16 places) moved into
  * place with the rest empty; else a new one */
 #define SONG1_SIZE (8u + 8u + 16u + 8u * TR_ROWS * 4u * sizeof(tr_cell_t))   /* magic bpm n_order spare[2], len, order, c */
+/* a module's own first song (TR_DEFAULT_SONG: its tr_default_song.h, found by its include path, has
+ * tr_default_song[], a song of this layout): what plays when there is none in flash, as the module comes. SAVE
+ * keeps one of the player's instead; the page's Presets box or tools/dock.py bank-put puts another there */
+#ifdef TR_DEFAULT_SONG
+#include "tr_default_song.h"
+typedef char default_song_ok[sizeof tr_default_song == sizeof(tr_song_t) ? 1 : -1];
+#endif
+static void song_first(void)
+{
+#ifdef TR_DEFAULT_SONG
+    uint8_t *b = (uint8_t *)&S;
+    uint32_t i;
+    for (i = 0; i < sizeof S; i++) b[i] = tr_default_song[i];
+    if (S.magic == TR_MAGIC) return;
+#endif
+    song_new();
+}
+
 void tr_load(void)
 {
     uint8_t *b = (uint8_t *)&S;
     uint32_t i;
     (void)b;
-    if (!CB->load) { song_new(); goto checked; }
+    if (!CB->load) { song_first(); goto checked; }
     if (!CB->load(&S, sizeof S) && S.magic == TR_MAGIC) {
 #if TR_WORDS
         if (S.n_words > TR_WORDS) S.n_words = TR_WORDS;
@@ -547,11 +565,11 @@ void tr_load(void)
     }
 #endif
     else {
-        song_new();
+        song_first();                           /* (none in flash: the module's own, or a new one) */
         goto checked;
     }
     if (S.bpm < 40u || S.bpm > 240u || !S.n_order || S.n_order > TR_ORDER)
-        song_new();
+        song_first();
 checked:
     for (i = 0; i < TR_PATS; i++)               /* (whatever was kept, within its ranges) */
         if (!S.len[i] || S.len[i] > TR_ROWS) S.len[i] = TR_ROWS;
