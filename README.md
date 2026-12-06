@@ -77,6 +77,21 @@ its own package; the installers refuse an FM-1 package on an SMK-37, and the oth
 Back to any other firmware, or the official one, with the [FM-1 Firmware Hub](https://fm1.designburgapps.com) in
 Chrome or Edge: fm1-dock answers the hub's updater like every firmware there. Installing firmware is at your own risk.
 
+## New in 1.1
+
+- **KLINGKLANG**: a MINIMOOG, a VOCODER that sings English words, a POLYMOOG and ROBODRUMS as one module, with a
+  tracker playing all four and three songs of its own. `fm1-dock-1.1.0-klingklang.fwsc` (and its SMK-37 packages)
+  starts in it and plays MASCHINEN-ZEIT; the VOCODER shows each word as it sings it. Write your own words on
+  [KLINGKLANG's page](https://joakimeriksson.github.io/fm1-klingklang/).
+- **Packs and the tracker**: several synths in one module, each on its own MIDI channel, a tracker with songs, a MIX
+  page and SEQ OWN/TRACKER per part. VARIA 0.1 uses it too.
+- **BLUETOOTH is an add-on**: every image is 36 KiB smaller, and that room goes to the add-ons. After an update the
+  BLUETOOTH line says NOT ADDED: add it from the page's catalog like an effect. An SMK-37 can now play an FM-1 over
+  Bluetooth (the central role).
+- **BIG SCREEN** (the FM-1's screen on a computer or phone), **TRANSPOSE** (-12..+12 in OPTIONS), and one input
+  path for everything played.
+- KEYS' electric piano is softer and in tune; FM-1 SID 0.4 and VARIA in the catalog.
+
 ## New in 1.0.1
 
 - **The TRS jack, fixed.** One stray byte on the line (a cable plugged in, a unit starting) made the FM-1 take the
