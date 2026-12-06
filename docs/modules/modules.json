@@ -1017,6 +1017,10 @@
   "original": "https://github.com/joakimeriksson/fm1-klingklang",
   "links": [
    {
+    "label": "KLINGKLANG's page",
+    "url": "https://joakimeriksson.github.io/fm1-klingklang/"
+   },
+   {
     "label": "source",
     "url": "https://github.com/joakimeriksson/fm1-klingklang/tree/main/modules/klingklang"
    },
