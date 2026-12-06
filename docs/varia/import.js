@@ -92,7 +92,8 @@ export function mount(root) {
     <p>Drop your <b>.svz</b> or <b>.b67</b> files here, or</p>
     <button type="button" class="btn primary" data-r="pick">Pick files</button>
     <input type="file" data-r="file" accept=".svz,.b67" multiple hidden>
-    <p class="dim small" style="margin:10px 0 0">They are read in this browser: nothing is uploaded.</p>
+    <p class="dim small" style="margin:10px 0 0">They are read in this browser: nothing is uploaded. Only import tone
+      files you're allowed to use: VARIA reads plain, readable tones only, and refuses protected ones (it unlocks nothing).</p>
     <ul class="vi-files" data-r="files"></ul>
   </div>
   ${links ? `<p class="vi-links">Free tone collections to try: ${LINKS.map(([h, t]) => `<a href="${h}" target="_blank" rel="noopener">${t}</a>`).join(" · ")} (benis.it)</p>` : ""}

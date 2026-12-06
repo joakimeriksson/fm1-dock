@@ -240,11 +240,11 @@ export function svzChunks(d) {
   if (!dir.length) throw new Error("this .svz has no ZEN-Core chunks");
   return dir.map(({ id, co, cl }) => {
     if (co + cl > d.length) throw new Error(`${id}: the file is cut short`);
-    const c = d.subarray(co, co + cl), count = u32(c, 0), size = u32(c, 4), hdr = u32(c, 8);
+    const c = d.subarray(co, co + cl), count = u32(c, 0), size = u32(c, 4), hdr = u32(c, 8), flags = u32(c, 12);
     const records = [];
     if (size && hdr === 16 + 4 * count && hdr + count * size <= cl)
       for (let i = 0; i < count; i++) records.push(c.subarray(hdr + i * size, hdr + (i + 1) * size));
-    return { id, size, records };
+    return { id, size, flags, records };
   });
 }
 
@@ -255,5 +255,10 @@ export function readSvz(bytes) {
   const product = ascii(d, 6, 12).replace(/\0+$/, "");
   if (!pat) return { product, tones: [] };
   if (pat.size < 1632) throw new Error(`its tones are ${pat.size} bytes, not ZEN-Core tones`);
+  // Only plain, readable tones are imported. A tone chunk marked in any way (its flags not 0) or a tone whose name is
+  // not plain text is taken as protected or not in a readable form, and the whole file is refused: VARIA unlocks nothing.
+  const plainName = (r) => r.subarray(0, 16).every((b) => b === 0 || (b >= 0x20 && b < 0x7f));
+  if (pat.flags !== 0 || !pat.records.every(plainName))
+    throw new Error("this file's tones are protected or not in a readable form: VARIA can't import them");
   return { product, tones: pat.records.map((r, index) => ({ index, ...toneFromRecord(r) })) };
 }
