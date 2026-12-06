@@ -18,7 +18,9 @@
  * The tracker (its page, after the parts): a track for each of the first four parts, 16 patterns of up to 16
  * rows, a song of up to 128 patterns in order (4 minutes at 123 BPM). The song may carry words: up to 24 lines
  * of text that the pack hands at its start to one part (w_part) by that part's data(): 'w' (all cleared), then
- * 'W' [index] [text, NUL-terminated] each (VOCODER's song words, its CC 75 64..87). A cell is a note (or a chord of up to 3, OFF, or nothing: the note
+ * 'W' [index] [text, NUL-terminated] each (VOCODER's song words, its CC 75 64..87), and where the song has them, the
+ * words as written for the part's screen: 'T' [index] [text, NUL-terminated] (a part without them takes no 'T': it
+ * is not missed). A cell is a note (or a chord of up to 3, OFF, or nothing: the note
  * before goes on), its velocity, and a CC or a program change to the track's part (FX). It plays in the audio interrupt, a row at a time,
  * on a 32-frame grid (0.7 ms); MIDI clock (any input), while it comes, paces it instead (6 a row), start and stop
  * too. What it plays also goes out over MIDI, on the part's channel. Its song is the pack's bank (SAVE).
@@ -143,6 +145,7 @@ static void give(uint32_t how, uint32_t st, uint32_t d1, uint32_t d2)   /* (to t
 #define T_ORDER 128u
 #define T_WORDS 24u
 #define T_WLEN 48u
+#define T_TLEN 24u                              /* a word as written (for the part's screen), its NUL in it */
 #define T_TR (N_PART < 4u ? N_PART : 4u)
 #define T_NOTES 3u
 #define T_OFF 0xFFu
@@ -157,10 +160,12 @@ typedef struct {
     uint8_t len[T_PATS], order[T_ORDER];
     cell_t c[T_PATS][T_ROWS][4];
     char words[T_WORDS][T_WLEN];                /* NUL-padded; the first n_words of them */
-} song_t;                                       /* 8 + 16 + 128 + 16 x 16 x 4 x 6 + 24 x 48 = 7448 bytes, at:
-                                                 * len 8, order 24, c 152, words 6296 */
+    char text[T_WORDS][T_TLEN];                 /* the words as written, NUL-padded; none in a song saved without */
+} song_t;                                       /* 8 + 16 + 128 + 16 x 16 x 4 x 6 + 24 x 48 + 24 x 24 = 8024 bytes,
+                                                 * at: len 8, order 24, c 152, words 6296, text 7448 */
 static song_t S;
-typedef char song_size_ok[sizeof(song_t) == 7448u ? 1 : -1];   /* (the layout tools/song.py writes) */
+#define SONG2_SIZE 7448u                        /* a PKS2 song without the text (tools/song.py --no-text, or older) */
+typedef char song_size_ok[sizeof(song_t) == 8024u && __builtin_offsetof(song_t, text) == SONG2_SIZE ? 1 : -1];
 
 /* playing (the audio interrupt's; the main loop asks by t_req) */
 #define CLK_UNIT (44100u * 60u / 6u)            /* a clock, six a row: when acc reaches it (acc += frames x BPM x 4) */
@@ -861,6 +866,9 @@ static void song_load(void)
     if (!HB_HOST_HAS(H, bank_load)) { song_new(); return; }
     if (!H->bank_load(&S, sizeof S) && S.magic == SONG_MAGIC) {
         if (S.n_words > T_WORDS) S.n_words = T_WORDS;
+    } else if (!H->bank_load(&S, SONG2_SIZE) && S.magic == SONG_MAGIC) {   /* (without the text) */
+        for (i = SONG2_SIZE; i < sizeof S; i++) b[i] = 0;
+        if (S.n_words > T_WORDS) S.n_words = T_WORDS;
     } else if (!H->bank_load(&S, SONG1_SIZE) && S.magic == SONG1_MAGIC) {
         /* PKS1: magic bpm n_order spare[2] len[8] order[16] c[8] at 0, 4, 5, 6, 8, 16, 32 */
         const uint32_t c_old = 32u, c_new = (uint32_t)((uint8_t *)S.c - b), n_c = 8u * sizeof S.c[0];
@@ -897,6 +905,12 @@ static void words_give(void)
         for (k = 0; k + 1u < T_WLEN && w[k]; k++) m[2u + k] = (uint8_t)w[k];
         m[2u + k] = 0;
         if (PART[p].m->data(m, 3u + k)) H->log("pack: a word not taken");
+        if (S.text[i][0]) {                     /* (as written, for its screen: a part may not take it) */
+            m[0] = 'T';
+            for (k = 0; k + 1u < T_TLEN && S.text[i][k]; k++) m[2u + k] = (uint8_t)S.text[i][k];
+            m[2u + k] = 0;
+            PART[p].m->data(m, 3u + k);
+        }
     }
     cur = N_PART;
 }
