@@ -22,7 +22,11 @@
 tr_song_t tr_song;
 #define S tr_song
 #if TR_TRACKS == 4u && TR_PATS == 16u && TR_ROWS == 16u && TR_ORDER == 128u && TR_NOTES == 3u && TR_FX == 1u && TR_WORDS == 24u
+#if TR_TEXT
+typedef char song_size_ok[sizeof(tr_song_t) == 8024u && __builtin_offsetof(tr_song_t, text) == 7448u ? 1 : -1];
+#else
 typedef char song_size_ok[sizeof(tr_song_t) == 7448u ? 1 : -1];   /* (the layout a pack's songs have) */
+#endif
 #endif
 static const hb_host_t *H;
 static const tr_cb_t *CB;
@@ -521,6 +525,13 @@ void tr_load(void)
         if (S.n_words > TR_WORDS) S.n_words = TR_WORDS;
 #endif
     }
+#if TR_WORDS && TR_TEXT
+    else if (!CB->load(&S, __builtin_offsetof(tr_song_t, text)) && S.magic == TR_MAGIC) {   /* (saved without the
+                                                 * words as written: they stay empty) */
+        for (i = __builtin_offsetof(tr_song_t, text); i < sizeof S; i++) b[i] = 0;
+        if (S.n_words > TR_WORDS) S.n_words = TR_WORDS;
+    }
+#endif
 #if TR_TRACKS == 4u && TR_FX == 1u && TR_NOTES == 3u && TR_PATS >= 8u && TR_ORDER >= 16u
     else if (!CB->load(&S, SONG1_SIZE) && S.magic == SONG1_MAGIC) {
         /* PKS1: magic bpm n_order spare[2] len[8] order[16] c[8] at 0, 4, 5, 6, 8, 16, 32 */
