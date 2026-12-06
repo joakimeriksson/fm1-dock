@@ -65,8 +65,11 @@ itself, 24 a beat: a pack gives it to parts with sequencers of their own.
 
 The song in flash: `load` and `save` move `tr_song` whole (`sizeof tr_song`). A song larger than a bank (8176 bytes)
 goes over several of the module's banks (`bank_save_n`): the module's callbacks split it. Kept in a module's banks, a
-song travels like any preset: `tools/dock.py bank-get NAME -o song.hbk` and `bank-put song.hbk NAME`, and the
-fm1-dock page's Presets box ("Restore from a file").
+song travels like any preset: `tools/dock.py bank-get NAME -o song.hbk` and `bank-put song.hbk NAME` (only the file's
+banks written). The fm1-dock page's Presets box ("Restore from a file") replaces **all** of the module's banks with the
+file's: fine for a module that keeps only its song in them, but on one that keeps patches beside the song (VARIA:
+patches in banks 1..9, the song in 10..11) it erases the patches. Load VARIA's songs with `bank-put` or the Load song
+buttons on [VARIA's page](https://joakimeriksson.github.io/fm1-dock/varia/#install).
 
 ## The page
 

@@ -719,11 +719,15 @@
   "version": "0.1",
   "source": "modules/varia: fm1-dock, tools/hbmod.py modules/varia; its engine va-fm1 26eff36, public build (modules/varia/take.py); fm1-dock's tracker (modules/lib/tracker.c)",
   "by": "Joakim Eriksson",
-  "songs": "three songs of its own: Zero-G Circuit, Lift Off, Orbital Tides (.hbk: the page's Presets box, Restore from a file; they play the public set's 56 patches, sent first with send.py)",
+  "songs": "three songs of its own: Zero-G Circuit, Lift Off, Orbital Tides (.hbk: load them with VARIA's page, Load song, or tools/dock.py bank-put FILE.hbk VARIA; not the Presets box's Restore from a file, which replaces all of VARIA's banks and erases the patch set; they play the public set's 56 patches, sent first from VARIA's page or with send.py)",
   "title": "VARIA",
   "module": "VARIA",
   "author_url": "https://github.com/joakimeriksson",
   "links": [
+   {
+    "label": "VARIA page",
+    "url": "https://joakimeriksson.github.io/fm1-dock/varia/"
+   },
    {
     "label": "manual",
     "url": "https://github.com/joakimeriksson/fm1-dock/tree/main/modules/varia#readme"
