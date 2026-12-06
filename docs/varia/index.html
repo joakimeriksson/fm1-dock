@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VARIA · fm1-dock</title>
+<meta name="description" content="VARIA: a four-partial virtual-analog synth for the M-VAVE FM-1 and SMK-37 on fm1-dock, with four parts, a synthesized drum kit and a tracker. Listen to its songs and install it from the browser.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0d0c11" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f5fb" media="(prefers-color-scheme: light)">
+<meta property="og:type" content="website">
+<meta property="og:title" content="VARIA: a four-partial virtual-analog synth for fm1-dock">
+<meta property="og:description" content="Four partials a voice, four parts, a drum kit on channel 10 and a tracker, on the M-VAVE FM-1 and SMK-37. Version 0.1, for feedback.">
+<meta property="og:url" content="https://joakimeriksson.github.io/fm1-dock/varia/">
+<meta property="og:image" content="https://joakimeriksson.github.io/fm1-dock/media/screen_varia.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="varia.css">
+<link rel="icon" href="../media/fm1-dock-icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="fm1-dock, its page"><img class="logo-light" src="../media/fm1-dock-light.svg" alt="fm1-dock"><img class="logo-dark" src="../media/fm1-dock.svg" alt="fm1-dock"></a>
+  <nav aria-label="Sections">
+    <a href="../">fm1-dock</a><a href="#features">Features</a><a href="#listen">Listen</a><a href="#install">Install</a>
+    <a href="#guide">Quick guide</a><a href="#songs">Your songs</a><a href="#import">Your patches</a><a href="#tryit">Try it</a><a href="#feedback">Feedback</a>
+  </nav>
+</header>
+
+<main id="main">
+<section id="top" class="va-hero" aria-labelledby="top-h">
+  <div class="split">
+    <div>
+      <h1 id="top-h">VARIA<br><span>four partials, four parts.</span></h1>
+      <p class="lede">A four-partial virtual-analog synth for the M-VAVE FM-1 and SMK-37 on fm1-dock.</p>
+      <ul class="va-facts" aria-label="At a glance">
+        <li class="pill acc">version 0.1, for feedback</li>
+        <li class="pill">GPL-3.0</li>
+        <li class="pill">by Joakim Eriksson</li>
+      </ul>
+      <p class="sub">Each voice is four oscillators (partials), each with its own filter, three envelopes and two LFOs,
+        with a modulation matrix, a 16-step LFO, unison and SuperSAW. The waveforms are computed as it plays, so there are
+        no wave tables. Four parts play at once on MIDI channels 1&ndash;4, a synthesized drum kit plays on channel 10,
+        and fm1-dock's tracker plays them all as songs. The whole editor is on the unit's panel: the screen draws the
+        filter's response and the envelopes' curves. It is new: tell us what sounds wrong and what you miss.</p>
+      <div class="cta">
+        <a class="btn primary" href="#install">Install it</a>
+        <a class="btn" href="#listen">Listen to the songs</a>
+      </div>
+    </div>
+    <figure class="va-shot">
+      <img src="../media/screen_varia.png" width="480" height="480" alt="VARIA's screen: the FILTER page, the ladder filter's response drawn over the last note's harmonics">
+      <figcaption>The FILTER page: the filter's response, the note's harmonics as bars, the cutoff in Hz.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="features" aria-labelledby="features-h">
+  <div class="sec-h"><h2 id="features-h">Features</h2></div>
+  <p class="sub">Up to 12 voices on both cores, as many as the patch's cost allows: a 1-partial patch plays 12, a 4-partial one about 5.</p>
+  <div class="features">
+    <div class="feat"><h3>4 partials a voice</h3><p>Saw, square, triangle, sine and their variants, computed at run time
+      and band-limited; pulse width shapes every one. SuperSAW, noise, and FAT detune per partial.</p></div>
+    <div class="feat"><h3>Filters</h3><p>A ladder filter or a multimode filter (lowpass, highpass, bandpass) on every
+      partial, with key follow, velocity and a highpass of its own. The FILTER page draws the response at its settings.</p></div>
+    <div class="feat"><h3>Envelopes and LFOs</h3><p>Amp, filter and pitch envelopes with their curves drawn; two LFOs a
+      partial, free or synced to the tempo, with delay, fade and key trigger.</p></div>
+    <div class="feat"><h3>Step LFO and matrix</h3><p>A 16-step LFO to cutoff, pitch, level or pan, edited on the keys.
+      The matrix: four slots a partial, each a source and four destinations.</p></div>
+    <div class="feat"><h3>Sync, ring, XMOD</h3><p>Partials 1&ndash;2 and 3&ndash;4 pair up: hard sync, ring modulation
+      or cross-modulation. Unison, mono, legato and portamento on the GLO page.</p></div>
+    <div class="feat"><h3>4 parts</h3><p>Four patches at once on MIDI channels 1&ndash;4, each with its own level and
+      controllers. MULTI picks the patches, the levels and the part the keys play.</p></div>
+    <div class="feat"><h3>Drum kit, channel 10</h3><p>16 synthesized instruments with 2&ndash;4 types each and 9
+      parameters, 6 preset kits. No samples. The SMK-37's pads play it; so do the keys.</p></div>
+    <div class="feat"><h3>Tracker</h3><p>5 tracks (the four parts and the drums), 64 patterns of 16 rows, a song of up to
+      128 patterns. Record from the keys, save to flash, or make a song from a MIDI file.</p></div>
+    <div class="feat"><h3>Lit buttons</h3><p>On the FM-1 the page's own button lights, and every button that does
+      something on the page glows dimly, so they are found in the dark.</p></div>
+    <div class="feat"><h3>Patches</h3><p>9 of its own (OWN 1&ndash;9) always there, plus a public set of 56: basses,
+      leads, pads, brass, keys, bells, effects, and the sounds the songs play.</p></div>
+  </div>
+</section>
+
+<section id="listen" aria-labelledby="listen-h">
+  <div class="sec-h"><h2 id="listen-h">Listen</h2></div>
+  <p class="sub">Three songs of VARIA's own, played by the tracker on the public set's patches and the drum kit.
+    Rendered in fm1-dock's emulator running the unit's firmware and VARIA, dry, with no effects added.</p>
+  <div class="va-songs">
+    <article class="box va-song" aria-labelledby="s1-h">
+      <h3 id="s1-h">Zero-G Circuit</h3>
+      <p>Big beat in E minor, 136 BPM, 1:46. An acid hook with accents and slides, a detuned bass, call-and-response
+        stabs, risers and breaks on the TIGHT kit.</p>
+      <audio controls preload="metadata" src="audio/zero-g-circuit.mp3"></audio>
+      <p class="va-dl"><a href="files/zero-g-circuit.hbk" download>song (.hbk)</a><a href="files/zero-g-circuit.mid" download>MIDI (.mid)</a></p>
+    </article>
+    <article class="box va-song" aria-labelledby="s2-h">
+      <h3 id="s2-h">Lift Off</h3>
+      <p>Progressive house, 128 BPM, 1:34. The saws' filter moves with CC 74; the drums are the CLUB kit.</p>
+      <audio controls preload="metadata" src="audio/lift-off.mp3"></audio>
+      <p class="va-dl"><a href="files/lift-off.hbk" download>song (.hbk)</a><a href="files/lift-off.mid" download>MIDI (.mid)</a></p>
+    </article>
+    <article class="box va-song" aria-labelledby="s3-h">
+      <h3 id="s3-h">Orbital Tides</h3>
+      <p>Ambient in D minor, 72 BPM, 2:27. String machines, a gentle sequence, a theremin-like lead, wind, sea and space
+        sounds, program changes swapping the sounds, a soft pulse on the LOFI kit.</p>
+      <audio controls preload="metadata" src="audio/orbital-tides.mp3"></audio>
+      <p class="va-dl"><a href="files/orbital-tides.hbk" download>song (.hbk)</a><a href="files/orbital-tides.mid" download>MIDI (.mid)</a></p>
+    </article>
+  </div>
+</section>
+
+<section id="install" aria-labelledby="install-h">
+  <div class="sec-h"><h2 id="install-h">Install</h2><span class="pill" id="va-pill">not connected</span></div>
+  <p class="sub">From this page, over USB. Nothing is sent until you press a button, and each button asks first.</p>
+  <p class="notice" id="va-nomidi" hidden>This browser has no Web MIDI, so it cannot reach the unit: open the page in
+    Chrome or Edge on a computer. The downloads below work in any browser.</p>
+  <div class="grid">
+    <div class="box">
+      <div class="box-h"><h3>1. Connect</h3></div>
+      <p class="dim">Plug the FM-1 or SMK-37 in with a USB data cable, with <a href="../#install">fm1-dock installed</a>,
+        and close other programs and tabs that use its MIDI. Then pick its port in the list.</p>
+      <div class="row"><button type="button" class="btn primary" id="va-connect">Connect</button></div>
+      <select class="va-port" id="va-port" aria-label="The unit's MIDI port" hidden></select>
+    </div>
+    <div class="box">
+      <div class="box-h"><h3>2. Install and send</h3></div>
+      <p class="dim">Install puts VARIA into fm1-dock's flash, or updates it; the other synths and the settings stay.
+        The set replaces the patches in VARIA's banks (OWN 1&ndash;9 and the song stay).</p>
+      <div class="row">
+        <button type="button" class="btn" id="va-install" data-needs-dock disabled>Install VARIA</button>
+        <button type="button" class="btn" id="va-set" data-needs-dock disabled>Send the 56-patch set</button>
+      </div>
+    </div>
+    <div class="box">
+      <div class="box-h"><h3>3. Load a song</h3></div>
+      <p class="dim">A song goes into VARIA's song banks; the patches stay. The songs play the public set's patches,
+        so send the set first.</p>
+      <div class="row">
+        <button type="button" class="btn small" data-needs-dock disabled data-song="files/zero-g-circuit.hbk" data-title="Zero-G Circuit">Zero-G Circuit</button>
+        <button type="button" class="btn small" data-needs-dock disabled data-song="files/lift-off.hbk" data-title="Lift Off">Lift Off</button>
+        <button type="button" class="btn small" data-needs-dock disabled data-song="files/orbital-tides.hbk" data-title="Orbital Tides">Orbital Tides</button>
+        <label class="btn small disabled" data-needs-dock>Your own .hbk…<input type="file" id="va-hbk-file" accept=".hbk" hidden disabled></label>
+      </div>
+    </div>
+  </div>
+  <div class="va-status" aria-live="polite">
+    <div class="progress" aria-hidden="true"><div id="va-bar"></div></div>
+    <p class="msg" id="va-msg" role="status"></p>
+  </div>
+  <div class="grid">
+    <div class="box">
+      <div class="box-h"><h3>What it needs</h3></div>
+      <ul class="va-req">
+        <li><b>fm1-dock 1.0 or later</b>; <b>1.1 or later</b> for PLAY's arpeggiator, sequencer, transpose and scale lock on VARIA's keys.</li>
+        <li><b>Chrome or Edge</b> on a computer (Web MIDI with SysEx). No browser on an iPhone or iPad has it.</li>
+        <li><b>About 160 KB free</b> in fm1-dock's add-on room, and one bank for the set, one or two for a song.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <div class="box-h"><h3>The files</h3></div>
+      <ul class="va-req">
+        <li><a href="../modules/varia.dock" download>varia.dock</a>: the synth, for the dock page's console or <code>tools/dock.py deploy</code></li>
+        <li><a href="files/varia-public-56.vaz" download>varia-public-56.vaz</a>: the 56-patch set (<a href="https://github.com/joakimeriksson/fm1-dock/blob/main/modules/varia/sets/varia-public-56.md">its list</a>)</li>
+        <li>The songs: <a href="files/zero-g-circuit.hbk" download>Zero-G Circuit</a>, <a href="files/lift-off.hbk" download>Lift Off</a>,
+          <a href="files/orbital-tides.hbk" download>Orbital Tides</a> (.hbk), and their MIDI files under <a href="#listen">Listen</a></li>
+        <li>From a computer instead: <code>modules/varia/send.py</code> sends the set, <code>tools/dock.py bank-put SONG.hbk VARIA</code> a song</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="guide" aria-labelledby="guide-h">
+  <div class="sec-h"><h2 id="guide-h">Quick guide</h2></div>
+  <p class="sub">The buttons that get you around. The <a href="https://github.com/joakimeriksson/fm1-dock/tree/main/modules/varia#readme">full manual</a>
+    has every page and value.</p>
+  <div class="table-scroll">
+    <table class="g-table">
+      <thead><tr><th>FM-1</th><th>SMK-37</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td>PLAY · SELECT</td><td>SEQ PLAY · SELECT</td><td>The PLAY page; SELECT (or PRESETS) the patch. KNOB1&ndash;4: cutoff, resonance, attack, release of every partial</td></tr>
+        <tr><td>EDIT</td><td>PARA</td><td>The partial's pages: OSC, OSC 2, FILTER, FILTER 2, AMP. Held: the MATRIX. ENV, LFO and GLO are pages too; SEL the partial</td></tr>
+        <tr><td>FX</td><td>FX</td><td>MULTI: PATCHES (each part's patch), LEVELS, KEYS (the part the keys play)</td></tr>
+        <tr><td>FX again</td><td>FX again</td><td>DRUMS: SOUND, SHAPE, MIX, KIT. SELECT the instrument, ALGORITHM plays it</td></tr>
+        <tr><td>FX again</td><td>FX again</td><td>TRACKER: the song editor (after DRUMS' KIT; FX &times;8 from PLAY)</td></tr>
+        <tr><td>KEYS = DRUMS</td><td>KEYS = DRUMS</td><td>MULTI's KEYS on 5: the keys play the kit; OCT&minus; twice puts it on the keys. The SMK-37's pads always do</td></tr>
+        <tr><td>GLO</td><td>GLOBE</td><td>On the TRACKER page: the song view (the order of patterns)</td></tr>
+        <tr><td>PLAY</td><td>SEQ PLAY</td><td>On the TRACKER page: play and stop the pattern, or the song from the song view</td></tr>
+        <tr><td>REC</td><td>REC</td><td>On the TRACKER page: record; the keys write the cell, then the next row</td></tr>
+        <tr><td>SAVE</td><td>BT</td><td>The patch (a name, then SAVE again); on the TRACKER page the song to flash</td></tr>
+        <tr><td>HOME</td><td>PATCH</td><td>Short: back to PLAY. Held: fm1-dock's list of synths</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="g-note dim">On the FM-1 the buttons light: the page's own lit, the ones that do something there glowing
+    dimly. The SMK-37 has no button backlight; its faders edit the page's values and its pads play the kit.</p>
+</section>
+
+<section id="songs" aria-labelledby="songs-h">
+  <div class="sec-h"><h2 id="songs-h">Make your own songs</h2></div>
+  <p class="sub">Write a song in any sequencer, save it as a standard MIDI file, and turn it into a <code>.hbk</code>
+    with <code>tools/midi2hbk.py</code>. Load it with <b>Your own .hbk</b> above.</p>
+  <div class="grid">
+    <div class="box">
+      <div class="box-h"><h3>The layout</h3></div>
+      <ul class="va-list">
+        <li><b>Channels 1&ndash;4</b>: VARIA's four parts. <b>Channel 10</b>: the drums, notes 36&ndash;51, up to 3 hits a row.</li>
+        <li><b>The 16th grid</b>: a row is a 16th note, a pattern a 4/4 bar. Up to 64 different bars; repeated bars share a pattern, and the song runs up to 128 of them.</li>
+        <li><b>One chord per track</b> at a time, up to 3 notes; a new note ends the one before it.</li>
+        <li><b>Program change</b> on a part sets its patch: 0&ndash;8 are OWN 1&ndash;9, 9 is the set's patch 1, 10 its patch 2, and so on. On channel 10 it picks the kit (0&ndash;5).</li>
+        <li><b>CC 74</b> moves the part's cutoff from its patch's; <b>CC 7</b> sets the part's level.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <div class="box-h"><h3>Make the .hbk</h3></div>
+      <p class="dim">In a checkout of <a href="https://github.com/joakimeriksson/fm1-dock">fm1-dock</a>, with Python 3.
+        <code>--pc</code> sets up the four parts' patches and the kit, <code>--level</code> the parts' levels:</p>
+      <pre class="va-code"><code>python3 tools/midi2hbk.py my-song.mid -o my-song.hbk \
+  --module VARIA --layout varia \
+  --pc 26,9,12,37,1 --level 127,120,127,127</code></pre>
+      <p class="dim small">The songs' own commands are in <code>modules/varia/songs/build.sh</code>; their MIDI files
+        under <a href="#listen">Listen</a> are good starting points.</p>
+    </div>
+  </div>
+</section>
+
+<section id="import" aria-labelledby="import-h">
+  <div class="sec-h"><h2 id="import-h">Load your own patches</h2></div>
+  <p class="sub">Open a patch file of your own in the browser and send its patches to VARIA over USB. The loader reads
+    <code>.svz</code> and <code>.b67</code> files and VARIA's own <code>.vap</code> and <code>.vaz</code>.</p>
+  <div class="panel" id="import-app">
+    <div class="va-placeholder">The patch loader is on its way.</div>
+  </div>
+  <!-- <script type="module" src="import.js"></script>  (docs/varia/import.js: fills #import-app) -->
+</section>
+
+<section id="tryit" aria-labelledby="tryit-h">
+  <div class="sec-h"><h2 id="tryit-h">Try it in the browser</h2></div>
+  <p class="sub">VARIA running in fm1-dock's emulator, on this page: its screen, its buttons and its sound, with no unit at all.</p>
+  <div class="panel" id="tryit-app">
+    <div class="va-placeholder">The emulator is on its way.</div>
+  </div>
+  <!-- <script type="module" src="tryit.js"></script>  (docs/varia/tryit.js: fills #tryit-app) -->
+</section>
+
+<section id="feedback" aria-labelledby="feedback-h">
+  <div class="sec-h"><h2 id="feedback-h">Feedback</h2></div>
+  <p class="sub">This is 0.1. Open an issue on <a href="https://github.com/joakimeriksson/fm1-dock/issues">GitHub</a>
+    titled &ldquo;VARIA: &hellip;&rdquo;, with your unit (FM-1, or the SMK-37 model), the patch and what you did.</p>
+  <div class="panel">
+    <ul class="va-list">
+      <li>A patch or a song that sounds wrong: clicks, dropouts, notes cut short, levels far apart.</li>
+      <li>What is hard to find on the panel, or a page that does not say what it does.</li>
+      <li>Sounds you miss in the set, and sounds you made that could join it.</li>
+      <li>How many voices you get and where it runs out of CPU.</li>
+      <li>Anything on the SMK-37: the faders, the pads, the pages.</li>
+    </ul>
+    <div class="row" style="margin-top: 14px"><a class="btn primary" href="https://github.com/joakimeriksson/fm1-dock/issues">Open an issue</a></div>
+  </div>
+</section>
+</main>
+
+<footer class="g-foot"><p>VARIA is by Joakim Eriksson, free software under the GPL-3.0, part of
+  <a href="https://github.com/joakimeriksson/fm1-dock">fm1-dock</a>. The songs and the patches are this repository's own.
+  The recordings were rendered in fm1-dock's emulator, not recorded from a unit.
+  <a href="../">The dock page</a> &middot; <a href="https://github.com/joakimeriksson/fm1-dock/tree/main/modules/varia#readme">The manual</a> &middot;
+  <a href="https://github.com/joakimeriksson/fm1-dock/tree/main/modules/varia">Source</a></p></footer>
+
+<script type="module" src="varia.js"></script>
+</body>
+</html>

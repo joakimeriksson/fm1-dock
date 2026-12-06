@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* VARIA's page: on top of ../style.css (its tokens, .panel, .box, .grid, .btn, .feat, .g-table). The va- classes are
+   generic, for every section of the page (the loader and the emulator's too) */
+.va-hero { padding-top: 40px; }
+.va-hero h1 { font-size: clamp(2.6rem, 7vw, 4.2rem); font-weight: 800; letter-spacing: -0.035em; line-height: 1; margin: 0 0 0.25em; }
+.va-hero h1 span { color: var(--acc-text); }
+.va-hero .lede { margin-bottom: 16px; }
+.va-facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; padding: 0; list-style: none; }
+.va-shot { margin: 0; }
+.va-shot img { width: 100%; max-width: 360px; height: auto; display: block; border-radius: var(--r); border: 6px solid #000;
+  background: var(--shot-bg); }
+.va-shot figcaption { margin-top: 8px; font-size: 0.82rem; color: var(--muted); max-width: 360px; }
+
+.va-songs { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.va-song h3 { margin: 0 0 4px; font-size: 1.05rem; }
+.va-song p { font-size: 0.88rem; color: var(--fg-2); margin: 0 0 12px; }
+.va-song audio { width: 100%; display: block; }
+.va-song .va-dl { margin: 10px 0 0; font-size: 0.82rem; }
+.va-dl a + a::before { content: "·"; color: var(--muted); margin: 0 8px; }
+
+.va-port { margin-top: 10px; max-width: 100%; }
+label.btn.disabled { opacity: 0.45; pointer-events: none; }
+.va-req { margin: 0; padding-left: 1.1em; font-size: 0.88rem; color: var(--fg-2); }
+.va-req li { margin-bottom: 4px; }
+.va-status { margin-top: 14px; }
+
+.va-placeholder { border: 2px dashed var(--line-2); border-radius: 12px; padding: 22px 16px; text-align: center; color: var(--muted); }
+.va-code { background: var(--term-bg); color: var(--term-fg); border-radius: 10px; padding: 12px 14px; overflow-x: auto;
+  font: 0.82rem/1.5 var(--mono); margin: 10px 0 0; }
+.va-code code { background: none; padding: 0; color: inherit; }
+.va-list { margin: 0; padding-left: 1.1em; color: var(--fg-2); }
+.va-list li { margin-bottom: 6px; }
+
+@media (max-width: 560px) {
+  main section { padding-left: 16px; padding-right: 16px; }
+  .va-songs, .grid { grid-template-columns: minmax(0, 1fr); }
+}

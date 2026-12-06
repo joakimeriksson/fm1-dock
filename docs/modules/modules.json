@@ -725,6 +725,10 @@
   "author_url": "https://github.com/joakimeriksson",
   "links": [
    {
+    "label": "VARIA page",
+    "url": "https://joakimeriksson.github.io/fm1-dock/varia/"
+   },
+   {
     "label": "manual",
     "url": "https://github.com/joakimeriksson/fm1-dock/tree/main/modules/varia#readme"
    },

@@ -13,6 +13,9 @@ panel, which patches you miss? Open an issue at [joakimeriksson/fm1-dock](https:
 VARIA is an add-on (`varia.dock`) for fm1-dock **1.1 or later** (the host with the input path: TRANSPOSE, PLAY's
 arpeggiator, sequencer and scale lock reach VARIA's keys). On an older host it still plays, without those.
 
+- **VARIA's page:** [joakimeriksson.github.io/fm1-dock/varia/](https://joakimeriksson.github.io/fm1-dock/varia/)
+  installs VARIA, sends the public set and loads the demo songs from the browser, and plays the songs. It serves copies
+  of `sets/varia-public-56.vaz` and `songs/*.hbk`, `*.mid` from `docs/varia/files/` (`songs/build.sh` copies them).
 - **From the page:** [the fm1-dock page](https://joakimeriksson.github.io/fm1-dock/): connect the unit, then drop
   `varia.dock` on the console's **Deploy** (or add it from the catalog once it is there).
 - **From a computer:** `uv run --with python-rtmidi tools/dock.py deploy varia.dock` (the unit connected over USB,
