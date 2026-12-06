@@ -225,9 +225,14 @@ the kit as MULTI and DRUMS have them, which the song may set:
 
 **Songs as files.** A song is kept in VARIA's banks 10 and 11 (its empty cells packed: a 90-second song with drums is
 two banks, a sparser one one), apart from the patches' banks, so a set sent never touches it, nor it the patches. It
-travels as a `.hbk`, as any preset: `tools/dock.py bank-put lift-off.hbk VARIA` or the fm1-dock page's Presets box
-(Restore from a file); `tools/dock.py bank-get VARIA -o mine.hbk` keeps one. `tools/midi2hbk.py` makes one from a MIDI
+travels as a `.hbk`: load it with the **Load song** buttons on [VARIA's page](https://joakimeriksson.github.io/fm1-dock/varia/#install)
+(or its "Your own .hbk"), or `tools/dock.py bank-put lift-off.hbk VARIA`. Both write only the song's banks; the
+patches stay. `tools/dock.py bank-get VARIA -o mine.hbk` keeps one. `tools/midi2hbk.py` makes one from a MIDI
 file (channels 1..4 and 10, on the 16th grid, equal bars one pattern; `--pc`, `--level` the parts' setup).
+
+> **Not the dock page's Presets box.** Its "Restore from a file" replaces **all** of VARIA's banks with the file's:
+> a song file has only the song, so the patch set in banks 1..9 is erased and has to be sent again
+> (`sets/varia-public-56.vaz`, from VARIA's page or `send.py`).
 
 **The demo songs** (`songs/`, they play the public set's patches: send `sets/varia-public-56.vaz` first):
 
