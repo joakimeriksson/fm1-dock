@@ -34,7 +34,10 @@ jobs:
           ./build.sh --modules fm6,artihive,gator --release "$v-digital"
           ./build.sh --modules klingklang --first --release "$v-klingklang"
           set -- --release "$v"
-        else set --; fi
+        else                                    # (a pull request: the -klingklang image too, so it breaks here first)
+          ./build.sh --modules klingklang --first --only --no-package
+          set --
+        fi
         for m in pro elite mke; do ./build.sh --board smk37 --model "$m" "$@"; done
         ./build.sh "$@"
       packages: build/fm1-dock*.fwsc
