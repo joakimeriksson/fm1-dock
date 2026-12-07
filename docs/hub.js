@@ -9,7 +9,8 @@
 // A module in modules/modules.json (the key is its id; fw/index.json's modules, from tools/site_packages.py, use it):
 //   title, module (its name on the device, as in its .dock), by, author_url, original (its own page or repository),
 //   hub (its id on the FM-1 Firmware Hub, for the card's link thefirmwarehub.com/#fw-<hub>),
-//   links [{label, url}], license, voices, description (one line), tags [...] (the page adds "large" to an add-on
+//   links [{label, url}], license, voices, description (one or two sentences, about 200 characters at most, so the cards
+//   stay even), more (optional: the rest of it, behind the card's "More"), tags [...] (the page adds "large" to an add-on
 //   over 150 KiB: about half of an FM-1's 296 KiB on its own), kind (analog, digital, ambient, keys or utility: the
 //   catalog's second row of filters), untested: true until the module has been played on a real FM-1 (a label on its
 //   card), screenshot (media/...png), alt, accent (a colour from its screen, for the card's frame);
@@ -503,14 +504,14 @@ function shown(m) {
   if (f === "here" && !onDevice(m)) return false;
   if (S.kind !== "any" && m.kind !== S.kind) return false;
   if (!S.q) return true;
-  const hay = [m.title, m.module, m.by, m.description, m.voices, m.license, ...m.tags].join(" ").toLowerCase();
+  const hay = [m.title, m.module, m.by, m.description, m.more, m.voices, m.license, ...m.tags].join(" ").toLowerCase();
   return S.q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
 
 function card(m) {
   const shot = m.screenshot
     ? `<img src="${esc(m.screenshot)}" width="480" height="480" alt="${esc(m.alt || `${m.title}'s screen`)}" loading="lazy">`
-    : `<div class="noshot" role="img" aria-label="No screenshot of ${esc(m.title)} yet">${esc(m.title)}<small>no screenshot yet</small></div>`;
+    : `<div class="noshot" role="img" aria-label="No screenshot of ${esc(m.title)} yet"><b>${esc(m.title)}</b><small>no screenshot yet</small></div>`;
   const kind = m.builtin ? "In the host" : m.packaged ? "Built in" : "Add-on";
   const by = m.author_url ? `<a href="${url(m.author_url)}">${esc(m.by)}</a>` : esc(m.by);
   const links = [m.original && `<a href="${url(m.original)}">original</a>`,
@@ -535,12 +536,19 @@ function card(m) {
       </div>
       <p class="by">by ${by}</p>
       <ul class="tags" aria-label="Tags">${m.tags.map((t) => `<li${t === LARGE_TAG ? ` class="large" title="${esc(largeNote(m))}"` : ""}>${esc(t)}</li>`).join("")}</ul>
-      <p class="desc">${esc(m.description)}</p>
+      <div class="mod-desc"><p class="desc">${esc(m.description)}${m.more ? ` <button type="button" class="more-btn" aria-expanded="false" aria-controls="more-${esc(m.id)}">More</button>` : ""}</p>${m.more ? `<p class="more" id="more-${esc(m.id)}" hidden>${esc(m.more)}</p>` : ""}</div>
       <dl class="facts"><dt>Voices</dt><dd>${esc(m.voices || "—")}</dd><dt>Size</dt><dd>${esc(size)}</dd><dt>Licence</dt><dd>${esc(m.license || "—")}</dd>${m.addon && S.counts && S.counts[m.id] ? `<dt>Installed</dt><dd title="How many times it was installed from this page (approximate; installs with the tools are not counted)">${S.counts[m.id]} time${S.counts[m.id] === 1 ? "" : "s"}</dd>` : ""}</dl>
-      ${links.length ? `<p class="links">${links.join("")}</p>` : ""}
+      <p class="links">${links.join("")}</p>
       <div class="act"></div>
     </div>`;
   a.querySelector(".act").append(...actions(m));
+  const more = a.querySelector(".more-btn");     // the rest of a long description, under it, on request
+  if (more) more.addEventListener("click", () => {
+    const open = more.getAttribute("aria-expanded") !== "true";
+    more.setAttribute("aria-expanded", String(open));
+    more.textContent = open ? "Less" : "More";
+    a.querySelector(".more").hidden = !open;
+  });
   const hover = (on) => { if (!m.addon) return; S.hover = on ? m : (S.hover === m ? null : S.hover); renderMeter(); };
   a.addEventListener("mouseenter", () => hover(true));
   a.addEventListener("mouseleave", () => hover(false));
