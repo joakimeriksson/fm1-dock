@@ -1282,8 +1282,29 @@ static void usb_poll(void)                              /* TIMER5 ISR, 2 kHz */
 #endif
 }
 
-static void usb_setup(void)                             /* the SIE's registers, after fm1_usb_attach */
+static __attribute__((noinline)) void usb_off(void)   /* pads detached, the SIE in reset (one copy: */
+{                                                       /* the SMK-37's host has a few bytes to spare) */
+    fm1_usb_reset();
+}
+
+/* Attach and set the SIE up, after a reset and >= 20 ms: at boot the reset
+ * and the wait here (wait 25), from usb_retry (wait 0) the reset a failed try
+ * left a second before. Without a cable the SIE does not answer: the first
+ * write that times out (about 1 ms) ends the try, USB off and reset, where the
+ * wait and each write spinning to its timeout held the main loop (#161). */
+static void usb_start(uint32_t wait)
 {
+    if (wait) {
+        usb_off();                                      /* reset whatever the ROM left */
+        fm1_delay_ms(wait);
+    }
+    usb.timeouts = 0;
+    fm1_usb_attach(ep0buf);
+    sie_wr(S_POWER, 0x60);
+    if (usb.timeouts) {
+        usb_off();
+        return;
+    }
     sie_wr(S_INTRUSBE, 0x07);                           /* suspend, resume, reset (polled) */
     sie_wr(S_INTRTX1E, 0x01);
     sie_wr(S_INTRTX2E, 0);
@@ -1293,52 +1314,21 @@ static void usb_setup(void)                             /* the SIE's registers, 
     usb.up = usb.timeouts < 3u;                         /* a dead SIE leaves USB off */
 }
 
-static void usb_start(void)                             /* boot: the main loop is not running yet */
-{
-    usb.timeouts = 0;
-    fm1_usb_reset();                                    /* reset whatever the ROM left */
-    fm1_delay_ms(25);
-    fm1_usb_attach(ep0buf);
-    sie_wr(S_POWER, 0x60);
-    usb_setup();
-}
-
-/* Powered on without a cable, the SIE does not answer and usb_start leaves
- * USB off: retry once a second from the main loop so a cable plugged in
- * later still enumerates. The retry must not hold the main loop (#161): the
- * reset's 25 ms is waited across polls, and the first SIE write that times
- * out (about 1 ms: no cable) ends the try, where usb_start's six writes each
- * spun to their timeout. */
+/* Powered on without a cable, usb_start leaves USB off: retry once a second
+ * from the main loop so a cable plugged in later still enumerates. */
 static void usb_retry(uint32_t now_ms)
 {
     static uint32_t t;
-    static uint8_t resetting;
-    if (usb.up || usb.detached)
+    if (usb.up || usb.detached || now_ms - t < 1000u)
         return;
-    if (!resetting) {
-        if (now_ms - t < 1000u)
-            return;
-        t = now_ms;
-        usb.retries++;
-        fm1_usb_reset();
-        resetting = 1;
-        return;
-    }
-    if (now_ms - t < 25u)
-        return;
-    resetting = 0;
     t = now_ms;
-    usb.timeouts = 0;
-    fm1_usb_attach(ep0buf);
-    sie_wr(S_POWER, 0x60);
-    if (usb.timeouts)                                   /* no answer: no host, try again in a second */
-        return;
-    usb_setup();
+    usb.retries++;
+    usb_start(0);
 }
 
 static void usb_detach(void)
 {
     usb.detached = 1;
     usb.up = 0;
-    fm1_usb_off();
+    usb_off();
 }

@@ -445,7 +445,7 @@ void fm1_cstart(void)
 #ifdef APP_EARLY_INIT
     APP_EARLY_INIT();                           /* the app's own peripherals, before the timer runs */
 #endif
-    usb_start();
+    usb_start(25);
     fm1_timer5_start(isr_timer5, 4);
     fm1_guard_lock_top();
     fm1_irq_enable_all();

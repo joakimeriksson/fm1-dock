@@ -95,7 +95,7 @@ void ldr_main(void)
 {
     fm1_wdt_arm(0x0D);                              /* ~8 s, fed by ldr_poll */
     fm1_time_init();
-    usb_start();
+    usb_start(25);
     for (;;) {
         ldr_poll();
         usb_retry(ldr_ms());
