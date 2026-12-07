@@ -1388,12 +1388,15 @@ static const void *h_pack_find(const char *name, uint32_t *size)   /* a data pac
     return (const void *)pkm[i].file->base;
 }
 
+/* the synth's sound now (hb_host_t.sound_name: its own text, kept while it runs); none when another synth starts */
+static const char *mod_sound;
+static void h_sound_name(const char *s) { mod_sound = s; }
 static const hb_host_t HOST = {
     HB_ABI, sizeof(hb_host_t), h_ms, h_ticks, hb_log, hb_log_u32,
     h_fill, h_text, h_cv_begin, cv_rect, cv_line, h_cv_pixel, h_cv_text, h_cv_blit,
     h_led, h_rand, mod_load, mod_save, h_midi_send, h_master, h_blit, h_text_w, h_bank_load, h_bank_save,
     h_sense_keys, h_key_sense, sense_cfg_set, h_bank_load_n, h_bank_save_n, h_bank_free, h_c1_run, h_c1_wait,
-    BOARD_SMK37 ? HB_BOARD_SMK37 : HB_BOARD_FM1, h_key_base, h_pack_find, h_key_note, h_play_entry, h_key_ch,
+    BOARD_SMK37 ? HB_BOARD_SMK37 : HB_BOARD_FM1, h_key_base, h_pack_find, h_key_note, h_play_entry, h_key_ch, h_sound_name,
 };
 
 /* ---- the sound: the module renders (and the EQ filters), the host measures */
@@ -1457,6 +1460,7 @@ static void app_audio(int32_t *out, uint32_t n)
 /* ---- switching */
 static void stop_module(void)
 {
+    mod_sound = 0;                              /* (its text goes with it) */
     const hb_module_t *m = hb_active;
     uint32_t b = hb_blocks, t0 = fm1_ms;
     hb_active = 0;                              /* the ISR renders silence from the next block */

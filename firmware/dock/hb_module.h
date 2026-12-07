@@ -179,6 +179,10 @@ typedef struct hb_host {
      * from now, and PLAY's arpeggio and steps from the next one they start (each keeps the channel it began on; 0 at
      * the module's start). MIDI out follows it when MIDI CH is ALL (a module checks size first) */
     void (*key_ch)(uint32_t ch);
+    /* the sound playing now, as the synth names it ("B3 ORGAN Gospel PERC": its name and its sound, in memory the
+     * module keeps; "" none), for whoever shows or follows it (FM-1 Big Screen shows it, and its Rich sound plays the
+     * closest instrument); called when it changes (a module checks size first) */
+    void (*sound_name)(const char *s);
 } hb_host_t;
 enum { HB_BOARD_FM1 = 0, HB_BOARD_SMK37 = 1 };
 /* the host has field f of hb_host_t (an older one ends before it) */
