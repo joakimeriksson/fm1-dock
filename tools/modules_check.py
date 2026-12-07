@@ -8,9 +8,11 @@
   tools/modules_check.py --try-all        the same for every module that is behind
 
 A module made from another firmware says where it came from on module.cfg's first line ("# B3 ORGAN: R-Jeb/setBfree-fm1
-(v0.2, 7014954), ..."): its repository, and a version and / or a commit. The newest is the highest version tag of that
-repository (git ls-remote, no account needed), else its default branch's head. A module is behind when the newest tag is
-a higher version, or (only a commit known) when the head has moved on. --try runs the module's take.py on a checkout of
+(v0.2, 7014954), ..."): its GitHub repository right after the name, and a version and / or a commit (a commit followed by
+"(branch)" was taken from that branch). The newest is the highest version tag of that repository (git ls-remote, no
+account needed), else its default branch's head. A module is behind when the newest tag is a higher version, or (only a
+commit known) when its commit is neither the one under the newest tag nor the head. --try leaves alone a module with
+uncommitted changes in its folder, and one whose take.py needs more than the source checkout. --try runs the module's take.py on a checkout of
 the newest and builds it: "taken" (it built: review `git diff modules/<dir>`), or where it stopped (an edit of take.py
 that no longer matches the new source, a build error), which a person then fixes in take.py.
 """
@@ -24,7 +26,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULES = ROOT / "modules"
-REPO = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b")
+# a GitHub owner/repo right after the module's name: "# NAME: owner/repo ..." (nothing else counts, e.g. a path)
+REPO = re.compile(r"^#[^:]*:\s*([A-Za-z0-9-]+/[A-Za-z0-9_.-]+)(?=[\s,(]|$)")
+BRANCH = re.compile(r"^\s*\(([A-Za-z][\w.-]*)\)")
 VER = re.compile(r"\bv?(\d+(?:\.\d+){1,3})\b")
 SHA = re.compile(r"\b([0-9a-f]{7,40})\b")
 
@@ -38,54 +42,66 @@ def git(*args, cwd=None):
 
 
 def source(mod):
-    """(repo, version or None, commit or None) from module.cfg's first line, or None (a module of fm1-dock's own)"""
+    """(repo, version or None, commit or None, branch or None) from module.cfg's first line, or None (a module of
+    fm1-dock's own, or one whose first line names no GitHub repository)"""
     cfg = mod / "module.cfg"
     if not cfg.exists() or not ((mod / "take.py").exists() or (mod / "take.mjs").exists()):
         return None
     line = cfg.read_text().splitlines()[0]
-    m = REPO.search(line.split(":", 1)[1] if ":" in line else line)
-    if not m or m.group(1).count(".") > 2 and "/" not in m.group(1):
-        return None
-    repo = m.group(1)
-    if repo.endswith((".c", ".h", ".py", ".mjs")) or "/" not in repo:
+    m = REPO.match(line)
+    if not m:
         return None
     rest = line[m.end():]
     v = VER.search(rest)
     sha = SHA.search(rest)
-    return repo, (v.group(1) if v else None), (sha.group(1) if sha else None)
+    br = BRANCH.match(rest[sha.end():]) if sha else None  # "e9b07b4 (next)": taken from that branch's head
+    return m.group(1), (v.group(1) if v else None), (sha.group(1) if sha else None), (br.group(1) if br else None)
 
 
-def newest(repo):
-    """(tag or None, version or None, commit) of the repository's newest release, else of its head"""
+def newest(repo, branch=None):
+    """(tag or None, version or None, the commit under that tag or None, the head commit or None): the repository's
+    newest release, and the head of its default branch (or of the branch named)"""
     url = f"https://github.com/{repo}"
-    tags = git("ls-remote", "--tags", "--refs", url)
-    best = None
-    for l in tags.stdout.splitlines():
+    commit = {}  # tag -> the commit it points at (an annotated tag's own line is the tag object; its ^{} line the commit)
+    for l in git("ls-remote", "--tags", url).stdout.splitlines():
         sha, ref = l.split("\t")
-        tag = ref.rsplit("/", 1)[-1]
-        m = VER.fullmatch(tag) or VER.search(tag)
+        tag = ref[len("refs/tags/"):]
+        if tag.endswith("^{}"):
+            commit[tag[:-3]] = sha
+        else:
+            commit.setdefault(tag, sha)
+    best = None
+    for tag in commit:
+        m = VER.fullmatch(tag.rsplit("/", 1)[-1]) or VER.search(tag)
         if m and (best is None or vkey(m.group(1)) > vkey(best[1])):
-            best = (tag, m.group(1), sha)
+            best = (tag, m.group(1))
+    head = git("ls-remote", url, f"refs/heads/{branch}" if branch else "HEAD").stdout.split()
+    head = head[0] if head else None
     if best:
-        return best
-    head = git("ls-remote", url, "HEAD").stdout.split()
-    return (None, None, head[0] if head else None)
+        return best[0], best[1], commit[best[0]], head
+    return None, None, None, head
 
 
 def status(mod):
     src = source(mod)
     if not src:
         return None
-    repo, have_v, have_sha = src
-    tag, new_v, new_sha = newest(repo)
+    repo, have_v, have_sha, branch = src
+    tag, new_v, tag_sha, head = newest(repo, branch)
+    if branch:  # taken from a branch's head: behind when that head has moved on
+        tag = new_v = tag_sha = None
     if new_v and have_v:
         behind = vkey(new_v) > vkey(have_v)
-    elif new_sha and have_sha:
-        behind = not new_sha.startswith(have_sha)
+    elif have_sha and (tag_sha or head):
+        # only a commit recorded: up to date when it is the commit under the newest tag, or (no tags, or taken from a
+        # branch) the head
+        now = tag_sha or head
+        behind = not now.startswith(have_sha) and not (head or "").startswith(have_sha)
     else:
         behind = None
-    return {"dir": mod.name, "repo": repo, "have": have_v or have_sha or "?", "newest": new_v or (new_sha or "?")[:7],
-            "tag": tag, "sha": new_sha, "behind": behind}
+    have = have_v or have_sha or "no version recorded"
+    return {"dir": mod.name, "repo": repo, "have": have, "newest": new_v or (tag_sha or head or "?")[:7],
+            "tag": tag, "behind": behind}
 
 
 def try_take(st):
@@ -93,6 +109,11 @@ def try_take(st):
     take = mod / "take.py"
     if not take.exists():
         return "no take.py (take.mjs: by hand)"
+    if "sys.argv[2]" in take.read_text():
+        return "skipped: its take.py needs more than the source checkout (see its docstring), so take it by hand"
+    rel = str(mod.relative_to(ROOT))
+    if git("status", "--porcelain", "--", rel, cwd=ROOT).stdout.strip():
+        return f"skipped: {rel} has uncommitted changes; commit or stash them first (a failed take would put the folder back)"
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "src"
         args = ["clone", "-q", "--depth", "1", "--recurse-submodules", "--shallow-submodules"]
@@ -124,10 +145,10 @@ def main():
     ap.add_argument("--try-all", action="store_true", help="take every module that is behind again")
     a = ap.parse_args()
     rows = [s for s in (status(m) for m in sorted(p for p in MODULES.iterdir() if p.is_dir())) if s]
-    print(f"{'module':<12} {'source':<34} {'taken from':<12} {'newest':<12} behind")
+    print(f"{'module':<12} {'source':<34} {'taken from':<20} {'newest':<12} behind")
     for s in rows:
         b = {True: "YES", False: "no", None: "?"}[s["behind"]]
-        print(f"{s['dir']:<12} {s['repo']:<34} {s['have']:<12} {s['newest']:<12} {b}")
+        print(f"{s['dir']:<12} {s['repo']:<34} {s['have']:<20} {s['newest']:<12} {b}")
     want = set(a.try_ or [])
     if a.try_all:
         want |= {s["dir"] for s in rows if s["behind"]}
