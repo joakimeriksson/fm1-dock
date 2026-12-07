@@ -69,6 +69,6 @@ static void recovery_main(void)
                   flash_ok ? "OPEN THE INSTALLER" : "UNKNOWN FLASH", C_WHITE, 1);
     draw_text_box(0, 164, 240, &FONT_S, "AUDIO OFF", C_WHITE, 1);
     lcd_sync();
-    usb_start();
+    usb_start(25);
     for (;;) recovery_step();
 }

@@ -572,7 +572,7 @@ COLD static void scan_slots(void)
                 e[m++] = dt.s[i];
         }
         if (gone) {
-            hb_log_u32("table: entries forgotten (a boot firmware, or covered by the image)", gone);
+            hb_log_u32("table: entries forgotten (boot fw, under the image)", gone);
             hb_log_u32("table: written", dt_write(e, m));
             dt_load();
         }
@@ -2802,7 +2802,7 @@ static void ir_init(void)
     hb_fl_lo = HB_AREA_HI;
     DP_AREA[IR][0] = DP_AREA[IR][1] = 0;
     if (!flash_ok || ota_chip_key(&ir_key) || ota_area_end(ir_rd, ir_key, &end)) {
-        hb_log("room: the image's end not known: no room in it this boot");
+        hb_log("room: the image's end unknown, none this boot");
         return;
     }
     for (i = 0; i < HB_SLOTS && t[i].magic == HB_SLOT_MAGIC; i++)   /* (the built-ins are inside it) */
