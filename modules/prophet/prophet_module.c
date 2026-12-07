@@ -18,7 +18,9 @@
  * Patches: INIT (Melodee's) and eight made for this module. Sequential's factory programs, which Melodee carries
  * under Sequential's rights (no licence granted), are not in it: send your own copy of a Prophet-5/10 bank (native
  * single-program dumps, as Sequential's v1.03 .syx) with `tools/dock.py send FILE.syx`; it is kept in the module's
- * flash banks and its programs follow the module's own.
+ * flash banks and its programs follow the module's own and yours.
+ * Patches of your own: SAVE, PRESETS for USER 1..32, SAVE again keeps the patch as it plays in the module's first
+ * bank; PRESETS lists them after the module's own.
  *
  *   PRESETS   the patch            SELECT    the page (MAIN, OSC A ... BEND: Melodee's tone pages)
  *   KNOB1..4  the page's controls  MIDI      notes, velocity, CC 1 wheel, 64 sustain, 74 cutoff, 71 resonance,
@@ -565,11 +567,41 @@ static const own_t OWN[] = {
 #define IMP_MAGIC 0x4D493550u                   /* "P5IM": the imported bank in the module's flash banks 1.. */
 static struct { uint32_t magic, count; p5_patch_t p[IMP_MAX]; } imp;
 
-static uint32_t npatches(void) { return NOWN + imp.count; }
+/* the player's own patches: SAVE, PRESETS for USER 1..32, SAVE again keeps the patch as it plays in the module's
+ * first flash bank. PRESETS lists the used ones after the module's own, before the imported ones */
+#define NUSR 32u
+#define USR_MAGIC 0x52553550u                   /* "P5UR" */
+static struct { uint32_t magic, used; p5_patch_t p[NUSR]; } usr;
+
+static uint32_t nusr(void) { return (uint32_t)__builtin_popcount(usr.used); }
+static uint32_t usr_slot(uint32_t i)            /* the i-th used slot */
+{
+    uint32_t s;
+    for (s = 0; s < NUSR; s++)
+        if ((usr.used >> s & 1u) && !i--)
+            return s;
+    return 0;
+}
+static uint32_t usr_index(uint32_t s)           /* slot s's place on PRESETS */
+{
+    return NOWN + (uint32_t)__builtin_popcount(usr.used & ((1u << s) - 1u));
+}
+static int is_usr(uint32_t k) { return k >= NOWN && k < NOWN + nusr(); }
+static void usr_load(void)
+{
+    if (!HB_HOST_HAS(H, bank_load) || H->bank_load(&usr, sizeof usr) || usr.magic != USR_MAGIC)
+        memset(&usr, 0, sizeof usr);
+}
+
+static uint32_t npatches(void) { return NOWN + nusr() + imp.count; }
 static void patch_get(uint32_t k, p5_patch_t *p)
 {
+    if (is_usr(k)) {
+        *p = usr.p[usr_slot(k - NOWN)];
+        return;
+    }
     if (k >= NOWN) {
-        *p = imp.p[k - NOWN];
+        *p = imp.p[k - NOWN - nusr()];
         return;
     }
     p5_patch_init(p);                           /* Melodee's INIT, then the module's own changes */
@@ -591,6 +623,8 @@ static uint32_t cur, page, want_stage, save_at;
 static struct { uint32_t magic; uint16_t patch; uint8_t page, pad; } rec;
 #define REC_MAGIC 0x31503550u
 static uint8_t bank_cc;
+static uint32_t arm, arm_slot, said_at, said_slot;   /* SAVE's question (arm: asked, arm_slot: USER arm_slot + 1),
+                                                 * then SAVED TO USER said_slot + 1 until said_at */
 
 static void stage_patch(void)
 {
@@ -615,6 +649,51 @@ static void edit(uint32_t id, int32_t v)
         return;
     ui_patch.raw[id] = (uint8_t)v;
     ev_put(EV_EDIT, id, (uint32_t)v);
+}
+
+/* SAVE: the question (USER arm_slot + 1: the patch's own slot when it is one, else the first empty one) */
+static void save_ask(void)
+{
+    uint32_t s = 0;
+    if (is_usr(cur))
+        s = usr_slot(cur - NOWN);
+    else
+        while (s < NUSR - 1u && (usr.used >> s & 1u))
+            s++;
+    arm = 1;
+    arm_slot = s;
+    said_at = 0;
+    H->led(HB_BTN_SAVE, 1);
+}
+static void save_cancel(void)
+{
+    if (arm)
+        H->led(HB_BTN_SAVE, 0);
+    arm = 0;
+}
+/* SAVE again: the patch as it plays into USER arm_slot + 1. A save that fails changes nothing (the host says NOT
+ * SAVED) */
+static void save_do(void)
+{
+    uint32_t s = arm_slot % NUSR, used = usr.used;
+    p5_patch_t was = usr.p[s];
+    save_cancel();
+    if (!HB_HOST_HAS(H, bank_save))
+        return;
+    usr.p[s] = ui_patch;
+    usr.magic = USR_MAGIC;
+    usr.used |= 1u << s;
+    if (H->bank_save(&usr, sizeof usr)) {
+        usr.p[s] = was;
+        usr.used = used;
+        H->log("prophet: the patch is not saved (the flash banks)");
+        return;
+    }
+    H->log_u32("prophet: saved to USER", s + 1u);
+    cur = usr_index(s);                         /* (the same sound: nothing to load) */
+    said_slot = s;
+    said_at = H->ms() + 1500u;
+    save_at = H->ms() + 2000u;
 }
 
 static void cc_in(uint32_t num, uint32_t val)
@@ -714,9 +793,17 @@ static void knob(uint32_t k, int32_t c)
 static void ui(uint32_t ev, int32_t arg)
 {
     uint32_t id = HB_EV_ID(ev);
+    if (HB_EV_KIND(ev) == HB_EV_BTN_DOWN) {     /* SAVE asks, SAVE again saves; any other button: no */
+        if (id != HB_BTN_SAVE) save_cancel();
+        else if (arm) save_do();
+        else save_ask();
+        return;
+    }
     if (HB_EV_KIND(ev) != HB_EV_ENC)
         return;
-    if (id == HB_ENC_PRESETS) {
+    if (id == HB_ENC_PRESETS && arm) {          /* the slot to save into */
+        arm_slot = (uint32_t)clamp((int32_t)arm_slot + arg, 0, (int32_t)NUSR - 1);
+    } else if (id == HB_ENC_PRESETS) {
         int32_t k = (int32_t)cur + arg, n = (int32_t)npatches();
         patch_select((uint32_t)(k < 0 ? 0 : k >= n ? n - 1 : k));
     } else if (id == HB_ENC_SELECT || id == HB_ENC_ALGORITHM) {
@@ -773,7 +860,7 @@ static void value_text(const ctl_t *x, char *s)
 static void draw(uint32_t full)
 {
     char s[40], name[24];
-    uint32_t k, now = H->ms(), c1 = audio_worker_online ? 2u : c1_dead ? 0u : 1u;
+    uint32_t k, hdr, now = H->ms(), c1 = audio_worker_online ? 2u : c1_dead ? 0u : 1u;
     int big;
     if (want_stage && !stage_pending) {
         want_stage = 0;
@@ -791,22 +878,41 @@ static void draw(uint32_t full)
         d_cur = d_page = d_voices = d_c1 = ~0u;
         d_name[0] = 1;
     }
-    p5_patch_name(name, &ui_patch);
-    if (cur != d_cur || memcmp(name, d_name, sizeof d_name)) {
-        d_cur = cur;
+    if (said_at && (int32_t)(now - said_at) >= 0)
+        said_at = 0;
+    hdr = arm ? 1000u + arm_slot : said_at ? 2000u + said_slot : cur;   /* (cur < 1000) */
+    if (arm && !(usr.used >> arm_slot & 1u))    /* what the slot holds now */
+        memcpy(name, "EMPTY", 6);
+    else
+        p5_patch_name(name, arm ? &usr.p[arm_slot] : &ui_patch);
+    if (hdr != d_cur || memcmp(name, d_name, sizeof d_name)) {
+        d_cur = hdr;
         memcpy(d_name, name, sizeof d_name);
-        {                                       /* "PROPHET 3 OF 8" (the module's own), "BANK 12 OF 200" (sent) */
+        {                                       /* "PROPHET 3 OF 8" (the module's own), "USER 5" (the player's), "BANK
+                                                 * 12 OF 200" (sent); SAVE's question, then its answer */
             char t[8];
             s[0] = 0;
-            cat(s, !cur ? "PROPHET  INIT" : cur < NOWN ? "PROPHET " : "BANK ");
-            if (cur) {
-                num(t, (int32_t)(cur < NOWN ? cur : cur - NOWN + 1u), 0);
+            if (arm || said_at) {
+                cat(s, arm ? "SAVE TO USER " : "SAVED TO USER ");
+                num(t, (int32_t)((arm ? arm_slot : said_slot) + 1u), 0);
                 cat(s, t);
-                cat(s, " OF ");
-                num(t, (int32_t)(cur < NOWN ? NOWN - 1u : imp.count), 0);
+                if (arm) cat(s, "? SAVE");
+            } else if (is_usr(cur)) {
+                cat(s, "USER ");
+                num(t, (int32_t)(usr_slot(cur - NOWN) + 1u), 0);
                 cat(s, t);
+            } else {
+                cat(s, !cur ? "PROPHET  INIT" : cur < NOWN ? "PROPHET " : "BANK ");
+                if (cur) {
+                    num(t, (int32_t)(cur < NOWN ? cur : cur - NOWN - nusr() + 1u), 0);
+                    cat(s, t);
+                    cat(s, " OF ");
+                    num(t, (int32_t)(cur < NOWN ? NOWN - 1u : imp.count), 0);
+                    cat(s, t);
+                }
             }
         }
+        H->fill(0, 28, 240, 16, 0);
         H->text(0, 28, 240, 0, s, C_GREY, 1);
         big = H->text_w(1, name) <= 236;
         for (k = 0; name[k]; k++)
@@ -945,7 +1051,7 @@ static int data(const uint8_t *p, uint32_t n)
     kept = !imp_save();
     if (!kept)
         H->log("prophet: the bank is not kept (the flash banks)");
-    patch_select(NOWN);
+    patch_select(NOWN + nusr());
     return kept ? 0 : 6;                        /* 6: it plays, but is gone at power-off (the host says so on the screen) */
 }
 
@@ -954,6 +1060,7 @@ static int init(const hb_host_t *h)
     H = h;
     c1_have = HB_HOST_HAS(H, c1_wait);
     imp_load();
+    usr_load();
     if (!H->load(&rec, sizeof rec) && rec.magic == REC_MAGIC) {
         cur = rec.patch < npatches() ? rec.patch : 0;
         page = rec.page < NPAGES ? rec.page : 0;
@@ -974,6 +1081,7 @@ static void release(void)
     nmono = 0;
     ev_r = ev_w;
     stage_pending = 0;
+    arm = said_at = 0;
 }
 
 HB_DESC = {HB_ABI, "PROPHET", init, release, note, cc, render, ui, draw, 0, 0, HB_F_DATA, midi, data};

@@ -48,6 +48,18 @@ static int init(const hb_host_t *h)
     return 0;
 }
 
-static void release(void) { ctl_panic = 1; }    /* (its voices off) */
+/* switched away (or a bank written from the computer): its voices off, and what it was about to save, saved now. OberVave
+ * says SAVED at once but writes its programs and settings only when silent, 2 s after; standalone it always gets there,
+ * here a switch to another synth before then lost them (#152) */
+static void release(void)
+{
+    uint32_t i;
+    ctl_panic = 1;
+    for (i = 0; i < NPSECT; i++)
+        if (ps_dirty >> i & 1u) psect_save(i, &psect[i], sizeof psect[i]);
+    ps_dirty = 0;
+    if (set_dirty) settings_save(&set, sizeof set);
+    set_dirty = 0;
+}
 
 HB_DESC = {HB_ABI, "OBERVAVE", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
