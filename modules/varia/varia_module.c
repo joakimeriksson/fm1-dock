@@ -2021,13 +2021,20 @@ static void fmt(char *s, const prm_t *p, int32_t v)
 #define COL_HEAD HB_RGB(120, 200, 255)
 #define COL_DIM HB_RGB(110, 110, 110)
 #define COL_WARN HB_RGB(255, 160, 60)
+static uint8_t head_keep;                       /* 1: the FILTER page's strip (4..235 x 45..62) is drawn over at once */
 static void draw_head(const char *title)
 {
     char b[48], *e = b;
     e = cat(e, SECS[sec].name);
     e = cat(e, "  ");
     e = cat(e, title);
-    H->fill(0, HB_TOP, 240, 40, 0);
+    if (!head_keep) H->fill(0, HB_TOP, 240, 40, 0);
+    else {                                      /* (all but the strip's box: it stays up until its new one) */
+        H->fill(0, HB_TOP, 240, 45 - HB_TOP, 0);
+        H->fill(0, 45, 4, 18, 0);
+        H->fill(236, 45, 4, 18, 0);
+        H->fill(0, 63, 240, HB_TOP + 40 - 63, 0);
+    }
     H->text(4, HB_TOP + 2, 180, 0, b, COL_HEAD, 0);
     e = cat(b, psel >= 4u ? "ALL" : "P");
     if (psel < 4u) put_int(e, (int32_t)psel + 1, 0);
@@ -2940,8 +2947,22 @@ static void draw(uint32_t full)
             e = put_int(e, (int32_t)pg[sec] + 1, 0);
             e = cat(e, "/");
             put_int(e, SECS[sec].n, 0);
+            /* The FILTER page: its curve computed before anything is cleared (it takes a while), then the head, the
+               curve and the strip drawn back to back, the curve's canvas over its own box: no blank graph or strip
+               while a knob turns. */
+            int fp = filter_page();
+            if (fp) curve_compute();
+#if VF_FLOW
+            head_keep = fp && state == S_PLAY && ext_busy < 0 && !tables_missing;   /* (draw_flow below covers it) */
+#endif
             draw_head(t);
-            H->fill(0, 64, 240, 104, 0);
+            head_keep = 0;
+            if (!fp) H->fill(0, 64, 240, 104, 0);
+            else {                              /* (only around the curve's canvas: 4..235 x 64..159) */
+                H->fill(0, 64, 4, 104, 0);
+                H->fill(4 + CV_W, 64, 240 - 4 - CV_W, 104, 0);
+                H->fill(4, 64 + CV_H, CV_W, 104 - CV_H, 0);
+            }
             if (sec == SEC_MULTI) {
                 for (int k = 0; k < NPARTS; k++) {
                     char b[40], *e2 = put_int(b, k + 1, 0);
@@ -2958,12 +2979,11 @@ static void draw(uint32_t full)
                 }
             } else if (sec == SEC_ARP) draw_arp();
             else if (p->env) draw_env(p->env);
-            else if (filter_page()) {
-                curve_compute();
-                draw_curve();
+            else if (fp) {
 #if VF_FLOW
-                if (state == S_PLAY && ext_busy < 0 && !tables_missing) draw_flow();
+                if (state == S_PLAY && ext_busy < 0 && !tables_missing) draw_flow();   /* (first: the head cleared its row) */
 #endif
+                draw_curve();
             }
             else if (sec == SEC_SEL) {
                 char b[40], *e2;
