@@ -295,8 +295,8 @@
  "b3": {
   "hub": "b3organ",
   "file": "b3.dock",
-  "version": "0.2",
-  "source": "modules/b3: R-Jeb/setBfree-fm1 7014954 (B3 ORGAN 0.2; modules/b3/take.py), fm1-dock",
+  "version": "0.7.4",
+  "source": "modules/b3: R-Jeb/setBfree-fm1 ec1dc71 (B3 ORGAN 0.7.4; modules/b3/take.py), fm1-dock",
   "by": "R-Jeb",
   "songs": "",
   "title": "B3 ORGAN",
@@ -309,13 +309,13 @@
   ],
   "license": "GPL-3.0-only (its organ model after setBfree, GPL-2.0-or-later)",
   "voices": "every key, 91 tonewheels",
-  "description": "A tonewheel organ modelled on setBfree: nine drawbars, key click, vibrato and chorus, percussion, overdrive, reverb and a Leslie; setBfree's 110 programs and its MIDI controllers.",
-  "save": "No presets: the registration in hand is remembered by itself. Not listed under Presets.",
+  "description": "A tonewheel organ after setBfree: three manuals with drawbars, key click, vibrato and chorus, percussion, overdrive, reverb, a Leslie and an EQ; 110 programs, on both cores.",
+  "save": "Press SAVE, turn PRESETS to pick program 112 to 127, press SAVE again: the whole sound of all three manuals is kept. Any other button cancels. The registration in hand is also remembered by itself.",
   "tags": ["synth", "poly", "vintage"],
   "kind": "keys",
   "screenshot": "media/screen_b3.png",
   "accent": "#ffbe5a",
-  "alt": "B3 ORGAN's screen: the nine drawbars of Standard B (88 8000 000), vibrato, Leslie, percussion, overdrive and reverb under them"
+  "alt": "B3 ORGAN 0.7.4's screen: the upper manual's nine drawbars (Standard B), the lower and pedal manuals and the EQ under them, then vibrato, percussion, Leslie, overdrive and reverb"
  },
  "niagara": {
   "hub": "niagara",
