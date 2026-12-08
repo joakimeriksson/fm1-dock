@@ -7,8 +7,10 @@
 // a key of the name (portKey), then by a cut name's start, and what is left is tried input against output.
 
 // a name an FM-1, an SMK-37 or their update loaders show (fm1-dock's is Felucca's; stock's in update mode "ota"), or
-// Windows' name for a USB-MIDI device whose own name it did not take
-export const LOOKS = /felucca|fm1-dock|fm-?1|dinghy|smk|elite|mke-?p37|starry|m-?vave|sinco|composite|ota|usb[- ]?midi|usb[- ]?audio|midi ?device|audio ?device/i;
+// Windows' name for a USB-MIDI device whose own name it did not take. macOS keeps the name a USB device had first
+// under another firmware ("FMini-1 Update" for the loader after FMINI-1, "FM1-1E15" for stock: #165, #173); only the
+// handshake's answer decides, so a wider name costs a question to a port, never a write to the wrong one
+export const LOOKS = /felucca|fm1-dock|fm-?1|fmini|update|dinghy|smk|elite|mke-?p37|starry|m-?vave|sinco|composite|ota|usb[- ]?midi|usb[- ]?audio|midi ?device|audio ?device/i;
 // ports that are never a device: the operating systems' own and virtual ones
 export const NOT_DEVICE = /\biac\b|gs wavetable|microsoft|midi through|virtual|network|session|loopmidi|logic pro/i;
 
