@@ -77,6 +77,15 @@ its own package; the installers refuse an FM-1 package on an SMK-37, and the oth
 Back to any other firmware, or the official one, with the [FM-1 Firmware Hub](https://fm1.designburgapps.com) in
 Chrome or Edge: fm1-dock answers the hub's updater like every firmware there. Installing firmware is at your own risk.
 
+## New in 1.1.1
+
+- **The TRS/DIN jack, fixed again.** A SysEx shorter than ours (an identity request, as an MPC or a KeyStep Pro
+  sends among clock and Start/Stop) crashed the FM-1 on every synth (#132). Only fm1-dock's own SysEx is taken now.
+- **No USB cable, no stall**: the USB retry held the main loop for about 31 ms once a second (#161); now under 1 ms.
+- **FM6 and PROPHET save sounds of your own**: press SAVE, turn PRESETS to pick USER 1 to 32, press SAVE again.
+  **OberVave** keeps a save made just before you switch module (#152). On 1.1.0 these come from the page's catalog.
+- For module authors: `hb_host_t.sound_name`, the sound playing now, for BIG SCREEN (#185, by @pfkellogg).
+
 ## New in 1.1
 
 - **KLINGKLANG**: a MINIMOOG, a VOCODER that sings English words, a POLYMOOG and ROBODRUMS as one module, with a
