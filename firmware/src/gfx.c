@@ -8,11 +8,14 @@ typedef struct {               /* proportional, see tools/gen_font.py */
     uint8_t pad;               /* bitmap starts this many pixels left of the pen */
     uint8_t first, last;
     const uint8_t *adv;        /* advance per glyph */
-    const uint8_t *bw;         /* bitmap width per glyph (starts FONT_PAD left of the pen) */
+    const uint8_t *bw;         /* bitmap width per glyph (starts pad left of the pen) */
     const uint16_t *off;       /* byte offset of each glyph */
     const uint8_t *data;
+    uint8_t x2;                /* 1: every pixel drawn 2 x 2 (h, pad: as drawn; adv, bw: as stored) */
 } felucca_font_t;
 #include "felucca_font.h"
+/* the big font: FONT_S doubled, pixel for pixel what Terminus 32 was (its upper half: lower case folds to upper) */
+static const felucca_font_t FONT_L = { 32, 4, 32, 95, FONT_S_ADV, FONT_S_BW, FONT_S_OFF, FONT_S_DATA, 1 };
 
 #ifndef CV_MAX
 #define CV_MAX (240u * 124u)      /* the graph strip is 240 x 124 */
@@ -138,16 +141,16 @@ static uint32_t glyph(const felucca_font_t *f, uint32_t ch)
 static int32_t cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)
 {
     for (; *s; s++) {
-        uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w, bpr;
+        uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w, bpr, k = f->x2, u;
         const uint8_t *gd;
         w = f->bw[gi];
         bpr = (w + 7u) / 8u;
         gd = f->data + f->off[gi];
         for (gy = 0; gy < f->h; gy++)
-            for (gx = 0; gx < w; gx++)
-                if (gd[gy * bpr + gx / 8u] >> (7u - (gx & 7u)) & 1u)
+            for (gx = 0; gx < w << k; gx++)
+                if (u = gx >> k, gd[(gy >> k) * bpr + u / 8u] >> (7u - (u & 7u)) & 1u)
                     cv_pset(x - f->pad + (int32_t)gx, y + (int32_t)gy, c);
-        x += f->adv[gi];
+        x += f->adv[gi] << k;
     }
     return x;
 }
@@ -156,7 +159,7 @@ static int32_t text_w(const felucca_font_t *f, const char *s)
 {
     int32_t w = 0;
     for (; *s; s++)
-        w += f->adv[glyph(f, (uint8_t)*s)];
+        w += f->adv[glyph(f, (uint8_t)*s)] << f->x2;
     return w;
 }
 
