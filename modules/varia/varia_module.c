@@ -2428,12 +2428,21 @@ static void draw_bars(void)                     /* voices of the limit, and each
     H->cv_blit(4, 126);
 }
 static void draw_legend(int32_t y);
+static const char *legend(void);
+static uint8_t play_drawn;                      /* the PLAY page is on the screen whole: its redraws draw over it */
+static void cv_center(int32_t x, int32_t y, int32_t w, uint32_t big, const char *s, uint16_t c)
+{
+    H->cv_text(x + (w - H->text_w(big, s)) / 2, y, big, s, c);
+}
 static void draw_play(void)
 {
     char b[48], name[17], *e;
-    H->fill(0, HB_TOP, 240, 240 - HB_TOP, 0);
-    fad_gen++;                                  /* (the SMK-37's fader strip: drawn again) */
-    if (splash()) { draw_splash(); return; }
+    if (!play_drawn || splash()) {              /* (the page arrived: cleared once; the SMK-37's fader strip again) */
+        H->fill(0, HB_TOP, 240, 240 - HB_TOP, 0);
+        fad_gen++;
+    }
+    if (splash()) { play_drawn = 0; draw_splash(); return; }
+    play_drawn = 1;
     for (int i = 0; i < 16; i++) name[i] = cur.name[i];
     name[16] = 0;
     for (int i = 15; i >= 0 && name[i] == ' '; i--) name[i] = 0;
@@ -2442,17 +2451,27 @@ static void draw_play(void)
     if (sel >= (int32_t)VARIA_N_PRESETS) { e = cat(e, "/"); e = put_int(e, (int32_t)n_user, 0); }   /* "51/64" */
     e = cat(e, "   OCT ");
     put_int(e, (int32_t)octave_k - 2, 1);
-    H->text(0, 30, 240, 0, b, COL_HEAD, 1);
-    H->text(0, 52, 240, 1, name[0] ? name : "-", 0xFFFFu, 1);
+    /* every row drawn off screen and put on in one go (a knob turned redraws the page: no blank page between) */
+    H->cv_begin(240, 68, 0);                    /* the patch's number and octave, its name: rows 24..91 */
+    cv_center(0, 6, 240, 0, b, COL_HEAD);
+    cv_center(0, 28, 240, 1, name[0] ? name : "-", 0xFFFFu);
+    H->cv_blit(0, HB_TOP);
     draw_parts();
     draw_bars();
-    draw_legend(220);                           /* (here the bars show the voices and the cores: no CPU line) */
     static const char *const lab[4] = {"CUT", "RES", "ATK", "REL"};
     static const int16_t F[4] = {VP_CUTOFF, VP_RESO, VP_AENV_T1, VP_AENV_T4};
+    H->cv_begin(240, 44, 0);                    /* the four values: rows 176..219 */
     for (int k = 0; k < 4; k++) {
         put_int(b, cur.p[shown_part()][F[k]], 0);
-        H->text(k * 60, 176, 60, 0, lab[k], COL_DIM, 1);
-        H->text(k * 60, 196, 60, 0, b, 0xFFFFu, 1);
+        cv_center(k * 60, 0, 60, 0, lab[k], COL_DIM);
+        cv_center(k * 60, 20, 60, 0, b, 0xFFFFu);
+    }
+    H->cv_blit(0, 176);
+    {                                           /* the legend (as draw_legend(220); beside the SMK-37's faders) */
+        int32_t w = smk ? 152 : 240;
+        H->cv_begin(w, 18, 0);
+        cv_center(0, 1, w, 0, legend(), HB_RGB(235, 200, 110));
+        H->cv_blit(0, 220);
     }
 }
 static void draw_save(void)
@@ -2928,7 +2947,8 @@ static void draw(uint32_t full)
         else if (H->ms() - idle_ms > 1000u) { start_rebuild(); idle_ms = H->ms(); }
     }
     hb_key0(H, (int32_t)key_note(0));
-    if (full) { d_ui = ~0u; d_cpu = ~0u; }
+    if (full) { d_ui = ~0u; d_cpu = ~0u; play_drawn = 0; }
+    if (sec != SEC_PLAY) play_drawn = 0;        /* (another page: PLAY's next draw clears first) */
     uint32_t st = state | (uint32_t)(ext_busy >= 0) << 4 | (uint32_t)(tables_missing != 0) << 5;
     if (ui_gen != d_ui || st != d_state || (uint32_t)sel != d_sel || (uint32_t)ext_busy != d_ext) {
         d_ui = ui_gen; d_state = st; d_sel = (uint32_t)sel; d_ext = (uint32_t)ext_busy;
