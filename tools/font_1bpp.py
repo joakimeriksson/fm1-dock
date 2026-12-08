@@ -18,7 +18,7 @@ def nums(body):
     return [int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+|\d+", body)]
 
 
-for f in ("S", "L"):
+for f in [f for f in ("S", "L") if f"FONT_{f}_DATA" in s]:   # (FONT_L: gone, FONT_S doubled)
     data = bytes(nums(re.search(rf"FONT_{f}_DATA\[\d+\] = \{{(.*?)\}};", s, re.S).group(1)))
     off = nums(re.search(rf"FONT_{f}_OFF\[\d+\] = \{{(.*?)\}};", s, re.S).group(1))
     bw = nums(re.search(rf"FONT_{f}_BW\[\d+\] = \{{(.*?)\}};", s, re.S).group(1))
