@@ -45,7 +45,9 @@
         with a modulation matrix, a 16-step LFO, unison and SuperSAW. The waveforms are computed as it plays, so there are
         no wave tables. Four parts play at once on MIDI channels 1&ndash;4, a synthesized drum kit plays on channel 10,
         and fm1-dock's tracker plays them all as songs. The whole editor is on the unit's panel: the screen draws the
-        filter's response and the envelopes' curves. It is new: tell us what sounds wrong and what you miss.</p>
+        filter's response and the envelopes' curves. Your own ZEN-Core tones (<code>.svz</code>) load too, when their
+        partials are virtual-analog rather than samples: <a href="#import">load your own patches</a>. It is new: tell us
+        what sounds wrong and what you miss.</p>
       <div class="cta">
         <a class="btn primary" href="#install">Install it</a>
         <a class="btn" href="#listen">Listen to the songs</a>
@@ -231,6 +233,11 @@
   <div class="sec-h"><h2 id="import-h">Load your own patches</h2></div>
   <p class="sub">Open a patch file of your own in the browser and send its patches to VARIA over USB. The loader reads
     <code>.svz</code> and <code>.b67</code> files and VARIA's own <code>.vap</code> and <code>.vaz</code>.</p>
+  <p class="sub"><b>Your ZEN-Core tones play on VARIA.</b> Tones you made in Roland's ZENOLOGY or on a ZEN-Core synth
+    and saved as <code>.svz</code> load here if their partials are the virtual-analog oscillators (such as saw,
+    square, triangle, sine, SuperSAW, noise): VARIA reads their oscillators, filters, envelopes and LFOs. Partials that play
+    samples (PCM) are left out, and a tone that is only samples cannot play; the list marks both. Only load files you
+    are allowed to use: protected files are refused, and nothing leaves your computer except what you send to the unit.</p>
   <div class="panel" id="import-app">
     <div class="va-placeholder">The patch loader is on its way.</div>
   </div>
