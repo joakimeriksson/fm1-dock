@@ -408,6 +408,27 @@
   "accent": "#2c7fff",
   "alt": "ATEK303's screen: the preset COSMIC TRAX playing, cutoff, resonance, env mod and decay, the 16 steps under them"
  },
+ "bassline": {
+  "file": "bassline.dock",
+  "version": "0.2",
+  "source": "modules/bassline: Mighty-stack444/Bassline-fm1 622d011 (BASSLINE 0.2; modules/bassline/take.py), fm1-dock",
+  "by": "Mighty-stack444",
+  "songs": "",
+  "title": "BASSLINE",
+  "module": "BASSLINE",
+  "author_url": "https://github.com/Mighty-stack444",
+  "original": "https://mighty-stack444.github.io/Bassline-fm1/",
+  "links": [{ "label": "source", "url": "https://github.com/Mighty-stack444/Bassline-fm1" }],
+  "license": "GPL-3.0-only",
+  "voices": "1 (mono), with its loop",
+  "description": "Bass lines: ten basses (808, finger, pick, slap, muted, fretless, upright, acid, sub, reese) with glide and legato, shaped and bent live, a loop of 1 to 8 bars recorded live or step by step, a chord progression lit on the keys, a bass arpeggiator and chord suggestions.",
+  "save": "Tap SAVE: the loop, the progression and the settings are saved. It also saves by itself when stopped and quiet.",
+  "tags": ["synth", "mono", "sequencer", "arpeggiator", "chords"],
+  "kind": "analog",
+  "screenshot": "media/screen_bassline.png",
+  "accent": "#f0a030",
+  "alt": "BASSLINE's screen: C Minor, the Finger bass, a recorded loop playing and the Sound page"
+ },
  "flat20": {
   "file": "flat20.dock",
   "version": "0.3.2",
