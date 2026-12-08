@@ -148,10 +148,10 @@ def install_smk37(pkg, dock, vaz, song, work):
     """the SMK-37's: everything over USB-MIDI (no DIN jack), the deploy as tools/dock.py deploy sends it"""
     base = fresh(pkg)
     ent, t, seq = [], 1500, 0
-    for cmd, payload in hd.deploy_frames(dock):   # (each DATA twice: fm1-live's USB drops one in a hundred
-        if cmd == hd.COMMIT:                      # sent back to back, as tools/dock.py would ask again)
-            t += 400
-        for _ in range(2 if cmd == hd.DATA else 1):
+    for cmd, payload in hd.deploy_frames(dock):   # (each DATA three times: fm1-live's USB drops one in a hundred
+        if cmd == hd.COMMIT:                      # sent back to back, as tools/dock.py would ask again; twice
+            t += 400                              # lost both copies of one, a module 208 bytes longer)
+        for _ in range(3 if cmd == hd.DATA else 1):
             ent.append(f"{t}:{hd.frame(cmd, seq, payload).hex()}")
             seq += 1
             t += 600 if cmd == hd.BEGIN else 25
