@@ -43,7 +43,7 @@ def main():
                                                                       "ota-SMK-37 Elite_921", "ota-MKE-P37_900")) and
           not any(I.OWN_LOADER_RE.fullmatch(x) for x in ("ota-FM-1_015", "ota-SMK-37 Pro_016")),
           "Felucca's own update loaders are resumed, M-Vave's are not")
-    check("ports", all(I.PORT_RE.search(x) for x in ("Felucca", "SMK-37 Pro", "MKE-P37", "STARRYKEY-37 PLAY")) and
+    check("ports", all(I.PORT_RE.search(x) for x in ("Felucca", "SMK-37 Pro", "MKE-P37", "STARRYKEY-37 PLAY", "FMini-1 Update", "FM1-1E15")) and
           not I.PORT_RE.search("IAC Driver Bus 1"), "the SMK-37's ports are probed, other gear is not")
     print("install rules " + ("FAILED: " + ", ".join(failures) if failures else "passed"))
     return 1 if failures else 0

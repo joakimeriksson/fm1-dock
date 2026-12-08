@@ -3,7 +3,7 @@
 // "MIDIIN2 (x)" / "MIDIOUT2 (x)", names cut at 31 characters, " In" / " Out"), and the updater finding the FM-1 by its
 // handshake when the names do not pair, or saying that another program holds its port.
 //   node tests/ports_test.mjs
-import { portKey, pairPorts } from "../docs/install/ports.js";
+import { portKey, pairPorts, looksOurs } from "../docs/install/ports.js";
 import { Updater, pack7 } from "../docs/install/fm1ota.js";
 import { inspectDevice, explain } from "../docs/install/fm1install.js";
 
@@ -17,6 +17,10 @@ for (const [a, b] of [["MIDIIN2 (Felucca)", "MIDIOUT2 (Felucca)"], ["2- FM-1", "
   ["Felucca In", "Felucca Out"], ["Felucca [1]", "Felucca"], ["felucca", "Felucca "]])
   ok(portKey(a) === portKey(b), `portKey: "${a}" and "${b}" are one device (${portKey(a)})`);
 ok(portKey("FM-1") !== portKey("SMK-37 Pro"), "portKey: two devices stay two");
+// macOS's cached names (#165): the loader after FMINI-1's firmware, stock's port without the dash
+for (const n of ["FMini-1 Update", "FM1-1E15", "FM-1", "ota-FM-1_900"])
+  ok(looksOurs({ input: { name: n }, output: { name: n } }), `looksOurs: "${n}" is asked`);
+ok(!looksOurs({ input: { name: "IAC Driver Bus 1" }, output: { name: "IAC Driver Bus 1" } }), "looksOurs: IAC is not");
 
 // the systems' port lists: [system, inputs, outputs, the FM-1's input, its output]
 const SYSTEMS = [
