@@ -77,6 +77,13 @@ its own package; the installers refuse an FM-1 package on an SMK-37, and the oth
 Back to any other firmware, or the official one, with the [FM-1 Firmware Hub](https://fm1.designburgapps.com) in
 Chrome or Edge: fm1-dock answers the hub's updater like every firmware there. Installing firmware is at your own risk.
 
+## New in 1.1.2
+
+- **SLOT ? can be removed.** An added module whose header no longer checks out (left by an earlier install, or
+  written over by another flasher) is listed as SLOT ?, and Remove answered "not found", so its room was lost
+  (#155, #99). Remove on SLOT ? now takes every such entry out, and only those: modules that work, or have a bad
+  CRC, stay, and no module's flash is touched.
+
 ## New in 1.1.1
 
 - **The TRS/DIN jack, fixed again.** A SysEx shorter than ours (an identity request, as an MPC or a KeyStep Pro
