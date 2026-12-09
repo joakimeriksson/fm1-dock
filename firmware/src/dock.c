@@ -3141,6 +3141,27 @@ static uint32_t deploy_frame(void)
     case D_DELETE:
         if (rx.on) { r[0] = D_IDLE; break; }
         k = dt_find(name_key(name));
+        if (k == HB_SLOTS && name_key(name) == name_key("SLOT ?")) {
+            /* "SLOT ?" (the list's name for an entry whose header is bad, add_slot): every such entry out of the table,
+             * by the very check (and area) scan_slots refused it with, those whose flags made it refuse them as another
+             * kind (not in the list) too; only the table changes, their room is free again.
+             * None of them runs (refused at the scan), and their flags are not to be trusted: nothing else to stop. */
+            static hb_slot_t e[HB_SLOTS];
+            uint32_t m, a, gone, keep = mods[cur].key;
+            for (i = m = 0; i < dt.n; i++) {
+                a = dp_area(FL_OF(dt.s[i].at));
+                if (check_module(&dt.s[i], a < DP_N ? DP_AREA[a][0] : 0, a < DP_N ? DP_AREA[a][1] : 0) != M_BAD_HEAD)
+                    e[m++] = dt.s[i];
+            }
+            gone = dt.n - m;
+            if (!gone) { r[0] = D_NOT_FOUND; break; }
+            stop_module();
+            r[0] = (uint8_t)dt_write(e, m);
+            hb_log_u32("deploy: bad slots deleted", gone);
+            d_restart(keep);
+            ch = 1;
+            break;
+        }
         if (k == HB_SLOTS) { r[0] = D_NOT_FOUND; break; }
         {
             static hb_slot_t e[HB_SLOTS];

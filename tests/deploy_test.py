@@ -5,6 +5,7 @@
 the Nth erase / program).
   ./build.sh && tests/deploy_test.py [--cuts all|N]
   - a new module goes in, runs, is there after a reboot, and goes again with DELETE;
+  - DELETE "SLOT ?" takes every entry with a bad header out of the table, and only those;
   - a damaged transfer is refused before the flash is touched;
   - a power cut at every erase / program of a first deploy and of a replacing one: the host always
     boots and plays, the table lists only modules that check out, and the module is the old or the new;
@@ -131,6 +132,40 @@ def main():
         delete = hbdeploy.frame(hbdeploy.DELETE, 1, hbdeploy.name24("TESTSINE"))
         out, log = live("shot", 1200, [f"700:m{delete.hex()}"], f2)
         check("delete", "deploy: deleted" in log and table(f2.read_bytes()) == [], "DELETE takes it out of the table")
+
+        # "SLOT ?" (the list's name for entries with a bad header): DELETE of it takes every one of them out of the
+        # table (those refused under another kind's name too), and nothing else: a good module and one with a bad CRC
+        # stay, and no module's flash is touched
+        fs = wd / "slots.bin"
+        live("shot", 1200, [], fs)
+        flash = bytearray(fs.read_bytes())
+        at = {"KEEPOK": 0x96000, "GOBAD1": 0x97000, "KEEPCRC": 0x98000, "GOBAD2": 0x99000}
+        slots = [flashlib.put(flash, variant(n, 1), o) for n, o in at.items()]
+        flash[at["GOBAD1"]] ^= 0x01                         # its magic: a bad header
+        flash[at["GOBAD2"]:at["GOBAD2"] + 0x1000] = b"\xff" * 0x1000   # written over (erased): a bad header
+        flash[at["KEEPCRC"] + slots[2][2] - 8] ^= 0x01      # its code: a bad CRC, the header fine
+        flashlib.write_table(flash, slots)
+        fs.write_bytes(flash)
+        mods = {o: bytes(flash[o:o + 0x1000]) for o in at.values()}
+        out, log = live("shot", 1500, [f"900:{NOTE}"], fs)
+        # (the erased one's flags read as every kind's: refused as BLUETOOTH, not in the list, its room taken all the same)
+        bad = [ln.split()[-1] for ln in log.splitlines() if "refused 0002" in ln]
+        check("bad_slots", sorted(b[-2:] for b in bad) == ["01", "02", "02"] and log.count("SLOT ?") == 1 and
+              peak(out) > 1000, f"two bad headers and a bad CRC refused at boot ({', '.join(bad)}), the sine plays")
+        unknown = hbdeploy.frame(hbdeploy.DELETE, 1, hbdeploy.name24("SLOT ?"))
+        out, log = live("shot", 1800, [f"700:m{unknown.hex()}", f"1300:{NOTE}"], fs)
+        after = fs.read_bytes()
+        t = table(after)
+        check("delete_bad_slots", "deploy: bad slots deleted 00000002" in log and
+              [(n, ok) for n, _, _, ok in t] == [("KEEPOK", True), ("KEEPCRC", False)] and
+              all(after[o:o + 0x1000] == b for o, b in mods.items()) and peak(out) > 1000,
+              f"DELETE \"SLOT ?\": the table now {[n for n, *_ in t]}, every module's flash as it was, the sine plays")
+        ok, log = boots_and_plays(fs)
+        check("delete_bad_slots_reboot", "boot" in log and "SLOT ?" not in log and "KEEPOK" in log and
+              log.count("refused 0002") == 1, "after a reboot: no SLOT ? in the list, the bad CRC one still refused")
+        out, log = live("shot", 1200, [f"700:m{unknown.hex()}"], fs)
+        check("delete_bad_slots_none", "deploy: bad slots deleted" not in log and
+              [n for n, *_ in table(fs.read_bytes())] == ["KEEPOK", "KEEPCRC"], "with none left: not found, the table as it was")
 
         # a damaged transfer: refused before any erase / program
         f3 = wd / "f3.bin"
