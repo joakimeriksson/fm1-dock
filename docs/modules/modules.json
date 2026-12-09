@@ -421,7 +421,7 @@
   "links": [{ "label": "source", "url": "https://github.com/Mighty-stack444/Bassline-fm1" }],
   "license": "GPL-3.0-only",
   "voices": "1 (mono), with its loop",
-  "description": "Bass lines: ten basses (808, finger, pick, slap, muted, fretless, upright, acid, sub, reese) with glide and legato, shaped and bent live, a loop of 1 to 8 bars recorded live or step by step, a chord progression lit on the keys, a bass arpeggiator and chord suggestions.",
+  "description": "Bass lines: ten basses with glide and legato, a loop of 1 to 8 bars, a chord progression lit on the keys, a bass arpeggiator and chord suggestions.",
   "save": "Tap SAVE: the loop, the progression and the settings are saved. It also saves by itself when stopped and quiet.",
   "tags": ["synth", "mono", "sequencer", "arpeggiator", "chords"],
   "kind": "analog",
