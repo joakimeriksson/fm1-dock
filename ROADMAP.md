@@ -36,9 +36,9 @@ play it on an FM-1, publish it with the page.
 
 ## Later
 
-- **ORRERY** past its preview ([orrery-fm1](https://github.com/joakimeriksson/orrery-fm1) 0.1.0 is in the
-  catalog: the synths of a Jarre record in one module, so they play together): a run on an FM-1 with both cores,
-  then a release. Its engines are also modules of their own: ARP 2600, EMINENT, MINIPOPS, ENSEMBLE.
+- **ORRERY** measured on a device ([orrery-fm1](https://github.com/joakimeriksson/orrery-fm1) 2.0 is in the
+  catalog: the synths of a Jarre record in one module, so they play together, with backings written on the device).
+  It runs on an FM-1 with both cores; what a block costs there while it plays is not measured yet. Its engines are also modules of their own: ARP 2600, EMINENT, MINIPOPS, ENSEMBLE.
 - **More synths**: a second look through the Firmware Hub (Elixir, Smileyface, the Dinghy-based ones); the ones too
   big before may fit in 1.0's room.
 - **A CMI-style sampler**: 8 voices of 8-bit samples at each voice's own rate, the Fairlight's harmonic synthesis

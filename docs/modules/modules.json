@@ -682,15 +682,23 @@
  },
  "orrery": {
   "file": "orrery.dock",
-  "version": "0.1.0",
-  "source": "joakimeriksson/orrery-fm1 0.1.0 (f338319), built in fm1-dock",
+  "version": "2.0.0",
+  "source": "joakimeriksson/orrery-fm1 2.0.0 (v2.0.0, 0fcfd30): its release's file",
   "by": "Joakim Eriksson",
-  "songs": "seventeen setups, each a band: strings, lead, bass and drums",
+  "songs": "sixteen scenes, each a band: strings, lead, bass and drums; six of them backings to solo over",
   "title": "ORRERY",
   "module": "ORRERY",
   "author_url": "https://github.com/joakimeriksson",
   "original": "https://github.com/joakimeriksson/orrery-fm1",
   "links": [
+   {
+    "label": "its page",
+    "url": "https://joakimeriksson.github.io/orrery-fm1/"
+   },
+   {
+    "label": "manual",
+    "url": "https://joakimeriksson.github.io/orrery-fm1/manual.html"
+   },
    {
     "label": "source",
     "url": "https://github.com/joakimeriksson/orrery-fm1"
@@ -698,8 +706,8 @@
   ],
   "license": "GPL-3.0-only (the ENSEMBLE pads' DSP blocks from Felucca-Engines: MIT)",
   "voices": "a band: strings, a lead on the keys, bass and drums",
-  "description": "The seventies' synths of a Jarre record playing together: Eminent strings, ARP 2600 lead and sequenced bass, a Mini Pops 7, a tape echo, in seventeen setups. A preview.",
-  "more": "The Eminent 310's strings through a Small Stone, an ARP 2600 lead on the keys, a second 2600 with its sequencer for the bass, the Korg Mini Pops 7, a tape echo, an effects box and a reverb. Its ARP 2600, EMINENT, MINIPOPS and ENSEMBLE are also synths of their own here.",
+  "description": "The seventies' synths of a Jarre record playing together: Eminent strings, ARP 2600 lead and bass, a Mini Pops 7, a tape echo, in sixteen scenes. Six are backings to solo over, and you write your own on the device.",
+  "more": "The Eminent 310's strings through a Small Stone, an ARP 2600 lead on the keys, a second 2600 for the bass, the Korg Mini Pops 7, a tape echo, an effects box and a reverb. 2.0 has backings with sections that change on the bar line, a PLAY page of four knobs, chords and a bass line written on the device, and the SMK-37's faders, pads and wheels. Its ARP 2600, EMINENT, MINIPOPS and ENSEMBLE are also synths of their own here.",
   "tags": [
    "synth",
    "sequencer",
