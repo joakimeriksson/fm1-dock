@@ -1166,5 +1166,44 @@
     "url": "https://github.com/joakimeriksson/fm1-klingklang/releases/tag/v0.3.0"
    }
   ]
+ },
+ "robotique": {
+  "file": "robotique.dock",
+  "version": "1",
+  "source": "modules/robotique, fm1-dock (from Santein/emuwave)",
+  "by": "Santein",
+  "songs": "",
+  "title": "ROBOTIQUE",
+  "module": "ROBOTIQUE",
+  "author_url": "https://github.com/Santein",
+  "original": "https://github.com/Santein/emuwave/tree/main/instruments/robotique",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/Santein/emuwave/tree/main/instruments/robotique"
+   },
+   {
+    "label": "Emuwave",
+    "url": "https://santein.github.io/emuwave/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "6 (poly), or 1 (mono with glide)",
+  "description": "A French-touch robot synth: a Juno-style six-voice synth through one big resonant filter, a talk box that sings U O A E I, phaser, chorus, drive and the side-chain pump, an arpeggiator (disco octaves, chord stabs) and a 909-style beat. Its helmet's visor talks.",
+  "more": "ALGORITHM turns the filter on any page and SELECT (or the mod wheel) opens the robot's mouth. PLAY starts the beat and the pump, ARP picks the arpeggio, REC holds the chord. Thirteen sounds; a 4.5-second opening that any key skips. MIDI clock runs the beat.",
+  "save": "Press SAVE: the sound goes into a USER slot (PRESETS past the thirteen). Edits are kept by themselves.",
+  "tags": [
+   "synth",
+   "poly",
+   "vocoder",
+   "filter house",
+   "beat",
+   "arpeggio"
+  ],
+  "kind": "analog",
+  "untested": true,
+  "screenshot": "media/screen_robotique.png",
+  "accent": "#ecba48",
+  "alt": "ROBOTIQUE's screen: the gold helmet, its LED visor, the disco floor and the filter page"
  }
 }
