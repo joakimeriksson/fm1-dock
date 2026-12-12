@@ -5,7 +5,7 @@ plays a chord of as many keys as its voice limit, struck three times and held. W
 (render: core 0's block, worst and last; the second core's job, worst and last; overruns) from the RAM, and how fast
 the Mac emulated it (fm1-live --bench, from the first chord on: its real-time factor).
     modules/varia/load_check.py SETDIR [--out DIR] [--only 0,5,9] [--jobs 6] [--strict] [--units 16]
-SETDIR: .vap files (sorted by name: the banks' order). --keys N: N keys for every patch, the module's own limit
+SETDIR: .vap files (sorted by name: the banks' order). S: the voices sounding at the end (VARIA's voices_pub). --keys N: N keys for every patch, the module's own limit
 deciding how many sound (a module that measures its voices' cost). --strict: FM1_STRICT=1 (each instruction its cycles; slow).
 --units: the voice budget the limit is computed with (as varia_module.c's patch_cost / VA_UNITS)."""
 import argparse
@@ -51,6 +51,7 @@ def patch_info(vap):
     if c[CI["PAIR12"]] in (3, 4) or c[CI["PAIR34"]] in (3, 4): tags.append("XMOD")
     if c[CI["PAIR12"]] == 1 or c[CI["PAIR34"]] == 1: tags.append("SYNC")
     if c[CI["PAIR12"]] == 2 or c[CI["PAIR34"]] == 2: tags.append("RING")
+    if 0 < f[vapz.NF_VAZ] < len(V.MFX_TYPES): tags.append(V.MFX_TYPES[f[vapz.NF_VAZ]][0])
     if any(p[PI["OSC_KIND"]] == 2 for p in inc) or c[CI["ANALOG_FEEL"]] or any(
             p[PI["LFO1_FORM"]] == 8 or p[PI["LFO2_FORM"]] == 8 for p in inc): tags.append("RAND")
     return dict(name=vap[4:20].decode("ascii", "replace").strip(), f=f, mono=c[CI["MONO"]], uni=uni, inc=inc,
@@ -103,11 +104,22 @@ def one(p, info, flash, fwsc, strict, units_fn):
                            cwd=wd, capture_output=True, text=True, env=env)
         if r.returncode:
             return dict(err=(r.stdout + r.stderr)[-400:])
-        log = dock.read_log((Path(wd) / "ram.bin").read_bytes())
+        ram = (Path(wd) / "ram.bin").read_bytes()
+        log = dock.read_log(ram)
         b = json.loads((Path(wd) / "b.json").read_text())
     s = stats(log)
-    s.update(voices=n, mac=b.get("steadyRealtime", b["realtime"]), log=log[-1500:])
+    s.update(voices=n, mac=b.get("steadyRealtime", b["realtime"]), log=log[-1500:], sounding=sym(ram, "voices_pub"))
     return s
+
+
+def sym(ram, name):
+    """a word of VARIA's statics at the run's end (build/modules/varia/module.syms: its address); None: not there"""
+    f = ROOT / "build/modules/varia/module.syms"
+    m = re.search(rf"^([0-9a-f]{{8}}) .*\s{name}$", f.read_text(), re.M) if f.exists() else None
+    if not m:
+        return None
+    at = int(m.group(1), 16) - 0x01C00000
+    return int.from_bytes(ram[at:at + 4], "little")
 
 
 def main():
@@ -153,12 +165,12 @@ def main():
         rows.append(r)
     (out / "results.json").write_text(json.dumps(rows, indent=1))
     rows.sort(key=lambda r: -max(r.get("c0_last", 0), r.get("c1_last", 0)))
-    print(f"{'#':>3} {'patch':16} {'what':28} {'V':>2}  core0 held/worst  core1 held/worst  over  Mac x")
+    print(f"{'#':>3} {'patch':16} {'what':28} {'V':>2} {'S':>2}  core0 held/worst  core1 held/worst  over  Mac x")
     for r in rows:
         if "err" in r:
             print(f"{r['patch']:3} {r['name'][:16]:16} error {r['err'][-120:]}")
             continue
-        print(f"{r['patch']:3} {r['name'][:16]:16} {r['tags'][:28]:28} {r['voices']:2}  {r['c0_last']:5.1f} / {r['c0_worst']:5.1f}"
+        print(f"{r['patch']:3} {r['name'][:16]:16} {r['tags'][:28]:28} {r['voices']:2} {r.get('sounding') or 0:2}  {r['c0_last']:5.1f} / {r['c0_worst']:5.1f}"
               f"    {r['c1_last']:5.1f} / {r['c1_worst']:5.1f}   {r['overruns']:4}  {r['mac']:4.2f}{'  STOPPED' if r['stopped'] else ''}")
 
 
