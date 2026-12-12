@@ -10,4 +10,4 @@ $M zero-g-circuit.mid -o zero-g-circuit.hbk --module VARIA --layout varia --pc 4
 $M orbital-tides.mid -o orbital-tides.hbk --module VARIA --layout varia --pc 57,64,58,59,4 --level 120,106,127,115,-1
 # VARIA's page serves copies of the songs and the set (docs/varia/files/): kept in step with them here
 cp lift-off.hbk lift-off.mid zero-g-circuit.hbk zero-g-circuit.mid orbital-tides.hbk orbital-tides.mid ../../../docs/varia/files/
-cp ../sets/varia-public-56.vaz ../../../docs/varia/files/
+cp ../sets/varia-public-56.vaz ../sets/varia-mfx-24.vaz ../../../docs/varia/files/
