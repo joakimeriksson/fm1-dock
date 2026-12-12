@@ -3,11 +3,13 @@
 """VARIA's patch: a four-partial virtual-analog voice as raw parameter values, int16 each, enums as small codes.
 This is what the engine plays and what a module receives over USB (a .vap; a set of them: tools/vapz.py).
 
-    tools/vapatch.py header                 -> engine/va_patch.h (the field indexes)
+    tools/vapatch.py header                 -> engine/va_patch.h (the field indexes, the MFX types)
     tools/vapatch.py show FILE.vap          a patch's fields that differ from zero
+    tools/vapatch.py mfx-json               the MFX types and their parameters, as JSON (docs/varia/vapatch.js's check)
 
-Layout (little endian): "VAP2", name[16], int16 common[NC], int16 partial[4][NP]. ("VAP1": the common part
-without its last four fields, MONO .. PORTA_TIME.)"""
+Layout (little endian): "VAP3", name[16], int16 common[NC], int16 partial[4][NP], int16 mfx[NX]. ("VAP2": the same
+without the MFX fields, read as MFX off; "VAP1": also without the common part's last four fields, MONO .. PORTA_TIME.)
+The MFX fields are VARIA's own (not va-fm1's): the part's effect, its type and six parameters (MFX_TYPES)."""
 import struct
 import sys
 from pathlib import Path
@@ -65,9 +67,67 @@ PARTIAL = (["INCL", "OSC_KIND", "VA_FORM", "PW", "PWM_DEPTH", "SSAW_DETUNE", "FA
            + [f"LFO1_{k}" for k in LFOF] + [f"LFO2_{k}" for k in LFOF]
            + [f"MX{c}_{k}" for c in range(1, 5) for k in ("SRC", "DST1", "DST2", "DST3", "DST4",
                                                           "SENS1", "SENS2", "SENS3", "SENS4")])
-MAGIC = b"VAP2"
-MAGIC_V1 = b"VAP1"                                  # the same without MONO .. PORTA_TIME (4 fields fewer)
-SIZE = 4 + 16 + 2 * (len(COMMON) + 4 * len(PARTIAL))
+# VARIA's MFX: one effect a patch, on its part's sound (varia_module.c, engine/va_mfx.c). Each type: its name and up to
+# six parameters (name, low, high, default, unit). The stored values are the parameters' own (int16 here; int8 in a
+# VAZ record's 'M' trailer: every range fits -128..127). Units: the screen's (engine/va_mfx.c mfx_fmt)
+MFX = ["MFX_TYPE", "MFX_P1", "MFX_P2", "MFX_P3", "MFX_P4", "MFX_P5", "MFX_P6", "MFX_RSV"]
+MFX_TYPES = [
+    ("THRU", []),
+    ("DRIVE", [("DRIVE", 0, 127, 64, "INT"), ("TONE", 0, 127, 80, "INT"), ("LEVEL", 0, 127, 90, "INT"),
+               ("CURVE", 0, 2, 0, "CURVE"), ("MIX", 0, 127, 127, "PCT")]),
+    ("PHASER", [("RATE", 0, 127, 40, "RATE"), ("DEPTH", 0, 127, 90, "INT"), ("RESO", 0, 127, 60, "INT"),
+                ("SYNC", 0, 23, 0, "SYNC"), ("MANUAL", 0, 127, 64, "PHZ"), ("MIX", 0, 127, 64, "PCT")]),
+    ("CHORUS", [("RATE", 0, 127, 50, "RATE"), ("DEPTH", 0, 127, 60, "INT"), ("MIX", 0, 127, 64, "PCT"),
+                ("SYNC", 0, 23, 0, "SYNC"), ("DELAY", 0, 127, 40, "CMS"), ("WIDTH", 0, 127, 127, "INT")]),
+    ("ENSEMBLE", [("RATE", 0, 127, 53, "RATE"), ("DEPTH", 0, 127, 70, "INT"), ("MIX", 0, 127, 80, "PCT"),
+                  ("SHIMMR", 0, 127, 50, "INT"), ("SPREAD", 0, 127, 100, "INT")]),
+    ("FLANGER", [("RATE", 0, 127, 24, "RATE"), ("DEPTH", 0, 127, 80, "INT"), ("FEEDBK", -63, 63, 40, "SIGN"),
+                 ("SYNC", 0, 23, 0, "SYNC"), ("MANUAL", 0, 127, 30, "FMS"), ("MIX", 0, 127, 64, "PCT")]),
+    ("TREMOLO", [("RATE", 0, 127, 96, "RATE"), ("DEPTH", 0, 127, 80, "INT"), ("SHAPE", 0, 3, 0, "SHAPE"),
+                 ("SYNC", 0, 23, 0, "SYNC")]),
+    ("AUTOPAN", [("RATE", 0, 127, 64, "RATE"), ("DEPTH", 0, 127, 100, "INT"), ("SHAPE", 0, 3, 0, "SHAPE"),
+                 ("SYNC", 0, 23, 0, "SYNC")]),
+    ("CRUSH", [("BITS", 1, 16, 8, "BITS"), ("DOWN", 1, 48, 4, "SRATE"), ("MIX", 0, 127, 127, "PCT"),
+               ("TONE", 0, 127, 127, "INT")]),
+    ("RINGMOD", [("FREQ", 0, 127, 64, "RFREQ"), ("MIX", 0, 127, 100, "PCT"), ("TRACK", 0, 1, 0, "ONOFF")]),
+]
+MFX_UNITS = ["INT", "PCT", "SIGN", "RATE", "SYNC", "PHZ", "CMS", "FMS", "CURVE", "SHAPE", "BITS", "SRATE", "RFREQ",
+             "ONOFF"]
+
+
+def mfx_fields(kind, **params):
+    """the MFX fields (len(MFX)) of a type by name, its defaults with these parameters (by name) changed"""
+    names = [t for t, _ in MFX_TYPES]
+    t = names.index(kind)
+    out = [t] + [0] * (len(MFX) - 1)
+    ps = MFX_TYPES[t][1]
+    for i, (n, lo, hi, d, _) in enumerate(ps):
+        v = params.pop(n, d)
+        if not lo <= v <= hi:
+            raise ValueError(f"{kind} {n}: {v} not in {lo}..{hi}")
+        out[1 + i] = v
+    if params:
+        raise ValueError(f"{kind}: no parameter {', '.join(params)}")
+    return out
+
+
+MAGIC = b"VAP3"
+MAGIC_V2 = b"VAP2"                                  # without the MFX fields (len(MFX) fewer): MFX off
+MAGIC_V1 = b"VAP1"                                  # also without MONO .. PORTA_TIME (4 fields fewer)
+SIZE = 4 + 16 + 2 * (len(COMMON) + 4 * len(PARTIAL) + len(MFX))
+SIZE_V2 = SIZE - 2 * len(MFX)
+
+
+def values(vap):
+    """a .vap's fields (every one, VAP3's), whatever its version"""
+    vals = list(struct.unpack(f"<{len(vap[20:]) // 2}h", vap[20:]))
+    if vap[:4] == MAGIC_V1:
+        vals = vals[:len(COMMON) - 4] + [0, 0, 0, 0] + vals[len(COMMON) - 4:]
+    elif vap[:4] not in (MAGIC, MAGIC_V2):
+        raise ValueError("not a .vap")
+    if vap[:4] != MAGIC:
+        vals += [0] * len(MFX)
+    return vals
 
 
 def header():
@@ -76,13 +136,25 @@ def header():
          "#ifndef VA_PATCH_H", "#define VA_PATCH_H", "#include <stdint.h>", ""]
     h.append("enum {" + ", ".join(f"VC_{k}" for k in COMMON) + ", VC_N};")
     h.append("enum {" + ", ".join(f"VP_{k}" for k in PARTIAL) + ", VP_N};")
+    h.append("enum {" + ", ".join(f"VX_{k}" for k in MFX) + ", VX_N};             /* VARIA's MFX (its own) */")
     h.append("#define VP_LFO2_OFS (VP_LFO2_FORM - VP_LFO1_FORM)")
     h.append("#define VP_MX_STRIDE (VP_MX2_SRC - VP_MX1_SRC)")
     h.append(f"#define VA_MX_X0 {MX_X0}                             /* a destination the engine does not model: VA_MX_X0 + its index */")
     h.append("#define VA_MX_XNAMES " + ", ".join(f'"{n}"' for n in MX_XDSTS))
     h.append(f"#define VA_MX_XN {len(MX_XDSTS)}")
     h.append(f"#define VA_PATCH_BYTES {SIZE}")
-    h.append("typedef struct { char magic[4]; char name[16]; int16_t c[VC_N]; int16_t p[4][VP_N]; } va_patch_t;")
+    h.append(f"#define VA_PATCH_BYTES_V2 {SIZE_V2}                 /* a VAP2: no MFX fields */")
+    h.append("typedef struct { char magic[4]; char name[16]; int16_t c[VC_N]; int16_t p[4][VP_N]; int16_t x[VX_N]; } va_patch_t;")
+    h.append("/* the MFX types: names, and each one's parameters {name, low, high, default, unit} (MU_: engine/va_mfx.h) */")
+    h.append(f"#define VA_MFX_N {len(MFX_TYPES)}")
+    h.append("#define VA_MFX_NAMES " + ", ".join(f'"{t}"' for t, _ in MFX_TYPES))
+    h.append("#define VA_MFX_UNITS " + ", ".join(f"MU_{u}" for u in MFX_UNITS))
+    rows = []
+    for _, ps in MFX_TYPES:
+        cells = [f'{{"{n}", {lo}, {hi}, {d}, MU_{u}}}' for n, lo, hi, d, u in ps]
+        cells += ['{"", 0, 0, 0, MU_INT}'] * (6 - len(ps))
+        rows.append("    {" + ", ".join(cells) + "}")
+    h.append("#define VA_MFX_PARAMS { \\\n" + ", \\\n".join(rows) + "}")
     h += ["", "#endif", ""]
     (ROOT / "engine/va_patch.h").write_text("\n".join(h))
 
@@ -90,24 +162,27 @@ def header():
 def show(vap):
     """a .vap's name and its fields that are not 0, common then partial by partial"""
     nc, np_ = len(COMMON), len(PARTIAL)
-    if vap[:4] not in (MAGIC, MAGIC_V1):
-        raise ValueError("not a .vap")
-    vals = list(struct.unpack(f"<{len(vap[20:]) // 2}h", vap[20:]))
-    if vap[:4] == MAGIC_V1:
-        vals = vals[:nc - 4] + [0, 0, 0, 0] + vals[nc - 4:]
+    vals = values(vap)
     out = [vap[4:20].decode("ascii", "replace").strip()]
     out.append("  " + " ".join(f"{k}={v}" for k, v in zip(COMMON, vals[:nc]) if v))
     for n in range(4):
         p = vals[nc + n * np_: nc + (n + 1) * np_]
         if p[0]:
             out.append(f"  partial {n + 1}: " + " ".join(f"{k}={v}" for k, v in zip(PARTIAL, p) if v))
+    x = vals[nc + 4 * np_:]
+    if x[0]:
+        t, ps = MFX_TYPES[x[0]] if 0 < x[0] < len(MFX_TYPES) else (f"?{x[0]}", [])
+        out.append(f"  mfx {t}: " + " ".join(f"{p[0]}={v}" for p, v in zip(ps, x[1:])))
     return "\n".join(out)
 
 
 def main(argv):
     if argv[:1] == ["header"]:
         header()
-        print(f"engine/va_patch.h: {len(COMMON)} common + 4 x {len(PARTIAL)} partial fields, {SIZE} bytes")
+        print(f"engine/va_patch.h: {len(COMMON)} common + 4 x {len(PARTIAL)} partial + {len(MFX)} MFX fields, {SIZE} bytes")
+    elif argv[:1] == ["mfx-json"]:
+        import json
+        print(json.dumps({"fields": MFX, "units": MFX_UNITS, "types": [[t, [list(p) for p in ps]] for t, ps in MFX_TYPES]}))
     elif argv[:1] == ["show"] and len(argv) > 1:
         for f in argv[1:]:
             print(show(Path(f).read_bytes()))
