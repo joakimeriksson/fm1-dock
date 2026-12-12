@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // VARIA's engine in an AudioWorklet: varia.wasm (modules/varia/wasm/build.sh: the C engine VARIA plays on the
 // FM-1 / SMK-37, its public tables and run-time waveforms). The page sends the wasm bytes once ({type: "wasm"}),
-// a patch as VAP2 bytes ({type: "vap"}), and notes. It answers {type: "ready"}, {type: "loaded", words} and, while
+// a patch as VAP3 (or VAP2) bytes ({type: "vap"}: its MFX plays too), and notes. It answers {type: "ready"}, {type: "loaded", words} and, while
 // it sounds, {type: "level", peak, frames} a few times a second.
 class Varia extends AudioWorkletProcessor {
   constructor() {
