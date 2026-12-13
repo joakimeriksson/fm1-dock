@@ -682,8 +682,8 @@
  },
  "orrery": {
   "file": "orrery.dock",
-  "version": "2.0.0",
-  "source": "joakimeriksson/orrery-fm1 2.0.0 (v2.0.0, 0fcfd30): its release's file",
+  "version": "2.1.0",
+  "source": "joakimeriksson/orrery-fm1 2.1.0 (v2.1.0, 6033efc): its release's file",
   "by": "Joakim Eriksson",
   "songs": "sixteen scenes, each a band: strings, lead, bass and drums; six of them backings to solo over",
   "title": "ORRERY",
@@ -707,7 +707,7 @@
   "license": "GPL-3.0-only (the ENSEMBLE pads' DSP blocks from Felucca-Engines: MIT)",
   "voices": "a band: strings, a lead on the keys, bass and drums",
   "description": "The seventies' synths of a Jarre record playing together: Eminent strings, ARP 2600 lead and bass, a Mini Pops 7, a tape echo, in sixteen scenes. Six are backings to solo over, and you write your own on the device.",
-  "more": "The Eminent 310's strings through a Small Stone, an ARP 2600 lead on the keys, a second 2600 for the bass, the Korg Mini Pops 7, a tape echo, an effects box and a reverb. 2.0 has backings with sections that change on the bar line, a PLAY page of four knobs, chords and a bass line written on the device, and the SMK-37's faders, pads and wheels. Its ARP 2600, EMINENT, MINIPOPS and ENSEMBLE are also synths of their own here.",
+  "more": "The Eminent 310's strings through a Small Stone, an ARP 2600 lead on the keys, a second 2600 for the bass, the Korg Mini Pops 7, a tape echo, an effects box and a reverb. 2.0 has backings with sections that change on the bar line, a PLAY page of four knobs, chords and a bass line written on the device, and the SMK-37's faders, pads and wheels. 2.1 adds scene import, live performance knobs and a pad beat display on the SMK-37 with fm1-dock 1.1.3 or later. Its ARP 2600, EMINENT, MINIPOPS and ENSEMBLE are also synths of their own here.",
   "tags": [
    "synth",
    "sequencer",
