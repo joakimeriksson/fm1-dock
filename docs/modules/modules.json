@@ -700,6 +700,14 @@
     "url": "https://joakimeriksson.github.io/orrery-fm1/manual.html"
    },
    {
+    "label": "announcement",
+    "url": "https://www.youtube.com/watch?v=o0If9RiL3A4"
+   },
+   {
+    "label": "tutorials",
+    "url": "https://joakimeriksson.github.io/orrery-fm1/#films"
+   },
+   {
     "label": "source",
     "url": "https://github.com/joakimeriksson/orrery-fm1"
    }
