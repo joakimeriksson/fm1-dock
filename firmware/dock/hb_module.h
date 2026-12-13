@@ -65,6 +65,9 @@ enum { HB_ENC_SELECT = 0, HB_ENC_ALGORITHM = 1, HB_ENC_KNOB1 = 2, HB_ENC_KNOB2 =
 /* the SMK-37's buttons beyond the FM-1's (HB_F_XBTN), and their LEDs: not HB_LED_KEY's ids, which are the keys' */
 enum { HB_BTN_KNOB_BANK = 14, HB_BTN_FADER_BANK = 15, HB_BTN_LEFT = 16, HB_BTN_RIGHT = 17 };
 #define HB_LED_XBTN(id) (0x80u | (id))
+/* SMK-37 pad indicators: 0 restores the pad's idle color, 1 marks a downbeat, 2 marks another beat.
+ * Pads 0..7 are the top row, left to right. A held pad retains its press color. */
+#define HB_LED_PAD(p) (0xA0u + (p))
 
 /* the descriptor: at the start of the module's image (modules/module.ld) */
 #ifndef HB_DESC
