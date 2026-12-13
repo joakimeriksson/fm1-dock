@@ -83,6 +83,9 @@ The outer keys, pads, faders and wheels go to the module running as MIDI, and ou
 is a controller for your computer as well. A module's own manual applies to the rest (CS-1's pages, FM-1 SID's
 editor, ...): where it says KNOB1..4, those are K5..K8 here.
 
+A module can use the pad lights as a beat indicator. The module chooses which pads to light, and a pad still
+shows its normal press color while you hold it. Changing modules clears the indicator.
+
 **Scintilla** uses the SMK's own buttons: **FADER BANK** picks what the four faders do: PLAY (cutoff, resonance,
 release, attack), FILTER ENV and AMP ENV (A, D, S, R), MIX (OSC 1, OSC 2, noise, envelope amount); its LED is lit off
 PLAY. **KNOB BANK** picks the layers the knobs and faders edit in a split or double sound (both, upper, lower; lit

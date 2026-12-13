@@ -1147,6 +1147,7 @@ static void h_cv_blit(int32_t x, int32_t y)
         cv_blit((uint32_t)x, (uint32_t)y);
 }
 #if BOARD_SMK37
+static void smk_pad_indicator(uint32_t p, uint8_t level);
 static void h_led(uint32_t id, uint32_t on)   /* the buttons' LEDs (the SMK's keys have none); the glow: off */
 {
     if (scr_hidden)
@@ -1155,6 +1156,8 @@ static void h_led(uint32_t id, uint32_t on)   /* the buttons' LEDs (the SMK's ke
         fm1_led_key(id, on == 1u);
     else if (id >= HB_LED_XBTN(HB_BTN_KNOB_BANK) && id <= HB_LED_XBTN(HB_BTN_RIGHT))
         fm1_led[(id & 0x7Fu) - HB_BTN_KNOB_BANK] = (uint8_t)(on == 1u);   /* (SMK LED i = button i: 0 KNOB BANK) */
+    else if (id >= HB_LED_PAD(0) && id <= HB_LED_PAD(15) && on <= 2u)
+        smk_pad_indicator(id - HB_LED_PAD(0), (uint8_t)on);
 }
 #else
 static void h_led(uint32_t id, uint32_t on)   /* on: 0 off, 1 lit, 2 the glow (hal/fm1_input.h's fm1_led_dim) */
@@ -1468,6 +1471,9 @@ static void stop_module(void)
         fm1_wdt_feed();
     if (m && m->release)
         m->release();
+#if BOARD_SMK37
+    for (uint32_t p = 0; p < 16u; p++) smk_pad_indicator(p, 0);
+#endif
     hb_nv.active = 0;
 }
 
@@ -3484,11 +3490,23 @@ static uint32_t smk_modval(int32_t v)          /* the mod wheel's reading (up re
  * C3 E3 G3 where the keyboard's F3 is its key 0). What a pad struck is kept, so it lets go of that whatever has been
  * changed since; a note two held pads share sounds until both are up. */
 static struct { uint8_t n, st, note[4]; } smk_pad[16];
+static uint8_t smk_pad_light[16];
 static uint8_t smk_pad_cnt[128], smk_pad_ch[128], smk_pads_shown = 255;   /* how many pads hold a note; its last note-on's channel */
 static void smk_pad_idle(uint32_t p)            /* a pad at rest: dark, or in CHORDS dim (a key's first chords brighter) */
 {
+    if (smk_pad_light[p]) {
+        uint8_t downbeat = smk_pad_light[p] == 1u;
+        padled_set(p, downbeat ? 42u : 0u, downbeat ? 24u : 21u, downbeat ? 0u : 27u);
+        return;
+    }
     uint32_t c = opt_pads() > 1u, first = !(p & 7u) || (p & 7u) == 7u;
     padled_set(p, 0, c ? (p < 8u ? 14u : 4u) * (first ? 2u : 1u) : 0u, c ? 14u * (first ? 2u : 1u) : 0u);
+}
+static void smk_pad_indicator(uint32_t p, uint8_t level)
+{
+    if (smk_pad_light[p] == level) return;
+    smk_pad_light[p] = level;
+    if (!smk_pad[p].n) smk_pad_idle(p);
 }
 static void smk_pad_up(const hb_module_t *m, uint32_t p)
 {
