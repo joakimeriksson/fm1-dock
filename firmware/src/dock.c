@@ -3554,6 +3554,50 @@ static void smk_pads_let_go(const hb_module_t *m)   /* as the outer keys': befor
     for (i = 0; i < 16u; i++)
         smk_pad_up(m, i);
 }
+/* the pedal jack (mux C address 6, hal/smk_input.h fm1_in.pedal): a switch pedal as the sustain, CC 64 on the keys'
+ * channel, to the synth and out (USB, BLE, the jack) as the wheels. It reads ~985 with nothing plugged in (a pull-up)
+ * and has no plug detect, and what a pedal reads is not measured here, so it learns: the reading at rest a moment
+ * after power-on is "up", whichever polarity the pedal is; down = more than 400 counts from it (up again within 250),
+ * steady for 8 scan frames (~13 ms). As ChoralRootFM1's cr_smk_pedal (Quixotic7), its Sustain mode. Plug the pedal in
+ * before power-on: a normally-closed pedal plugged in later reads as held until the next power-on. A new synth while
+ * the pedal is down is sent CC 64 127 again (it starts with its sustain up) */
+static void smk_pedal(const hb_module_t *m)
+{
+    enum { DOWN = 400, UP = 250, DEB = 8, SETTLE = 300 };
+    static uint32_t seen, t_flip;
+    static int32_t acc, rest;
+    static uint8_t ready, on;
+    static const hb_module_t *sent_to;
+    uint32_t fr = fm1_in.frames;
+    int32_t r, d;
+    if (fr < SETTLE || fr == seen)              /* (the readings settle; once a scan frame) */
+        return;
+    seen = fr;
+    if (!ready) {
+        acc = (int32_t)fm1_in.pedal * 16;
+        rest = acc / 16;
+        t_flip = fr;
+        ready = 1;
+        sent_to = m;
+        return;
+    }
+    acc += ((int32_t)fm1_in.pedal * 16 - acc) / 4;   /* x16 IIR */
+    r = acc / 16;
+    d = r > rest ? r - rest : rest - r;
+    if ((on ? d > UP : d > DOWN) == (on != 0))  /* as it is: the debounce starts again */
+        t_flip = fr;
+    else if (fr - t_flip >= DEB) {
+        on ^= 1u;
+        t_flip = fr;
+        smk_send(m, 0xB0u, 64u, on ? 127u : 0u);
+        sent_to = m;
+    }
+    if (m != sent_to) {                         /* another synth: tell it the pedal is down */
+        sent_to = m;
+        if (on)
+            smk_send(m, 0xB0u, 64u, 127u);
+    }
+}
 static void smk_extras(const hb_module_t *m, uint32_t base, int32_t tr)   /* base: the middle keys' F3; tr: TRANSPOSE */
 {
     int32_t x, b;
@@ -3594,6 +3638,7 @@ static void smk_extras(const hb_module_t *m, uint32_t base, int32_t tr)   /* bas
         smk_bend = b;
         smk_send(m, 0xE0u, (uint32_t)(b + 8192) & 0x7Fu, (uint32_t)(b + 8192) >> 7);
     }
+    smk_pedal(m);
 }
 #endif
 
