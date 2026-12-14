@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     fm1-dock's social card (docs/index.html's og:image), 1280 x 640, made from the page's logo and the modules' screens.
+     Render it with Chrome, then give the file a new name when it changes (sites keep a card by its URL):
+       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+         --force-device-scale-factor=1 --window-size=1280,640 --virtual-time-budget=6000 \
+         --screenshot=docs/media/social-2.png "file://$PWD/tools/social_card.html"
+     The text: the synths' count as fmhub.json counts them (the catalog's sounding modules and the sine). -->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Inter:wght@400;500;600;800;900&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; }
+  body { width: 1280px; height: 640px; overflow: hidden; font-family: Inter, sans-serif; color: #efe9fb;
+    background:
+      radial-gradient(900px 520px at 88% 30%, rgba(132, 80, 255, 0.30), transparent 60%),
+      radial-gradient(700px 500px at 70% 110%, rgba(255, 92, 170, 0.22), transparent 60%),
+      linear-gradient(160deg, #1a1030 0%, #120b22 55%, #0d0918 100%); position: relative; }
+  body::before { content: ""; position: absolute; inset: 0; opacity: 0.18;
+    background-image: linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px);
+    background-size: 40px 40px; }
+  .left { position: absolute; left: 64px; top: 52px; width: 580px; }
+  .logo { height: 68px; display: block; }
+  h1 { margin: 34px 0 0; font-weight: 900; font-size: 66px; white-space: nowrap; line-height: 0.98; letter-spacing: -1px; text-transform: uppercase; }
+  h1 .many { background: linear-gradient(90deg, #7ad7ff 0%, #9d8cff 45%, #f07ad0 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { margin: 22px 0 0; font-size: 23px; line-height: 1.36; font-weight: 500; color: #d9cff0; width: 540px; }
+  .sub b { color: #fff; font-weight: 700; }
+  .chips { margin-top: 24px; display: flex; gap: 8px; }
+  .chip { font: 700 14px/1 "JetBrains Mono", monospace; padding: 8px 12px; white-space: nowrap; border-radius: 99px; background: rgba(157, 140, 255, 0.16);
+    border: 1px solid rgba(157, 140, 255, 0.45); color: #e6defc; }
+  .url { position: absolute; left: 64px; bottom: 44px; font: 600 22px "JetBrains Mono", monospace; color: #b9a9e6; }
+  .wall { position: absolute; left: 668px; top: 26px; width: 600px; height: 600px; }
+  .s { position: absolute; width: 176px; height: 176px; border-radius: 12px; overflow: hidden; background: #000;
+    border: 3px solid rgba(255,255,255,0.85); box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 18px 40px rgba(0,0,0,0.55), 0 0 36px var(--glow); }
+  .s img { width: 100%; height: 100%; display: block; image-rendering: auto; }
+</style></head>
+<body>
+  <div class="left">
+    <img class="logo" src="../docs/media/fm1-dock-light.svg" alt="">
+    <h1>One firmware.<br><span class="many">Many synths.</span></h1>
+    <p class="sub">For the <b>M-VAVE FM-1</b> and <b>SMK-37</b>: CS-1, Scintilla and OberVave built in, the rest one click away. Hold HOME, pick one, play.</p>
+    <div class="chips"><span class="chip">35 synths</span><span class="chip">8 effects</span><span class="chip">bands in one module</span><span class="chip">try it in the browser</span></div>
+  </div>
+  <div class="url">joakimeriksson.github.io/fm1-dock</div>
+  <div class="wall">
+    <div class="s" style="left:18px; top:25px;  transform:rotate(-7deg); --glow:rgba(120,90,255,.55)"><img src="../docs/media/screen_fm1sid.png"></div>
+    <div class="s" style="left:203px; top:0px;   transform:rotate(2deg);  --glow:rgba(255,190,60,.45)"><img src="../docs/media/screen_cs1.png"></div>
+    <div class="s" style="left:387px; top:30px;  transform:rotate(7deg);  --glow:rgba(255,120,200,.5)"><img src="../docs/media/screen_artihive.png"></div>
+    <div class="s" style="left:54px; top:225px; transform:rotate(-3deg); --glow:rgba(80,160,255,.5)"><img src="../docs/media/screen_vector37.png"></div>
+    <div class="s" style="left:241px; top:203px; transform:rotate(4deg);  --glow:rgba(255,150,60,.5)"><img src="../docs/media/screen_orrery.png"></div>
+    <div class="s" style="left:423px; top:235px; transform:rotate(-5deg); --glow:rgba(60,140,255,.5)"><img src="../docs/media/screen_atek303.png"></div>
+    <div class="s" style="left:135px; top:396px; transform:rotate(5deg);  --glow:rgba(255,200,90,.45)"><img src="../docs/media/screen_prophet.png"></div>
+    <div class="s" style="left:334px; top:406px; transform:rotate(-2deg); --glow:rgba(140,255,200,.35)"><img src="../docs/media/screen_b3.png"></div>
+  </div>
+</body></html>
