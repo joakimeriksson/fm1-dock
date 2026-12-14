@@ -77,7 +77,7 @@ SMK-37, OPTIONS, and how to start each synth.
 | **4 faders** | | CC 70 .. 73 on the keys' channel |
 | **Mod wheel** | | CC 1 |
 | **Pitch wheel** | | the pitch bend |
-| **Pedal jack** | | a switch pedal as the sustain: CC 64 on the keys' channel, either polarity (learnt at power-on: plug the pedal in before switching on). Not yet tried with a real pedal |
+| **Pedal jack** | | a switch pedal as the sustain: CC 64 on the keys' channel, either polarity (learnt at power-on: plug the pedal in before switching on). Tried on an SMK-37 Elite with a switch pedal (BARK EP) |
 | **KNOB BANK · FADER BANK · < · >** | | to a module that asks for them (`HB_F_XBTN`), with their LEDs: Scintilla's (below) |
 
 The outer keys, pads, faders and wheels go to the module running as MIDI, and out over USB-MIDI too: the keyboard

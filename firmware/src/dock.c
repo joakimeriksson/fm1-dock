@@ -3560,13 +3560,14 @@ static void smk_pads_let_go(const hb_module_t *m)   /* as the outer keys': befor
  * after power-on is "up", whichever polarity the pedal is; down = more than 400 counts from it (up again within 250),
  * steady for 8 scan frames (~13 ms). As ChoralRootFM1's cr_smk_pedal (Quixotic7), its Sustain mode. Plug the pedal in
  * before power-on: a normally-closed pedal plugged in later reads as held until the next power-on. A new synth while
- * the pedal is down is sent CC 64 127 again (it starts with its sustain up) */
+ * the pedal is down is sent CC 64 127 again (it starts with its sustain up). The release goes out on the channel the
+ * 127 went out on, so a MIDI CH change while the pedal is down does not leave that channel sustaining */
 static void smk_pedal(const hb_module_t *m)
 {
     enum { DOWN = 400, UP = 250, DEB = 8, SETTLE = 300 };
     static uint32_t seen, t_flip;
     static int32_t acc, rest;
-    static uint8_t ready, on;
+    static uint8_t ready, on, on_ch;           /* on_ch: the channel CC 64 127 went out on */
     static const hb_module_t *sent_to;
     uint32_t fr = fm1_in.frames;
     int32_t r, d;
@@ -3589,13 +3590,15 @@ static void smk_pedal(const hb_module_t *m)
     else if (fr - t_flip >= DEB) {
         on ^= 1u;
         t_flip = fr;
-        smk_send(m, 0xB0u, 64u, on ? 127u : 0u);
+        if (on)
+            on_ch = smk_ch;
+        smk_send_ch(m, 0xB0u, 64u, on ? 127u : 0u, on_ch);
         sent_to = m;
     }
     if (m != sent_to) {                         /* another synth: tell it the pedal is down */
         sent_to = m;
         if (on)
-            smk_send(m, 0xB0u, 64u, 127u);
+            smk_send_ch(m, 0xB0u, 64u, 127u, on_ch);
     }
 }
 static void smk_extras(const hb_module_t *m, uint32_t base, int32_t tr)   /* base: the middle keys' F3; tr: TRANSPOSE */
