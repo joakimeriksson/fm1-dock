@@ -38,6 +38,9 @@
 #define HB_F_ASK    32u                         /* a panel module whose keys play pitches asks the host for each key's
                                                  * note (hb_key_note, "Keys and notes" below): TRANSPOSE, PLAY's scale
                                                  * lock reach its keys. Without it the host leaves them alone */
+#define HB_F_EXPR   64u                         /* the SMK-37's pedal jack, OPTIONS > PEDAL EXPRESSION, reaches the synth
+                                                 * as CC 11 on the keys' channel (127: full; never on an FM-1). Without
+                                                 * the flag the pedal's CC 11 goes out only (USB, BLE, the jack) */
 #define HB_F_XBTN   8u                          /* the SMK-37's own buttons reach ui() too, as HB_BTN_KNOB_BANK ..
                                                  * HB_BTN_RIGHT (never on an FM-1); their LEDs are HB_LED_XBTN(id) */
 

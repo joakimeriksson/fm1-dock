@@ -77,7 +77,7 @@ SMK-37, OPTIONS, and how to start each synth.
 | **4 faders** | | CC 70 .. 73 on the keys' channel |
 | **Mod wheel** | | CC 1 |
 | **Pitch wheel** | | the pitch bend |
-| **Pedal jack** | | a switch pedal as the sustain: CC 64 on the keys' channel, either polarity (learnt at power-on: plug the pedal in before switching on). Tried on an SMK-37 Elite with a switch pedal (BARK EP) |
+| **Pedal jack** | | **OPTIONS > PEDAL**: SUSTAIN (the default): a switch pedal as the sustain, CC 64 on the keys' channel, either polarity (learnt at power-on: plug the pedal in before switching on), tried on an SMK-37 Elite (BARK EP); EXPRESSION (or EXPR REV, the other way): an expression pedal as CC 11, toe down = full, sweep it heel to toe once; out always, to the synth only if it asks (`HB_F_EXPR`: B3 ORGAN's swell); OFF |
 | **KNOB BANK · FADER BANK · < · >** | | to a module that asks for them (`HB_F_XBTN`), with their LEDs: Scintilla's (below) |
 
 The outer keys, pads, faders and wheels go to the module running as MIDI, and out over USB-MIDI too: the keyboard
