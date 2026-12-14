@@ -101,7 +101,7 @@ def status(mod):
         behind = None
     have = have_v or have_sha or "no version recorded"
     return {"dir": mod.name, "repo": repo, "have": have, "newest": new_v or (tag_sha or head or "?")[:7],
-            "tag": tag, "behind": behind}
+            "tag": tag, "branch": branch, "behind": behind}
 
 
 def try_take(st):
@@ -119,6 +119,8 @@ def try_take(st):
         args = ["clone", "-q", "--depth", "1", "--recurse-submodules", "--shallow-submodules"]
         if st["tag"]:
             args += ["--branch", st["tag"]]
+        elif st.get("branch"):  # taken from a branch's head: clone that branch, not the default one
+            args += ["--branch", st["branch"]]
         if git(*args, f"https://github.com/{st['repo']}", str(src)).returncode:
             return "its source couldn't be fetched"
         p = subprocess.run([sys.executable, str(take), str(src)], cwd=ROOT, capture_output=True, text=True)
