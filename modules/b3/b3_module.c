@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* B3 ORGAN: R-Jeb's tonewheel organ for the FM-1 (github.com/R-Jeb/setBfree-fm1, v0.6.1 d2dc753), modelled on setBfree
- * (91 wheels, nine drawbars, setBfree's tapering and leakage, key click, vibrato and chorus, percussion, overdrive,
- * reverb and a Leslie; its 110 programs and default controllers), as a fm1-dock module: its own app (b3/b3.c, split
- * by take.py: app_init, app_loop) on fm1-dock's host (b3/platform.c, from b3_platform.inc). The organ renders in the
- * host's audio interrupt (as on Dinghy, one core); its panel, screen and MIDI are the host's. HOME held 1.5 s alone
- * opens fm1-dock's module list. */
+/* B3 ORGAN: R-Jeb's tonewheel organ (github.com/R-Jeb/setBfree-fm1, B3 ORGAN 0.7.4), modelled on setBfree (91 wheels,
+ * nine drawbars, setBfree's tapering and leakage, key click, vibrato and chorus, percussion, overdrive, reverb and a
+ * Leslie; its 110 programs and default controllers; three manuals: upper, lower, pedal), as a fm1-dock module for the
+ * FM-1 and SMK-37 alike (one .dock: init() reads the host's board into b3_smk): its own app (b3/b3.c, split by take.py:
+ * app_init, app_loop) on fm1-dock's host (b3/platform.c, from b3_platform.inc). The organ renders in the host's audio interrupt, its odd tonewheels on the second core when the
+ * host has one; its panel, screen and MIDI are the host's. HOME (PATCH) held 1.5 s alone opens fm1-dock's module list. On an SMK-37 the pads show the drawbars (pad_lights). */
 #include "b3/b3.c"
 
 static void render(int32_t *out, uint32_t n)
@@ -13,40 +13,92 @@ static void render(int32_t *out, uint32_t n)
         app_audio(out, n);
 }
 
-static void ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2)
+static void ui(uint32_t ev, int32_t arg) { b3_event(ev, arg); }
+static void midi(uint32_t st, uint32_t d1, uint32_t d2) { b3_midi(st, d1, d2); }
+static void note(uint32_t ch, uint32_t key, uint32_t vel) { b3_midi(0x90u | (ch & 15u), key, vel); }
+static void cc(uint32_t ch, uint32_t num, uint32_t val) { b3_midi(0xB0u | (ch & 15u), num, val); }
+
+/* PLAY's arpeggio and sequence (hb_play_entry): a note as the keys play one, on the manual the keys have now; its end
+ * is the note it started, on the manual it started it */
+static uint8_t play_man[128], play_n[128];      /* manual + 1, the organ's note: 0 none */
+static void key_play(uint32_t n, uint32_t vel)
 {
-    if (st < 0xF8u && hbf_mq_w - hbf_mq_r >= HBF_MQ) midi_in_overflow = 1;   /* (about to be dropped) */
-    hbf_midi(st, d1, d2);
+    if (n > 127u) return;
+    if (vel) {
+        uint32_t m = P.keys, o = n;
+        if (b3_smk && m == 2u) o = n > 12u * SMK_PEDAL_OCT ? n - 12u * SMK_PEDAL_OCT : 0u;   /* the pedal manual: two octaves down (SMK-37) */
+        if (play_man[n]) organ_note(play_man[n] - 1u, 1u, play_n[n], 0, 0);
+        play_man[n] = (uint8_t)(m + 1u);
+        play_n[n] = (uint8_t)o;
+        organ_note(m, 1u, o, 1, 0);
+    } else if (play_man[n]) {
+        organ_note(play_man[n] - 1u, 1u, play_n[n], 0, 0);
+        play_man[n] = 0;
+    }
 }
-static void note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+
+#if defined(HB_LED_PAD)
+/* The pads show the drawbars. B3 ORGAN's own firmware lights each pad in its drawbar's colour, as bright as the drawbar is out;
+ * a module cannot do that: fm1-dock 1.1.3 lets it mark a pad dark, amber or teal, nothing else (no white, no brightness; a pad
+ * held shows the host's own press colour). So the two rows do two jobs:
+ *   the top row says WHICH drawbar a column is, always: the organ's own colours with the two the host has, 16' and 5 1/3'
+ *       brown (amber), 8' and 4' and 2' white (teal), 2 2/3' and 1 3/5' and 1 1/3' black (unlit): amber amber teal teal . teal . .
+ *   the bottom row says HOW FAR it is out: dark 0; teal 1 .. 4; amber 5 .. 8.
+ * It follows the pads' bank (PATCH): the upper manual, then the lower. (The 1' is the fader's, not a pad's.) */
+static const uint8_t PAD_ID[8] = {1, 1, 2, 2, 0, 2, 0, 0};   /* the top row, by column: 0 dark, 1 amber, 2 teal */
+static uint8_t pad_lit[16];                     /* what the host was last told */
+static void pad_lights(uint32_t again)
+{
+    volatile uint8_t *db = smk_bars(pad_bank);
+    uint32_t c;
+    for (c = 0; c < 8u; c++) {
+        uint8_t v = db[c], lo = v == 0u ? 0u : v <= 4u ? 2u : 1u;   /* the bottom pad (pad 8 + c) */
+        if (again || pad_lit[8u + c] != lo) { pad_lit[8u + c] = lo; H->led(HB_LED_PAD(8u + c), lo); }
+        if (again || pad_lit[c] != PAD_ID[c]) { pad_lit[c] = PAD_ID[c]; H->led(HB_LED_PAD(c), PAD_ID[c]); }
+    }
+}
+#endif
 
 static void draw(uint32_t full)
 {
+#if defined(HB_LED_PAD)
+    uint32_t again = full;
+#endif
     if (full) {                                 /* (back from the module list: the screen and the LEDs again) */
         lcd_fill(0, 0, 240, 240, C_BLACK);
-        drawn_screen = 99;
+        drawn_screen = 99;                      /* (every band is drawn again) */
         logo_drawn = 0;
         for (i = 0; i < 22u; i++)
             hash[i] = 0xFFFFFFFFu;
         t_load = 0;
         b3_leds_resend();
     }
+    b3_sync();
     app_loop();
-    hb_key0(H, 53 + 12 * oct);   /* (the SMK-37's outer keys go on from this octave) */
+#if defined(HB_LED_PAD)
+    if (b3_smk) pad_lights(again);               /* (an SMK-37's pads) */
+#endif
+    hb_key0(H, (uint32_t)(53 + 12 * oct));      /* (the SMK-37's outer keys go on from this octave) */
 }
 
 static int init(const hb_host_t *h)
 {
     H = h;
-    b3_c1 = HB_HOST_HAS(H, c1_wait) && H->c1_run != 0 && H->c1_wait != 0;
+    b3_smk = HB_HOST_HAS(h, board) && h->board == HB_BOARD_SMK37;   /* an older host (no board field) is an FM-1's */
+    fm1_c1_on = HB_HOST_HAS(h, c1_wait) && h->c1_run != 0 && h->c1_wait != 0;
     app_init();
     b3_leds_resend();
+    hb_play_entry(H, key_play);
     H->log("b3: B3 ORGAN " APP_VER);
     return 0;
 }
 
-static void release(void) { pk_lo = pk_hi = mk_lo = mk_hi = 0; }   /* (the host has stopped its render: no key held) */
+static void release(void)                       /* (the host has stopped its render: no key held) */
+{
+    uint32_t i;
+    pk_lo = pk_hi = mk_lo = mk_hi = pl_lo = pl_hi = ml_lo = ml_hi = pp_k = mp_k = 0;
+    for (i = 0; i < 128u; i++) play_man[i] = 0;
+}
 
-HB_DESC = {HB_ABI, "B3 ORGAN", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+HB_DESC = {HB_ABI, "B3 ORGAN", init, release, note, cc, render, ui, draw, 0, 0,
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_XBTN, midi};   /* (XBTN: the SMK's extra buttons; an FM-1 has none) */
