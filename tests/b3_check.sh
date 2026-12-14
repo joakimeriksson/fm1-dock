@@ -21,7 +21,7 @@ run() {                                  # one scenario, without the module's lo
 for B in 0 1; do
     if [ "$B" -eq 1 ]; then NAME="SMK-37"; SCEN="basic chord pads padlights buttons faders outer nonote userpgm board"; else NAME="FM-1"; SCEN="basic chord keyleds buttons outer midi nonote userpgm board"; fi
     echo "=============== the host is an $NAME ==============="
-    gcc -O1 -fno-builtin -std=gnu11 -w -I"$MOD" -I"$SRC/firmware/dock" -I"$SRC/modules/lib" -DBOARD_SMK37=$B \
+    gcc -O1 -fno-builtin -std=gnu11 -Wall -Wno-unused-function -Wno-unused-variable -I"$MOD" -I"$SRC/firmware/dock" -I"$SRC/modules/lib" -DBOARD_SMK37=$B \
         "$SRC/tests/b3_host.c" -o "$OUT/b3_host_$B" || exit 2
     for s in $SCEN; do run "$OUT/b3_host_$B" "$s"; done
     rm -f "$OUT/b3_set_$B.bin"

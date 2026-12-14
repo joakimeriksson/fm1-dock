@@ -19,21 +19,37 @@ static void note(uint32_t ch, uint32_t key, uint32_t vel) { b3_midi(0x90u | (ch 
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { b3_midi(0xB0u | (ch & 15u), num, val); }
 
 /* PLAY's arpeggio and sequence (hb_play_entry): a note as the keys play one, on the manual the keys have now; its end
- * is the note it started, on the manual it started it */
+ * is the note it started, on the manual it started it. On the SMK-37 it goes to MIDI out too, as the keys' notes do (the
+ * play entry is the module's whole "a key plays this note"). The arpeggio and the held keys share organ_note's panel
+ * bits, so an arpeggio note lets go of the organ's note only when no held key sounds the same one on the same manual. */
 static uint8_t play_man[128], play_n[128];      /* manual + 1, the organ's note: 0 none */
+static int key_holds(uint32_t man, uint32_t o)  /* a key held now sounds note o on manual man (b3.c's held / heldm) */
+{
+    uint32_t k;
+    for (k = 0; k < NKEYS; k++)
+        if (held[k] == o && heldm[k] == man) return 1;
+    return 0;
+}
+static void play_off(uint32_t n)
+{
+    uint32_t man = play_man[n] - 1u;
+    if (!key_holds(man, play_n[n])) organ_note(man, 1u, play_n[n], 0, 0);
+    if (b3_smk) midi_send(0x80u | SMK_MIDI_CH, n, 64u);
+    play_man[n] = 0;
+}
 static void key_play(uint32_t n, uint32_t vel)
 {
     if (n > 127u) return;
     if (vel) {
         uint32_t m = P.keys, o = n;
         if (b3_smk && m == 2u) o = n > 12u * SMK_PEDAL_OCT ? n - 12u * SMK_PEDAL_OCT : 0u;   /* the pedal manual: two octaves down (SMK-37) */
-        if (play_man[n]) organ_note(play_man[n] - 1u, 1u, play_n[n], 0, 0);
+        if (play_man[n]) play_off(n);
         play_man[n] = (uint8_t)(m + 1u);
         play_n[n] = (uint8_t)o;
         organ_note(m, 1u, o, 1, 0);
+        if (b3_smk) midi_send(0x90u | SMK_MIDI_CH, n, vel > 127u ? 127u : vel);
     } else if (play_man[n]) {
-        organ_note(play_man[n] - 1u, 1u, play_n[n], 0, 0);
-        play_man[n] = 0;
+        play_off(n);
     }
 }
 

@@ -4,6 +4,8 @@
  * check of the port's logic on this computer, not of the chip. */
 #include <stdio.h>
 #include <stdlib.h>
+/* the descriptor without the module image's section: a host build needs none, and Mach-O (macOS) wants "segment,section" */
+#define HB_DESC const hb_module_t hb_module __attribute__((used))
 #include "b3_module.c"
 
 static uint32_t fake_ms = 1000, led_state[256], led_calls, blits, fills, midi_n;
@@ -123,7 +125,9 @@ static int open_module(void)
 static void sc_basic(void)
 {
     int rc = open_module();
+#if BOARD_SMK37
     uint32_t i, found = 0;
+#endif
     printf("[basic] init, keys, MIDI out, key up, decay\n");
     CHECK(rc == 0, "init returned %d", rc);
     CHECK(P.db[0] == 8 && P.db[1] == 8 && P.db[2] == 8 && P.db[3] == 0, "default registration 88 8000 000 (got %u%u%u%u)", P.db[0], P.db[1], P.db[2], P.db[3]);
@@ -148,8 +152,8 @@ static void sc_basic(void)
 #endif
     ev(HB_EV_KEY_UP | 12, 0);
     passes(2);
-    found = 0;
 #if BOARD_SMK37
+    found = 0;
     for (i = 0; i < midi_n && i < 170u; i++) if (midi_log[i * 3] == 0x80u && midi_log[i * 3 + 1] == 65u) found = 1;
     CHECK(found, "MIDI out: note off 65");
 #else
@@ -347,6 +351,24 @@ static void sc_outer(void)
     CHECK(peak > 100, "PLAY entry sounds a note (peak %d)", peak);
     play_fn(60, 0); passes(400);
     CHECK(quiet(), "PLAY entry's note ends");
+#if BOARD_SMK37
+    {
+        uint32_t i, on = 0, off = 0;
+        midi_n = 0;
+        play_fn(62, 100); passes(2); play_fn(62, 0); passes(2);
+        for (i = 0; i < midi_n && i < 170u; i++) {
+            if (midi_log[i * 3] == 0x90u && midi_log[i * 3 + 1] == 62u && midi_log[i * 3 + 2] == 100u) on = 1;
+            if (midi_log[i * 3] == 0x80u && midi_log[i * 3 + 1] == 62u) off = 1;
+        }
+        CHECK(on && off, "PLAY entry's note goes to MIDI out on the SMK-37, as the keys' do (on %u off %u)", on, off);
+        passes(400);
+    }
+#endif
+    ev(HB_EV_KEY_DOWN | 12, 90); passes(4);     /* a held key (F4 = 65) and the arpeggio on the same note */
+    play_fn(65, 100); passes(4); play_fn(65, 0); passes(4);
+    CHECK((pk_lo | pk_hi) != 0, "the arpeggio letting go of 65 leaves the held key's 65 sounding");
+    ev(HB_EV_KEY_UP | 12, 0); passes(400);
+    CHECK(quiet(), "and the key's note ends when it is let go");
 }
 
 #if BOARD_SMK37

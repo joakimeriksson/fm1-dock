@@ -121,8 +121,9 @@ sub('''#if BOARD_SMK37
 #endif
 ''', '''                uint32_t kvel = fm1_in.key_vel[k] ? fm1_in.key_vel[k] : 100u;
                 uint32_t asked = hb_key_note(H, (uint32_t)(KEY0 + 12 * oct + (int32_t)k), k - SMK_KEY_F3, kvel);   /* (the host's key numbers are the FM-1's 27: keybed key 5 is 0) */
-                uint32_t note = asked - (b3_smk && P.keys == 2u ? 12u * SMK_PEDAL_OCT : 0u);
+                uint32_t drop = b3_smk && P.keys == 2u ? 12u * SMK_PEDAL_OCT : 0u, note;   /* the pedal manual: two octaves down (SMK-37) */
                 if (asked == HB_NO_NOTE) { held[k] = 255; continue; }   /* PLAY's arpeggio took the key, or past MIDI's notes */
+                note = asked > drop ? asked - drop : 0u;   /* (TRANSPOSE down and OCT -2 can go below: the lowest note, not a wrap) */
                 if (b3_smk) {
                     heldx[k] = (uint8_t)asked;  /* MIDI out (SMK-37): the key as it is, with the octave (and TRANSPOSE) */
                     midi_send(0x90u | SMK_MIDI_CH, heldx[k], kvel);
@@ -186,11 +187,11 @@ sub('''#if !BOARD_SMK37                                /* (the SMK's keys have n
 ''')
 sub("#if !BOARD_SMK37\n        fm1_led_key(BTN_FX, screen == 0", "        if (!b3_smk) {\n        fm1_led_key(BTN_FX, screen == 0")
 sub("        fm1_led_key(BTN_REC, P.keys != 0);\n#endif\n", "        fm1_led_key(BTN_REC, P.keys != 0);\n        }\n")
-# the SMK's functions are now always compiled; their calls are the ones guarded above
-assert "#if BOARD_SMK37" not in s.replace("#if BOARD_SMK37 && ", ""), [l for l in s.splitlines() if "BOARD_SMK37" in l]
+# the SMK's functions are now always compiled; their calls are the ones guarded above. b3_platform.inc no longer
+# defines BOARD_SMK37, so any use of it left in the output (#if, #if !, #elif, #ifdef, a ?: ...) would quietly read as 0
+# and run the FM-1's branch on an SMK-37: there must be none
+assert "BOARD_SMK37" not in s, [l for l in s.splitlines() if "BOARD_SMK37" in l]
 
-me = f"modules/{here.name}/take.py"            # (the generated comments name this script where it lives)
-s = s.replace("modules/b3organ/take.py", me)
-(out / "b3.c").write_text(f"/* fm1-dock: B3 ORGAN's firmware/src/dinghy.c, split by {me}: do not edit */\n" + s)
+(out / "b3.c").write_text("/* fm1-dock: B3 ORGAN's firmware/src/dinghy.c, split by modules/b3/take.py: do not edit */\n" + s)
 shutil.copy(here / "b3_platform.inc", out / "platform.c")
 print("b3/: taken from", root)
