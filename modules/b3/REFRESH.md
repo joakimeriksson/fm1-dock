@@ -19,13 +19,16 @@ does the mechanical part and checks it. This file is the rest: what to read, wha
    and the function's local variables into file-level statics (the host's `draw()` calls `app_loop` on every frame).
    A new local in `app_main` is a new `static`; a `continue` in the loop still means "the next pass".
 3. **The glue** (`b3_platform.inc` -> `b3/platform.c`). B3's app calls what Dinghy's platform gave it; each name must exist
-   here or the build says `undeclared` / `implicit declaration`. Today: panel and time from `hb_fm1.h`, LEDs (sent only
+   here or the build says `undeclared` / `implicit declaration`. Today: one glue for both boards (`b3_smk`, set in
+   `init()` from the host's board, stands for B3's `#if BOARD_SMK37`; the FM-1's keys, buttons and knobs are put into the
+   SMK-37's numbering), the panel and time from the host's events, the SMK-37's pads, faders and MIDI out, LEDs (sent only
    on change), the screen (`gfx.c` onto the host's `fill` / `blit`), `settings_load/save` (the host's 240-byte record),
    `data_load/save` (the module's bank, up to 1 KiB: the user programs), `ORGAN_C1_RUN/WAIT` and `fm1_c1_on` (the
    host's `c1_run` / `c1_wait`), `midi_in_overflow` (set in `b3_module.c`'s `midi()`), no SysEx (`sysex_get` says none:
    the dock gives a module no SysEx frames, so upstream's web editor and its programs 112 to 127 do not exist here).
 4. **The module** (`b3_module.c`): `draw(full)` must reset every "what is drawn" variable of the app, so that the
-   screen comes back after the host's module list (`drawn_screen`, `logo_drawn`, `hash[]`). When upstream adds one, add it.
+   screen comes back after the host's module list (`drawn_screen`, `logo_drawn`, `hash[]`, the SMK-37's pad lights). When upstream adds one, add it.
+   `tests/b3_check.sh` runs the module on a fake host as both boards' (gcc only): run it after every refresh.
 5. **Build**: `tools/hbmod.py modules/b3` (JIELI_TOOLCHAIN, Docker). Module RAM is 272 KiB for everything (B3's `.bss` is
    130 KiB: the delay lines), the flash room is the page's meter: this is a **big** add-on (109 KiB in 0.6.1).
 6. **Check in fm1-emu**: `tests/level_test.py --fwsc P build/modules/b3.dock` (chords must not clip) and the run

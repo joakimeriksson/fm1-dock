@@ -277,7 +277,7 @@ static void band_test(uint32_t r)
     cv_text(4, 2, &FONT_S, t, c);
     cv_blit(0, 24u + 20u * r);
 }
-#define SMK_ANY BOARD_SMK37                     /* the SMK's buttons set the vibrato and the percussion from every screen */
+#define SMK_ANY b3_smk                     /* the SMK's buttons set the vibrato and the percussion from every screen */
 static void band_ctrl(uint32_t scr, uint32_t r)
 {
     int32_t x;
@@ -517,19 +517,11 @@ static void ed_sysex(const uint8_t *p, uint32_t n)   /* p: the bytes between F0 
 }
 
 static uint8_t clampu(int32_t v, int32_t hi) { return (uint8_t)(v < 0 ? 0 : v > hi ? hi : v); }
-#if BOARD_SMK37                                 /* 37 keys, keybed key 0 = C3 (fm1_in.keys); the FM-1: 27, key 0 = F3 */
-#define NKEYS 37u
+#define NKEYS 37u                               /* 37 keys, keybed key 0 = C3 (fm1_in.keys); the FM-1's 27 are keys 5 .. 31 (F3 .. G5) */
 #define KEY0 48
 typedef uint64_t keys_t;
 #define KEYS_NOW() ((keys_t)fm1_in.keys)
-#else
-#define NKEYS 27u
-#define KEY0 53
-typedef uint32_t keys_t;
-#define KEYS_NOW() fm1_in.notes
-#endif
 
-#if BOARD_SMK37
 /* ---- the SMK-37's own controls (README_SMK37.md). The pads are the drawbars 16' .. 1 1/3' of a manual, one column under each
  * knob: the top pad pushes the drawbar in (down to 0), the bottom pad pulls it out (up to 8): a tap one step; held, a step every
  * SMK_PAD_EVERY ms (the whole way in 1 s). One bank switch for
@@ -746,35 +738,27 @@ static void smk_buttons(uint32_t b, uint32_t rel)
     fm1_led_key(SMK_B_SEQ, 0);
     fm1_led_key(SMK_B_PLAY, 0);
 }
-#endif
 
-#if BOARD_SMK37
-#define SV_BTN BTN_REC                          /* SEQ REC (the SMK has no SAVE) */
-#else
-#define SV_BTN BTN_SAVE
-#endif
-/* fm1-dock: app_main's loop-wide variables, for app_init and app_loop (modules/b3/take.py) */
+#define SV_BTN (b3_smk ? BTN_REC : BTN_SAVE)    /* SEQ REC on the SMK (it has no SAVE), SAVE on the FM-1 */
+/* fm1-dock: app_main's variables, for app_init and app_loop (modules/b3/take.py) */
 static struct { uint8_t magic, db[NB], vtype, vup, perc, perc3, fast, soft, les, od, drv, pgm, rev; int8_t oct;
-             uint8_t dbl[NB], dbp[2], vlo, keys, chr, lesp[2 * LES_NP], tonp[2 * TON_NP],
-             eqp[2 * EQ_NP], eqc[60]; } set;   /* eqc: unused (the first equalizer builds kept the editor's coefficients; the size stays) */   /* les: the Leslie's les_p, low byte first */
+                uint8_t dbl[NB], dbp[2], vlo, keys, chr, lesp[2 * LES_NP], tonp[2 * TON_NP],
+                eqp[2 * EQ_NP], eqc[60]; } set;   /* eqc: unused (the first equalizer builds kept the editor's coefficients; the size stays) */   /* les: the Leslie's les_p, low byte first */
 static keys_t prev = 0;
 static uint32_t k, i, t_change = 0, dirty = 0, t_load = 0, seed = 12345u, saved_key = 0, last_key = 0;
 static uint32_t hash[22], drawn_screen = 99, drawn_batt = ~0u, logo_on = 1, logo_drawn = 0, t_input = 0;
 static uint8_t held[NKEYS], heldm[NKEYS];
-#if BOARD_SMK37
-static uint8_t heldx[NKEYS];                    /* the note each key sent to MIDI out */
-#endif
+static uint8_t heldx[NKEYS];                    /* the note each key sent to MIDI out (SMK-37) */
 static int32_t oct = 0;
 static int set_old;
+typedef char b3_settings_fit[sizeof set <= 240u ? 1 : -1];   /* the host's settings record holds 240 bytes */
+
 static void app_init(void)                      /* fm1-dock: app_main up to its loop */
 {
-
     for (i = 0; i < NW; i++) { seed = seed * 1664525u + 1013904223u; wph[i] = seed; }   /* the wheels start anywhere */
     for (i = 0; i < NKEYS; i++) { held[i] = 255; heldm[i] = 0; }
     sel[0] = sel[1] = 2; sel[2] = 0;
-#if BOARD_SMK37
-    smk_pad_events = 1;                         /* the pads are ours (events), not white keys */
-#endif
+    smk_pad_events = b3_smk;                    /* the pads are ours (events), not white keys */
     set.chr = OD_CHARACTER;
     if (data_load(UPGM, sizeof UPGM) == 0) user_check();
     else for (i = 0; i < UP_N; i++) UPGM[i].used = 0;
@@ -824,21 +808,21 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         prev = keys;
         for (k = 0; k < NKEYS; k++) {           /* a key stops the note it started, on the manual it started it, whatever the octave is now */
             if (down >> k & 1u) {
-#if BOARD_SMK37
-                uint32_t note = (uint32_t)(KEY0 + 12 * (oct - (P.keys == 2u ? SMK_PEDAL_OCT : 0)) + (int32_t)k);
-                heldx[k] = (uint8_t)(KEY0 + 12 * oct + (int32_t)k);   /* MIDI out: the key as it is, with the octave */
-                midi_send(0x90u | SMK_MIDI_CH, heldx[k], fm1_in.key_vel[k] ? fm1_in.key_vel[k] : 100u);
-#else
-                uint32_t note = (uint32_t)(KEY0 + 12 * oct + (int32_t)k);
-#endif
+                uint32_t kvel = fm1_in.key_vel[k] ? fm1_in.key_vel[k] : 100u;
+                uint32_t asked = hb_key_note(H, (uint32_t)(KEY0 + 12 * oct + (int32_t)k), k - SMK_KEY_F3, kvel);   /* (the host's key numbers are the FM-1's 27: keybed key 5 is 0) */
+                uint32_t drop = b3_smk && P.keys == 2u ? 12u * SMK_PEDAL_OCT : 0u, note;   /* the pedal manual: two octaves down (SMK-37) */
+                if (asked == HB_NO_NOTE) { held[k] = 255; continue; }   /* PLAY's arpeggio took the key, or past MIDI's notes */
+                note = asked > drop ? asked - drop : 0u;   /* (TRANSPOSE down and OCT -2 can go below: the lowest note, not a wrap) */
+                if (b3_smk) {
+                    heldx[k] = (uint8_t)asked;  /* MIDI out (SMK-37): the key as it is, with the octave (and TRANSPOSE) */
+                    midi_send(0x90u | SMK_MIDI_CH, heldx[k], kvel);
+                }
                 held[k] = (uint8_t)note; heldm[k] = P.keys;
                 organ_note(P.keys, 1u, note, 1, 0);
             }
             if (up >> k & 1u && held[k] != 255) {
                 organ_note(heldm[k], 1u, held[k], 0, 0); held[k] = 255;
-#if BOARD_SMK37
-                midi_send(0x80u | SMK_MIDI_CH, heldx[k], 64u);
-#endif
+                if (b3_smk) midi_send(0x80u | SMK_MIDI_CH, heldx[k], 64u);
             }
         }
 
@@ -851,18 +835,18 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         } else if (fm1_ms - t_input > LOGO_IDLE_MS) { logo_on = 1; logo_drawn = 0; }
         if (sv_done_t && fm1_ms - sv_done_t > SV_SHOW_MS) sv_done_t = 0;
         if (sv_on) {                            /* the save window takes the buttons: SAVE stores, < > (the SMK) pick, any other closes */
-#if BOARD_SMK37
-            uint32_t pick = b & (1u << BTN_LEFT | 1u << BTN_RIGHT);
-            if (pick) { sv_slot = (uint8_t)(UP_FIRST + (sv_slot - UP_FIRST + (pick & 1u << BTN_RIGHT ? 1u : UP_N - 1u)) % UP_N); sv_t = fm1_ms; }
-            b &= ~pick;
-#endif
+            if (b3_smk) {
+                uint32_t pick = b & (1u << BTN_LEFT | 1u << BTN_RIGHT);
+                if (pick) { sv_slot = (uint8_t)(UP_FIRST + (sv_slot - UP_FIRST + (pick & 1u << BTN_RIGHT ? 1u : UP_N - 1u)) % UP_N); sv_t = fm1_ms; }
+                b &= ~pick;
+            }
             if (b & 1u << SV_BTN) sv_store();
             else if (b || fm1_ms - sv_t > SV_IDLE_MS) sv_on = 0;
             b = 0;
         } else if (b & 1u << SV_BTN) { sv_on = 1; sv_slot = (uint8_t)sv_first(); sv_t = fm1_ms; sv_done_t = 0; b &= ~(1u << SV_BTN); }
         if (b & (1u << BTN_OCT_DOWN) && oct > -2) { oct--; dirty = 1; t_change = fm1_ms; }
         if (b & (1u << BTN_OCT_UP) && oct < 2) { oct++; dirty = 1; t_change = fm1_ms; }
-#if !BOARD_SMK37                                /* (the SMK's: smk_buttons) */
+        if (!b3_smk) {                          /* (the SMK's: smk_buttons) */
         if (b & (1u << BTN_FX)) { if (screen == 0) P.vup ^= 1u; else if (screen == 1) P.vlo ^= 1u; }   /* vibrato / chorus on the manual of the screen */
         if (b & (1u << BTN_LFO)) P.les = (uint8_t)((P.les + 1u) % 3u);   /* Leslie: stop, slow, fast */
         if (b & (1u << BTN_SEL)) P.od ^= 1u;                    /* overdrive on / off */
@@ -873,7 +857,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             if (b & (1u << BTN_SEQ)) P.fast ^= 1u;
             if (b & (1u << BTN_PLAY)) P.soft ^= 1u;
         }
-#endif
+        }
 
 #define enc_in(id) (t_enc = fm1_enc_take(id), t_enc ? (t_input = fm1_ms, t_enc) : 0)
         if ((e = enc_in(ENC_KNOB1)) != 0) screen = clampu((int32_t)screen + e, 3);
@@ -887,7 +871,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             volatile uint8_t *db = screen == 0 ? P.db : screen == 1 ? P.dbl : P.dbp;
             db[sel[screen]] = clampu((int32_t)db[sel[screen]] + e, 8);
         }
-#if BOARD_SMK37
+        if (b3_smk) {
         if ((e = enc_in(ENC_SWELL)) != 0) P.swell = clampu((int32_t)P.swell + 4 * e, 127);   /* K7: the swell, as CC 11 */
         smk_buttons(b, rel);
         smk_pads(fm1_ms);
@@ -899,7 +883,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             t_input = fm1_ms;
             if (logo_on) { logo_on = 0; logo_drawn = 0; drawn_screen = 99; }
         }
-#else
+        } else {
         if ((e = enc_in(ENC_PRESETS)) != 0 && sv_on) {   /* the save window: the slot */
             sv_slot = (uint8_t)(UP_FIRST + (uint32_t)((int32_t)(sv_slot - UP_FIRST) + e % (int32_t)UP_N + (int32_t)UP_N) % UP_N);
             sv_t = fm1_ms;
@@ -909,7 +893,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             for (; e < 0; e++) n = pgm_step(n, -1);
             organ_program(n);
         }
-#endif
+        }
         if ((e = enc_in(ENC_KNOB2)) != 0) P.vtype = clampu((int32_t)P.vtype + e, 5);
         if ((e = enc_in(ENC_KNOB3)) != 0) P.drv = clampu((int32_t)P.drv + e, OD_DRIVE_MAX);
         if ((e = enc_in(ENC_KNOB4)) != 0) {               /* reverb mix, like CC 91: a doubling a step, fine at the bottom */
@@ -942,14 +926,13 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             if (sysex_get(&sx, &sxn)) { ed_sysex(sx, sxn); sysex_done(); }
         }
 
-#if !BOARD_SMK37                                /* (the SMK's keys have no LEDs) */
-        for (k = 0; k < 27u; k++)
-            fm1_led_key(KEY_LED(k), held[k] != 255);
-#endif
+        if (!b3_smk)                            /* (the SMK's keys have no LEDs) */
+            for (k = 0; k < 27u; k++)
+                fm1_led_key(KEY_LED(k), held[k + SMK_KEY_F3] != 255);
         fm1_led_key(SV_BTN, sv_on && (fm1_ms / 250u & 1u));   /* blinks while the save window is open */
         fm1_led_key(BTN_OCT_DOWN, oct < 0);
         fm1_led_key(BTN_OCT_UP, oct > 0);
-#if !BOARD_SMK37
+        if (!b3_smk) {
         fm1_led_key(BTN_FX, screen == 0 ? P.vup != 0 : screen == 1 ? P.vlo != 0 : 0);
         fm1_led_key(BTN_LFO, P.les != 0);
         fm1_led_key(BTN_ENV, P.perc != 0);
@@ -958,7 +941,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         fm1_led_key(BTN_SEQ, P.fast != 0);
         fm1_led_key(BTN_PLAY, P.soft != 0);
         fm1_led_key(BTN_REC, P.keys != 0);
-#endif
+        }
 
         if (fm1_ms - t_load > 500u) {           /* how close to the 5800 us a block has: the number to watch */
             t_load = fm1_ms;
