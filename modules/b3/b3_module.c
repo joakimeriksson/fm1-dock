@@ -116,5 +116,10 @@ static void release(void)                       /* (the host has stopped its ren
     for (i = 0; i < 128u; i++) play_man[i] = 0;
 }
 
+/* HB_F_EXPR (a host with the SMK-37's PEDAL: EXPRESSION): the pedal jack reaches the organ as CC 11, its swell, as on
+ * B3 ORGAN's own SMK-37 firmware. A host without it has no HB_F_EXPR in hb_module.h, and the module asks for nothing. */
+#ifndef HB_F_EXPR
+#define HB_F_EXPR 0u
+#endif
 HB_DESC = {HB_ABI, "B3 ORGAN", init, release, note, cc, render, ui, draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_XBTN, midi};   /* (XBTN: the SMK's extra buttons; an FM-1 has none) */
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_XBTN | HB_F_EXPR, midi};   /* (XBTN: the SMK's extra buttons; an FM-1 has none) */
