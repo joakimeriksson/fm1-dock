@@ -610,6 +610,9 @@ typedef struct {
 #define OPT_PADS_SHIFT 15u                      /* (SMK-37) PADS in bits 15..18: NOTES, OFF, CHORDS in C .. B (2..13) */
 #define OPT_PADS_MASK (15u << OPT_PADS_SHIFT)
 #define PADS_N 14u
+#define OPT_PEDAL_SHIFT 19u                     /* (SMK-37) PEDAL in bits 19..20: SUSTAIN, EXPRESSION, EXPR REV, OFF */
+#define OPT_PEDAL_MASK (3u << OPT_PEDAL_SHIFT)
+enum { PEDAL_SUSTAIN, PEDAL_EXPR, PEDAL_EXPR_REV, PEDAL_OFF, PEDAL_N };
 static st_t st;
 static uint32_t st_dirty, st_changed;
 
@@ -703,6 +706,7 @@ static uint32_t opt_ch(void)
 static uint32_t opt_at(void) { return (st.spare[1] & OPT_AT_MASK) >> OPT_AT_SHIFT; }
 #if BOARD_SMK37
 static uint32_t opt_pads(void) { uint32_t v = (st.spare[1] & OPT_PADS_MASK) >> OPT_PADS_SHIFT; return v < PADS_N ? v : 0u; }
+static uint32_t opt_pedal(void) { return (st.spare[1] & OPT_PEDAL_MASK) >> OPT_PEDAL_SHIFT; }
 #endif
 static uint8_t at_poly[128], at_last;           /* each note's pressure; the value last sent */
 static void at_send(const hb_module_t *m, uint32_t ch, uint32_t v)
@@ -1820,8 +1824,18 @@ static const char *fx_state(void)               /* what OPTIONS says of it */
     return !n_fx ? "NONE" : i == n_fx ? "OFF" : fx_held ? "HELD" : fx_shed ? "TOO SLOW" : fxm[i].file->name;
 }
 /* the list, then OPTIONS (past the last module): the host's, ABOUT, then BLUETOOTH (the last line, as it was) */
+#if BOARD_SMK37
+enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PEDAL };
+#define N_OPTS_HOST 12u                         /* (the SMK-37: PEDAL after TRANSPOSE) */
+#else
 enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR };
 #define N_OPTS_HOST 11u
+#endif
+#if BOARD_SMK37
+#define O_PEDAL_ID O_PEDAL
+#else
+#define O_PEDAL_ID 0xFFFFu                      /* (no PEDAL line on the FM-1) */
+#endif
 #define O_PADS O_THRU                           /* (the SMK-37 has no DIN jack, so no MIDI THRU: PADS in its place) */
 #define O_ABOUT (N_OPTS_HOST - 1u)              /* the host's last: its page (draw_about) */
 #define O_STAGE (N_OPTS_HOST + hx_built)      /* an input stage's line (PLAY), after BLUETOOTH's, while one runs */
@@ -1834,7 +1848,7 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
 {
     static const char *const NAME[] = {"CC7 VOLUME", "MASTER CC7", "MIDI CH", "LOCAL", "EQ", "KNOBS CC", "AFTERTOUCH", "EFFECT",
 #if BOARD_SMK37
-                                       "PADS", "TRANSPOSE"};
+                                       "PADS", "TRANSPOSE", "PEDAL"};
 #else
                                        "MIDI THRU", "TRANSPOSE"};
 #endif
@@ -1895,6 +1909,11 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
         lit = opt_pads();
         if (!lit) memcpy(v, "NOTES", 6);
         else if (lit > 1u) { memcpy(v, "CHORDS ", 7); memcpy(v + 7, KEYS[lit - 2u], 3); }
+        break; }
+    case O_PEDAL: { static const char *const PD[] = {"SUSTAIN", "EXPRESSION", "EXPR REV", "OFF"};
+        const char *t = PD[lit = opt_pedal()];
+        uint32_t i = 0;
+        do v[i] = t[i]; while (t[i++]);
         break; }
 #else
     case O_THRU: if ((lit = opt & OPT_THRU) != 0) v[0] = 'O', v[1] = 'N', v[2] = 0; break;
@@ -3554,6 +3573,119 @@ static void smk_pads_let_go(const hb_module_t *m)   /* as the outer keys': befor
     for (i = 0; i < 16u; i++)
         smk_pad_up(m, i);
 }
+/* CC 11 from the pedal jack: out on ch always (USB, BLE, the jack); to the synth too only if to_synth */
+static void smk_expr(const hb_module_t *m, uint32_t v, uint32_t ch, uint32_t to_synth)
+{
+    in_ev_t e = {IN_CTRL, 0xB0u, 11u, (uint8_t)v, IN_NOKEY, (uint8_t)ch, 0};
+    if (to_synth)
+        smk_send_ch(m, 0xB0u, 11u, v, ch);
+    else
+        in_midi_out(&e);
+}
+/* the pedal jack (mux C address 6, hal/smk_input.h fm1_in.pedal), as OPTIONS > PEDAL says. It reads ~985 with nothing
+ * plugged in (a pull-up) and has no plug detect, so both ways learn what the pedal reads. Once a scan frame (~1.6 ms),
+ * a moment after power-on and again at every change of PEDAL; a change lets go of what the old way held (CC 64 0, or
+ * CC 11 back to 127), on the channel it went out on.
+ *   SUSTAIN     a switch pedal as the sustain: CC 64 on the keys' channel, to the synth and out (USB, BLE, the jack),
+ *               as the wheels. Its rest is "up", whichever polarity the pedal is; down = more than 400 counts from it
+ *               (up again within 250), steady for 8 scan frames (~13 ms). As ChoralRootFM1's cr_smk_pedal
+ *               (Quixotic7), its Sustain mode. Plug the pedal in before power-on: a normally-closed pedal plugged in
+ *               later reads as held until then. A new synth while the pedal is down is sent CC 64 127 again. The
+ *               release goes out on the channel the 127 went out on (a MIDI CH change meanwhile leaves none held)
+ *   EXPRESSION  an expression pedal as CC 11 (127: full), toe down = more (EXPR REV: heel down), as setBfree-fm1's
+ *               smk_pedal (R-Jeb; its issue 57: an M-Audio EX-P on a real SMK-37 reads higher toe down). Nothing is
+ *               sent until the pedal has moved 64 counts; the range is what it has reached, used once it spans 200
+ *               (sweep it heel to toe once), with a dead band inside each end; a step of 2 or an end (no jitter).
+ *               Out always; to the synth only if it asks (HB_F_EXPR: B3 ORGAN's swell), since CC 11 is not
+ *               expression everywhere (FM-106: the resonance). A new synth that asks is sent the value as it is
+ *   OFF         nothing */
+static void smk_pedal(const hb_module_t *m)
+{
+    enum { DOWN = 400, UP = 250, DEB = 8, SETTLE = 300, MOVE = 64, SPAN = 200, DEAD = 8 };
+    static uint32_t seen, t_flip;
+    static int32_t acc, rest, lo, hi;
+    static uint8_t ready, mode, on, on_ch, moved, ex = 127, ex_ch;   /* on_ch / ex_ch: where CC 64 127 / CC 11 went */
+    static const hb_module_t *sent_to;
+    uint32_t fr = fm1_in.frames, md = opt_pedal(), ask = m && (m->flags & HB_F_EXPR);
+    int32_t r, d, e;
+    if (fr < SETTLE || fr == seen)              /* (the readings settle; once a scan frame) */
+        return;
+    seen = fr;
+    if (!ready)
+        acc = (int32_t)fm1_in.pedal * 16;
+    acc += ((int32_t)fm1_in.pedal * 16 - acc) / 4;   /* x16 IIR */
+    r = acc / 16;
+    if (!ready || md != mode) {                 /* power-on, or PEDAL changed: let go of the old way, start again */
+        if (ready && on)
+            smk_send_ch(m, 0xB0u, 64u, 0u, on_ch);
+        if (ready && moved && ex != 127u)
+            smk_expr(m, 127u, ex_ch, sent_to == m && ask);
+        ready = 1;
+        mode = (uint8_t)md;
+        on = moved = 0;
+        ex = 127;
+        rest = r;
+        lo = 1023;
+        hi = 0;
+        t_flip = fr;
+        sent_to = m;
+        return;
+    }
+    if (mode == PEDAL_SUSTAIN) {
+        d = r > rest ? r - rest : rest - r;
+        if ((on ? d > UP : d > DOWN) == (on != 0))   /* as it is: the debounce starts again */
+            t_flip = fr;
+        else if (fr - t_flip >= DEB) {
+            on ^= 1u;
+            t_flip = fr;
+            if (on)
+                on_ch = smk_ch;
+            smk_send_ch(m, 0xB0u, 64u, on ? 127u : 0u, on_ch);
+            sent_to = m;
+        }
+        if (m != sent_to) {                     /* another synth: tell it the pedal is down */
+            sent_to = m;
+            if (on)
+                smk_send_ch(m, 0xB0u, 64u, 127u, on_ch);
+        }
+        return;
+    }
+    if (mode == PEDAL_OFF)
+        return;
+    if (m != sent_to) {                         /* another synth: if it asks, the swell as the pedal has it */
+        sent_to = m;
+        if (moved && ask)
+            smk_send_ch(m, 0xB0u, 11u, ex, ex_ch);
+    }
+    if (moved && smk_ch != ex_ch) {             /* MIDI CH changed: the old channel back to full, the new one told */
+        if (ex != 127u)
+            smk_expr(m, 127u, ex_ch, 0);
+        ex_ch = smk_ch;
+        if (ex != 127u)
+            smk_expr(m, ex, ex_ch, 0);          /* (the synth hears it on channel 1 whatever MIDI CH: it has it) */
+    }
+    if (!moved) {
+        d = r > rest ? r - rest : rest - r;
+        if (d <= MOVE)
+            return;
+    }
+    lo = r < lo ? r : lo;
+    hi = r > hi ? r : hi;
+    if (hi - lo < SPAN)
+        return;
+    if (!moved) {
+        moved = 1;
+        ex_ch = smk_ch;
+    }
+    e = r - lo <= DEAD ? 0 : hi - r <= DEAD ? 127 : (r - lo - DEAD) * 127 / (hi - lo - 2 * DEAD);
+    e = e < 0 ? 0 : e > 127 ? 127 : e;
+    if (mode == PEDAL_EXPR_REV)
+        e = 127 - e;
+    if (e > ex + 1 || e + 1 < ex || (e != ex && (e == 0 || e == 127))) {
+        ex = (uint8_t)e;
+        smk_expr(m, ex, ex_ch, ask);
+    }
+}
 static void smk_extras(const hb_module_t *m, uint32_t base, int32_t tr)   /* base: the middle keys' F3; tr: TRANSPOSE */
 {
     int32_t x, b;
@@ -3594,6 +3726,7 @@ static void smk_extras(const hb_module_t *m, uint32_t base, int32_t tr)   /* bas
         smk_bend = b;
         smk_send(m, 0xE0u, (uint32_t)(b + 8192) & 0x7Fu, (uint32_t)(b + 8192) >> 7);
     }
+    smk_pedal(m);
 }
 #endif
 
@@ -3955,7 +4088,7 @@ static void app_main(void)
                 eq_row = 0;
                 bt_page_open(1);
                 draw_bt_page(0);
-            } else if (sel >= n_mods && ((b & (1u << BTN_SEL | 1u << BTN_PLAY)) || (turn && (sel == n_mods + O_CH || sel == n_mods + O_TR || (BOARD_SMK37 && sel == n_mods + O_PADS))))) {
+            } else if (sel >= n_mods && ((b & (1u << BTN_SEL | 1u << BTN_PLAY)) || (turn && (sel == n_mods + O_CH || sel == n_mods + O_TR || (BOARD_SMK37 && sel == n_mods + O_PADS) || (BOARD_SMK37 && sel == n_mods + O_PEDAL_ID))))) {
                 uint32_t o = sel - n_mods;      /* an option changed; OPTIONS stays */
                 if (o == O_LOCAL || o == O_CH)
                     in_stage_halt();            /* (what the stage plays ends where it played it) */
@@ -4002,6 +4135,10 @@ static void app_main(void)
                     int32_t c = (int32_t)opt_pads() + (turn ? turn : 1);
                     c = ((c % (int32_t)PADS_N) + (int32_t)PADS_N) % (int32_t)PADS_N;
                     st.spare[1] = (st.spare[1] & ~OPT_PADS_MASK) | (uint32_t)c << OPT_PADS_SHIFT;
+                } else if (o == O_PEDAL) {      /* SEL: the next; a knob: either way (smk_pedal lets go of the old way) */
+                    int32_t c = (int32_t)opt_pedal() + (turn ? turn : 1);
+                    c = ((c % (int32_t)PEDAL_N) + (int32_t)PEDAL_N) % (int32_t)PEDAL_N;
+                    st.spare[1] = (st.spare[1] & ~OPT_PEDAL_MASK) | (uint32_t)c << OPT_PEDAL_SHIFT;
 #else
                 } else if (o == O_THRU) {
                     st.spare[1] ^= OPT_THRU;
