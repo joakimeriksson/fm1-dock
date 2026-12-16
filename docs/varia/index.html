@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#f7f5fb" media="(prefers-color-scheme: light)">
 <meta property="og:type" content="website">
 <meta property="og:title" content="VARIA: a four-partial virtual-analog synth for fm1-dock">
-<meta property="og:description" content="Four partials a voice, four parts, a drum kit on channel 10 and a tracker, on the M-VAVE FM-1 and SMK-37. Version 0.1, for feedback.">
+<meta property="og:description" content="Four partials a voice, four parts, a drum kit on channel 10 and a tracker, on the M-VAVE FM-1 and SMK-37, with a built-in effect a patch. Version 0.2, for feedback.">
 <meta property="og:url" content="https://joakimeriksson.github.io/fm1-dock/varia/">
 <meta property="og:image" content="https://joakimeriksson.github.io/fm1-dock/media/screen_varia.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -37,7 +37,7 @@
       <h1 id="top-h">VARIA<br><span>four partials, four parts.</span></h1>
       <p class="lede">A four-partial virtual-analog synth for the M-VAVE FM-1 and SMK-37 on fm1-dock.</p>
       <ul class="va-facts" aria-label="At a glance">
-        <li class="pill acc">version 0.1.2, for feedback</li>
+        <li class="pill acc">version 0.2.0, for feedback</li>
         <li class="pill">GPL-3.0</li>
         <li class="pill">by Joakim Eriksson</li>
       </ul>
@@ -82,8 +82,10 @@
       128 patterns. Record from the keys, save to flash, or make a song from a MIDI file.</p></div>
     <div class="feat"><h3>Lit buttons</h3><p>On the FM-1 the page's own button lights, and every button that does
       something on the page glows dimly, so they are found in the dark.</p></div>
+    <div class="feat"><h3>An effect a patch</h3><p>MFX: drive, phaser, chorus, ensemble, flanger, tremolo, auto-pan,
+      bit crush or ring modulation, saved with the patch, each part its own, rates synced to the tempo. GLO held opens it.</p></div>
     <div class="feat"><h3>Patches</h3><p>9 of its own (OWN 1&ndash;9) always there, plus a public set of 56: basses,
-      leads, pads, brass, keys, bells, effects, and the sounds the songs play.</p></div>
+      leads, pads, brass, keys, bells, effects, and the sounds the songs play; and an MFX set of 24 that shows the effects.</p></div>
   </div>
 </section>
 
@@ -131,10 +133,12 @@
     <div class="box">
       <div class="box-h"><h3>2. Install and send</h3></div>
       <p class="dim">Install puts VARIA into fm1-dock's flash, or updates it; the other synths and the settings stay.
-        The set replaces the patches in VARIA's banks (OWN 1&ndash;9 and the song stay).</p>
+        A set replaces the patches in VARIA's banks (OWN 1&ndash;9 and the song stay). The MFX set needs VARIA 0.2;
+        the songs play the 56-patch set.</p>
       <div class="row">
         <button type="button" class="btn" id="va-install" data-needs-dock disabled>Install VARIA</button>
         <button type="button" class="btn" id="va-set" data-needs-dock disabled>Send the 56-patch set</button>
+        <button type="button" class="btn" id="va-mfxset" data-needs-dock disabled>Send the MFX set (24)</button>
       </div>
     </div>
     <div class="box">
@@ -159,7 +163,7 @@
       <ul class="va-req">
         <li><b>fm1-dock 1.0 or later</b>; <b>1.1 or later</b> for PLAY's arpeggiator, sequencer, transpose and scale lock on VARIA's keys. PLAY is a module of its own: install it once from the <a href="../#catalog">fm1-dock catalog</a> (on the FM-1 and the SMK-37 alike), then OPTIONS, PLAY opens it.</li>
         <li><b>Chrome or Edge</b> on a computer (Web MIDI with SysEx). No browser on an iPhone or iPad has it.</li>
-        <li><b>About 160 KB free</b> in fm1-dock's add-on room, and one bank for the set, one or two for a song.</li>
+        <li><b>About 185 KB free</b> in fm1-dock's add-on room, and one bank for the set, one or two for a song.</li>
       </ul>
     </div>
     <div class="box">
@@ -167,6 +171,7 @@
       <ul class="va-req">
         <li><a href="../modules/varia.dock" download>varia.dock</a>: the synth, for the dock page's console or <code>tools/dock.py deploy</code></li>
         <li><a href="files/varia-public-56.vaz" download>varia-public-56.vaz</a>: the 56-patch set (<a href="https://github.com/joakimeriksson/fm1-dock/blob/main/modules/varia/sets/varia-public-56.md">its list</a>)</li>
+        <li><a href="files/varia-mfx-24.vaz" download>varia-mfx-24.vaz</a>: 24 patches made for the effects, VARIA 0.2 (<a href="https://github.com/joakimeriksson/fm1-dock/blob/main/modules/varia/sets/varia-mfx-24.md">its list</a>)</li>
         <li>The songs: <a href="files/zero-g-circuit.hbk" download>Zero-G Circuit</a>, <a href="files/lift-off.hbk" download>Lift Off</a>,
           <a href="files/orbital-tides.hbk" download>Orbital Tides</a> (.hbk), and their MIDI files under <a href="#listen">Listen</a></li>
         <li>From a computer instead: <code>modules/varia/send.py</code> sends the set, <code>tools/dock.py bank-put SONG.hbk VARIA</code> a song</li>
@@ -255,7 +260,7 @@
 
 <section id="feedback" aria-labelledby="feedback-h">
   <div class="sec-h"><h2 id="feedback-h">Feedback</h2></div>
-  <p class="sub">This is 0.1.2. Open an issue on <a href="https://github.com/joakimeriksson/fm1-dock/issues">GitHub</a>
+  <p class="sub">This is 0.2.0. Open an issue on <a href="https://github.com/joakimeriksson/fm1-dock/issues">GitHub</a>
     titled &ldquo;VARIA: &hellip;&rdquo;, with your unit (FM-1, or the SMK-37 model), the patch and what you did.</p>
   <div class="panel">
     <ul class="va-list">

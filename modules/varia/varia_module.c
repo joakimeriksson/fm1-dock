@@ -19,6 +19,7 @@
 #include "hb_module.h"
 #include "engine/va_engine.h"
 #include "engine/va_math.h"
+#include "engine/va_mfx.h"
 #include "varia_presets.h"
 #include "engine/vaz_default.h"
 
@@ -266,25 +267,37 @@ static uint32_t wr_varint(uint8_t *p, uint32_t n)
     do { uint8_t b = (uint8_t)(n & 0x7Fu); n >>= 7; p[k++] = (uint8_t)(b | (n ? 0x80u : 0u)); } while (n);
     return k;
 }
-/* a record -> a VAP2 in out (VA_PATCH_BYTES): 0 done */
-/* the arpeggiator's settings: VARIA's own, kept with a patch as its VAZ record's trailer ('A' and these 8 bytes; a
- * record without one: the arp off) */
+/* a record -> a VAP3 in out (VA_PATCH_BYTES): 0 done. After its fields a record may have trailers, a tag and its bytes:
+ * 'A' the arpeggiator's settings: VARIA's own, kept with a patch ('A' and these 8 bytes; a record without one: the arp
+ * off), written first (a VARIA before the MFX reads it only there); 'M' n, n x int8: the MFX fields (none: MFX off) */
 typedef struct { uint8_t on, mode, oct, rate, gate, swing, vel, hold; } arp_t;
 static const arp_t ARP0 = {0, 0, 1, 3, 50, 50, 0, 0};   /* off, UP, 1 octave, 1/16, gate 50 %, straight, as played */
 static arp_t arp = {0, 0, 1, 3, 50, 50, 0, 0}, arp_rx;
+_Static_assert(20u + 2u * VAZ_NF == VA_PATCH_BYTES_V2 && sizeof(va_patch_t) == VA_PATCH_BYTES, "VAP3: VAP2 and the MFX");
+static void vaz_trailers(const uint8_t *r, uint32_t at, uint32_t len, va_patch_t *out)
+{
+    while (at < len) {
+        if (r[at] == 'A' && at + 9u <= len) { __builtin_memcpy(&arp_rx, r + at + 1u, 8); at += 9u; }
+        else if (r[at] == 'M' && at + 2u <= len && at + 2u + r[at + 1u] <= len) {
+            uint32_t k = r[at + 1u] < VX_N ? r[at + 1u] : VX_N;
+            for (uint32_t j = 0; j < k; j++) out->x[j] = (int8_t)r[at + 2u + j];
+            at += 2u + r[at + 1u];
+        } else break;
+    }
+}
 static int vaz_decode(const uint8_t *r, uint32_t len, va_patch_t *out)
 {
     arp_rx = ARP0;
     int16_t *f = (int16_t *)(void *)((uint8_t *)out + 20);
     uint32_t at = 17u;
     if (len < 17u) return -1;
-    out->magic[0] = 'V'; out->magic[1] = 'A'; out->magic[2] = 'P'; out->magic[3] = '2';
+    out->magic[0] = 'V'; out->magic[1] = 'A'; out->magic[2] = 'P'; out->magic[3] = '3';
     __builtin_memcpy(out->name, r + 1, 16);
+    __builtin_memset(out->x, 0, sizeof out->x);
     if (r[0] == 1u) {
         if (len < 17u + 2u * VAZ_NF) return -1;
         __builtin_memcpy(f, r + 17, 2u * VAZ_NF);
-        at = 17u + 2u * VAZ_NF;
-        if (at + 9u <= len && r[at] == 'A') __builtin_memcpy(&arp_rx, r + at + 1u, 8);
+        vaz_trailers(r, 17u + 2u * VAZ_NF, len, out);
         return 0;
     }
     __builtin_memcpy(f, VAZ_DEFAULT, sizeof VAZ_DEFAULT);
@@ -296,8 +309,15 @@ static int vaz_decode(const uint8_t *r, uint32_t len, va_patch_t *out)
         if (i < 0 || i >= (int32_t)VAZ_NF) return -1;
         f[i] = (int16_t)(VAZ_DEFAULT[i] + (int32_t)((z >> 1) ^ (0u - (z & 1u))));
     }
-    if (at + 9u <= len && r[at] == 'A') __builtin_memcpy(&arp_rx, r + at + 1u, 8);
+    vaz_trailers(r, at, len, out);
     return 0;
+}
+static uint32_t mfx_trailer(const va_patch_t *p, uint8_t *out)   /* the 'M' trailer (MFX off: none): its length */
+{
+    if (!p->x[VX_MFX_TYPE]) return 0;
+    out[0] = 'M'; out[1] = VX_N;
+    for (uint32_t j = 0; j < VX_N; j++) out[2u + j] = (uint8_t)(int8_t)p->x[j];
+    return 2u + VX_N;
 }
 static void preset_decode(uint32_t i, va_patch_t *out)   /* VARIA's own patch i (varia_presets.h's records) */
 {
@@ -465,6 +485,25 @@ static void stop_all(void)
 static uint32_t vsplit_patch;                   /* this patch's voices take both cores */
 static float vcost = 0.05f, vshare = 0.5f;     /* a voice's cost (both cores); the busier core's share of it */
 static uint32_t uni_now = 1;                    /* the unison stacks a voice gets now (the patch's, or capped) */
+/* MFX: each part's patch may have one (va_mfx.c). A part with one has its voices rendered into its own bus (a lane
+ * each), the lanes' buses added on core 0 after the join, the effect run, the result added to the mix: its time
+ * (mfx_ticks) is core 0's, so the voices get that much less of core 0 (mfx_cost: a model of it, measured below) */
+static va_mfx_t mfx[NPARTS];
+static float PBL[2][NPARTS][256], PBR[2][NPARTS][256];
+static uint8_t mfx_live[NPARTS];                /* this block: the part's voices go to its bus, its effect runs */
+static uint16_t mfx_tail[NPARTS];               /* blocks its effect runs on after its last voice */
+static uint32_t mfx_ticks;
+static float mfx_cost(void)                     /* the effects' share of core 0's block (load_check.py at 360 MHz) */
+{
+    /* (measured: the type's run and its bus's adds, held chords at 360 MHz, FM1_STRICT; a little over) */
+    static const float C[VA_MFX_N] = {0.0f, 0.024f, 0.028f, 0.027f, 0.038f, 0.024f, 0.014f, 0.019f, 0.016f, 0.013f};
+    float c = 0.0f;
+    for (uint32_t k = 0; k < NPARTS; k++) {
+        int t = PP[k]->x[VX_MFX_TYPE];
+        if (t > 0 && t < VA_MFX_N && (!k || ploaded[k] >= 0)) c += C[t];
+    }
+    return c;
+}
 static uint32_t settle;                         /* blocks before a voice's cost is read again */
 static float last_load, load0, load1;           /* the busier lane's share of the last block; each lane's */
 static volatile uint32_t n_guard, n_steal;      /* new notes the load guard sent to a sounding voice; voices taken */
@@ -474,10 +513,12 @@ static uint32_t limit(void)
     /* a voice's cost on the busier core: a voice on both cores, its share there (a 3-partial voice splits 2 + 1); one
      * on one core, half (the voices take the cores in turn) */
     float per = (vcost > 0.001f ? vcost : 0.001f) * (!c1_ok ? 1.0f : vsplit_patch ? vshare : 0.5f);
-    float n = CORE_BUDGET / per;
+    float fx = mfx_cost();                      /* (MFX: core 0's, after the voices) */
+    float n = (CORE_BUDGET - fx) / per;
     if (c1_ok && vsplit_patch && vshare > 0.6f) n *= 0.88f;   /* (a 2 + 1 split: its burst on the busier core, kept) */
-    uint32_t k = (uint32_t)n, room = per_voice ? PMAX / per_voice : 1u;
-    if (c1_ok && !vsplit_patch) k = 2u * (uint32_t)(CORE_BUDGET / (2.0f * per));   /* (a core holds whole voices) */
+    uint32_t k = n > 0.0f ? (uint32_t)n : 0u, room = per_voice ? PMAX / per_voice : 1u;
+    if (c1_ok && !vsplit_patch)                 /* (a core holds whole voices; core 0 less the effects') */
+        k = (uint32_t)(va_max(CORE_BUDGET - fx, 0.0f) / (2.0f * per)) + (uint32_t)(CORE_BUDGET / (2.0f * per));
     /* two voices at least while two fit under the shedding line (a voice on one core each, or both halves of two
      * on both): a heavy patch (a 4-partial voice is ~30 % of each core at 360 MHz) plays chords of two, not one */
     if (k < 2u && c1_ok && 2.0f * per <= SHED_AT - 0.05f) k = 2u;
@@ -488,10 +529,12 @@ static void start_voice(uint32_t v, uint32_t note, uint32_t vel)
 {
     va_voice_init(&voice[v], PP[cpart], &pctl[cpart], &part[v * per_voice]);
     vpart[v] = (uint8_t)cpart;
-    {   /* the lane with fewer voices sounding: both cores evenly loaded (a patch's voices cost the same) */
+    {   /* the lane with fewer voices sounding: both cores evenly loaded (a patch's voices cost the same; core 0 also
+         * runs the effects: as many voices more as they cost) */
         uint32_t n0 = 0, n1 = 0;
         for (uint32_t w = 0; w < VMAX; w++) if (slot[w] && w != v && va_voice_lanes(slot[w]) == 1) { if (vlane[w]) n1++; else n0++; }
-        vlane[v] = (uint8_t)(n1 < n0);
+        float fx = mfx_cost();
+        vlane[v] = (uint8_t)(fx > 0.0f ? (float)n1 < (float)n0 + fx / (vcost > 0.001f ? vcost : 0.001f) : n1 < n0);
     }
     va_voice_set_rng(&voice[v], &rng[vlane[v]]);
     vsplit[v] = 0;
@@ -858,6 +901,7 @@ static uint32_t fade_n;
 static void vrender(uint32_t v, uint32_t l, float *L, float *R, uint32_t a, uint32_t k, va_scratch_t *sc)
 {
     if (!k) return;
+    if (mfx_live[vpart[v]]) { L = PBL[l][vpart[v]]; R = PBR[l][vpart[v]]; }   /* (MFX: its part's bus) */
     float *tl = vfade[v] ? FL[l] : L + a, *tr = vfade[v] ? FR[l] : R + a;
     if (vfade[v]) for (uint32_t i = 0; i < k; i++) tl[i] = tr[i] = 0.0f;
     if (vsplit[v]) va_voice_process_lane(slot[v], tl, tr, (int)k, sc, (int)l, 2);
@@ -870,6 +914,7 @@ static void lane(uint32_t l, float *L, float *R, uint32_t n, va_scratch_t *sc)
 {
     uint32_t i, v, glide = 0;
     for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
+    for (v = 0; v < NPARTS; v++) if (mfx_live[v]) for (i = 0; i < n; i++) PBL[l][v][i] = PBR[l][v][i] = 0.0f;
     for (v = 0; v < VMAX; v++)
         if (slot[v] && vsplit[v]) vrender(v, l, L, R, vstart[v], n - vstart[v], sc);
     for (v = 0; v < VMAX; v++) if (slot[v] && vlane[v] == l && !vsplit[v] && slot[v]->glide != 0.0f) glide = 1;
@@ -945,6 +990,20 @@ static void render(int32_t *out, uint32_t n)
         for (uint32_t k = 0; k < n; k += CHUNK) vo->glide *= glide_kp[vpart[i]];
         if (vo->glide < 0.003f && vo->glide > -0.003f) vo->glide = 0.0f;
     }
+    {   /* MFX: a part's effect runs while it has voices, and its tail after (then its state is cleared); its fields read
+         * again when the patch changed them (an edit, a new patch: a new type clears the state) */
+        uint8_t has[NPARTS] = {0, 0, 0, 0};
+        for (i = 0; i < VMAX; i++) if (slot[i]) has[vpart[i]] = 1;
+        for (uint32_t k = 0; k < NPARTS; k++) {
+            const int16_t *x = PP[k]->x;
+            int t = (!k || ploaded[k] >= 0) && x[VX_MFX_TYPE] > 0 && x[VX_MFX_TYPE] < VA_MFX_N ? x[VX_MFX_TYPE] : 0;
+            if (__builtin_memcmp(mfx[k].x, x, sizeof mfx[k].x)) va_mfx_set(&mfx[k], x);
+            if (!t) { mfx_live[k] = 0; mfx_tail[k] = 0; continue; }
+            if (has[k]) { if (!mfx_live[k] && !mfx_tail[k]) va_mfx_reset(&mfx[k]); mfx_tail[k] = (uint16_t)(va_mfx_tail(t) + 1); }
+            else if (mfx_tail[k]) mfx_tail[k]--;
+            mfx_live[k] = mfx_tail[k] != 0;
+        }
+    }
     c1_n = n;
     fade_n = n;
     c1_ticks = 0;
@@ -978,6 +1037,19 @@ static void render(int32_t *out, uint32_t n)
         if (vpend[i]) { vpend[i] = 0; cpart = vppart[i]; start_voice(i, vpnote[i], vpvel[i]); }
     }
     va_mix_lanes(L0, R0, L1, R1, (int)n);
+    mfx_ticks = 0;
+    if (mfx_live[0] | mfx_live[1] | mfx_live[2] | mfx_live[3]) {   /* MFX: each live part's buses (both lanes) through
+                                                 * its effect into the mix, on core 0 (none: not timed, as before) */
+        uint32_t t = H->ticks();
+        for (uint32_t k = 0; k < NPARTS; k++) {
+            if (!mfx_live[k]) continue;
+            float *pl = PBL[0][k], *pr = PBR[0][k];
+            for (i = 0; i < n; i++) { pl[i] += PBL[1][k][i]; pr[i] += PBR[1][k][i]; }
+            va_mfx_run(&mfx[k], pl, pr, (int)n, last_note[k] >= 0 ? 440.0f * va_exp2((float)(last_note[k] - 69) * (1.0f / 12.0f)) : 0.0f);
+            for (i = 0; i < n; i++) { L0[i] += pl[i]; R0[i] += pr[i]; }
+        }
+        mfx_ticks = H->ticks() - t;
+    }
     for (i = 0; i < n; i++) {
         float l = L0[i] * 32767.0f, r = R0[i] * 32767.0f;
         l = l > 32767.0f ? 32767.0f : l < -32767.0f ? -32767.0f : l;
@@ -1014,9 +1086,9 @@ static void render(int32_t *out, uint32_t n)
         /* a core over SHED_AT of its block 8 blocks running (more voices than the estimate allowed when they
          * started): the oldest released voice is cut, else the oldest held one let go */
         static uint32_t over;
-        uint32_t busy = tl > c1_ticks ? tl : c1_ticks;
+        uint32_t tl0 = tl + mfx_ticks, busy = tl0 > c1_ticks ? tl0 : c1_ticks;   /* (core 0: the effects too) */
         last_load = (float)busy / (float)BLOCK_TICKS;
-        load0 = (float)tl / (float)BLOCK_TICKS;
+        load0 = (float)tl0 / (float)BLOCK_TICKS;
         load1 = (float)c1_ticks / (float)BLOCK_TICKS;
         over = (float)busy > SHED_AT * (float)BLOCK_TICKS && nv > 1u ? over + 1u : 0u;
         if (over >= 8u) {
@@ -1146,8 +1218,9 @@ static char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; retur
 /* ---- the editor ----------------------------------------------------------------------------------------------- */
 enum { SEC_PLAY, SEC_SEL, SEC_EDIT, SEC_ENV, SEC_LFO, SEC_STEP, SEC_GLO, SEC_SAVE, SEC_MTX, SEC_ARP, SEC_MULTI, DRUMS(SEC_DRUMS,) TRACK(SEC_TRACK,) N_SEC };
 enum { U_INT, U_SIGN, U_HZ, U_TA, U_TT, U_TR, U_TPF, U_LFOHZ, U_PAN, U_SEMI, U_ONOFF, U_DB, U_FORM, U_FTYPE,
-       U_MODE, U_SLOPE, U_NOTE, U_FADE, U_LFORM, U_PAIR, U_BPM, U_LFOPIT, U_PENV, U_PART, U_MUTE, U_AMODE, U_ARATE, U_PCT, U_AVEL, U_PATCH, U_NONE, U_KEYS };
-/* field: a partial's VP_ (scope 0), the patch's VC_ (1), LFO n's VP_LFO1_ + n's offset (2), or a special (3) */
+       U_MODE, U_SLOPE, U_NOTE, U_FADE, U_LFORM, U_PAIR, U_BPM, U_LFOPIT, U_PENV, U_PART, U_MUTE, U_AMODE, U_ARATE, U_PCT, U_AVEL, U_PATCH, U_NONE, U_KEYS, U_MFX };
+/* field: a partial's VP_ (scope 0), the patch's VC_ (1), LFO n's VP_LFO1_ + n's offset (2), a special (3), or the
+ * patch's MFX field (4: VX_MFX_TYPE, VX_MFX_P1.. : its name, range and unit the type's, va_mfx_prm) */
 enum { X_FORM, X_FTYPE, X_TEMPO, X_PART, X_MUTE, X_AMODE, X_AOCT, X_ARATE, X_AGATE, X_ASWING, X_AVEL, X_AHOLD,
        X_PP1, X_PP2, X_PP3, X_PP4, X_PL1, X_PL2, X_PL3, X_PL4, X_KEYS };
 typedef struct { char name[7]; uint8_t scope, unit; int16_t field, lo, hi; uint8_t step; } prm_t;
@@ -1157,6 +1230,7 @@ typedef struct { const char *title; uint8_t env; prm_t p[4]; } page_t;
 #define PL(n, f, lo, hi, st, u) {n, 2, u, f, lo, hi, st}
 #define PX(n, f, lo, hi, st, u) {n, 3, u, f, lo, hi, st}
 #define P0 {"", 3, U_NONE, -1, 0, 0, 0}
+#define PMX(f) {"", 4, U_MFX, f, 0, 0, 1}
 static const page_t EDIT_P[] = {
     {"OSC", 0, {PX("FORM", X_FORM, 0, 10, 1, U_FORM), PP("PW", VP_PW, 0, 127, 1, U_INT),
                 PP("PWM", VP_PWM_DEPTH, -63, 63, 1, U_SIGN), PP("SSAW", VP_SSAW_DETUNE, 0, 127, 1, U_INT)}},
@@ -1204,7 +1278,10 @@ static const page_t GLO_P[] = {
                   PC("BENDUP", VC_BEND_UP, 0, 48, 1, U_INT), PC("BENDDN", VC_BEND_DW, 0, 48, 1, U_INT)}},
     {"TEMPO", 0, {PX("TEMPO", X_TEMPO, 40, 250, 1, U_BPM), PC("PAIR12", VC_PAIR12, 0, 4, 1, U_PAIR),
                   PC("PAIR34", VC_PAIR34, 0, 4, 1, U_PAIR), P0}},
+    {"MFX", 0, {PMX(VX_MFX_TYPE), PMX(VX_MFX_P1), PMX(VX_MFX_P2), PMX(VX_MFX_P3)}},   /* (GLO_MFX: the first) */
+    {"MFX 2", 0, {PMX(VX_MFX_P4), PMX(VX_MFX_P5), PMX(VX_MFX_P6), P0}},
 };
+#define GLO_MFX 4u                              /* GLO's first MFX page */
 static const page_t SEL_P[] = {
     {"PARTIAL", 0, {PX("PART", X_PART, 0, 4, 1, U_PART), PX("MUTE", X_MUTE, 0, 1, 1, U_MUTE), P0, P0}},
 };
@@ -1223,7 +1300,7 @@ static const page_t MULTI_P[] = {             /* the 4 parts (MIDI channels 1..4
 };
 static const struct { const page_t *p; uint8_t n; const char *name; } SECS[] = {
     {0, 0, "PLAY"}, {SEL_P, 1, "SEL"}, {EDIT_P, 5, "EDIT"}, {ENV_P, 8, "ENV"}, {LFO_P, 4, "LFO"}, {0, 0, "STEP"},
-    {GLO_P, 4, "GLO"}, {0, 0, "SAVE"}, {0, 0, "MATRIX"}, {ARP_P, 2, "ARP"}, {MULTI_P, 3, "MULTI"} DRUMS(, {0, 0, "DRUMS"}) TRACK(, {0, 0, "TRACKER"})};
+    {GLO_P, 6, "GLO"}, {0, 0, "SAVE"}, {0, 0, "MATRIX"}, {ARP_P, 2, "ARP"}, {MULTI_P, 3, "MULTI"} DRUMS(, {0, 0, "DRUMS"}) TRACK(, {0, 0, "TRACKER"})};
 
 static uint32_t sec, pg[N_SEC], psel = 4, lfo_n, step_sel, step_tgt, keys_play, octave_k;
 static volatile uint32_t ui_gen = 1;            /* bumped by anything the page shows */
@@ -1249,9 +1326,27 @@ static int16_t *pfield(uint32_t i, const prm_t *p)
     return p->scope == 1 ? &cur.c[p->field] : &cur.p[i][p->field + (p->scope == 2 ? (int)lfo_n * VP_LFO2_OFS : 0)];
 }
 static int32_t form_of(const int16_t *c) { return c[VP_OSC_KIND] == 1 ? 9 : c[VP_OSC_KIND] == 2 ? 10 : c[VP_VA_FORM]; }
+/* the MFX (scope 4): the patch's type, its parameters (an empty one: none) */
+static int32_t f_mfx_get(int f) { return cur.x[f]; }
+static int mfx_type(const va_patch_t *pt) { int t = pt->x[VX_MFX_TYPE]; return t > 0 && t < VA_MFX_N ? t : 0; }
+static const va_mfx_prm_t *mfx_prm(int f)       /* field f's parameter (VX_MFX_P1..), 0 for the type or none */
+{
+    if (f < VX_MFX_P1 || f > VX_MFX_P6) return 0;
+    const va_mfx_prm_t *q = &va_mfx_prm[mfx_type(&cur)][f - VX_MFX_P1];
+    return q->name[0] ? q : 0;
+}
+static int mfx_range(int f, int32_t *lo, int32_t *hi)   /* 0: nothing there */
+{
+    const va_mfx_prm_t *q = mfx_prm(f);
+    if (f == VX_MFX_TYPE) { *lo = 0; *hi = VA_MFX_N - 1; return 1; }
+    if (!q) return 0;
+    *lo = q->lo; *hi = q->hi;
+    return 1;
+}
 static int32_t prm_get(const prm_t *p)
 {
     uint32_t i = shown_part();
+    if (p->scope == 4) return f_mfx_get(p->field);
     if (p->scope == 3) {
         switch (p->field) {
         case X_FORM: return pend_form[i] >= 0 ? pend_form[i] : form_of(cur.p[i]);
@@ -1293,6 +1388,15 @@ static void set_form(uint32_t i, int32_t f)
 }
 static void prm_set(const prm_t *p, int32_t v)
 {
+    if (p->scope == 4) {                        /* the MFX: a new type with its defaults; the render takes it */
+        int32_t lo, hi;
+        if (!mfx_range(p->field, &lo, &hi)) return;
+        v = clampi(v, lo, hi);
+        if (p->field == VX_MFX_TYPE) { if (v != mfx_type(&cur)) va_mfx_defaults(cur.x, (int)v); }
+        else cur.x[p->field] = (int16_t)v;
+        ui_gen++;
+        return;
+    }
     v = clampi(v, p->lo, p->hi);
     if (p->scope == 3) {
         switch (p->field) {
@@ -1468,6 +1572,7 @@ static int ftarget(uint32_t i, int32_t *v, int32_t *lo, int32_t *hi)   /* fader 
     if (!SECS[sec].n) return 0;
     const prm_t *p = &SECS[sec].p[pg[sec]].p[i];
     if (p->unit == U_NONE) return 0;
+    if (p->scope == 4) { *v = prm_get(p); return mfx_range(p->field, lo, hi); }
     *lo = p->lo; *hi = p->hi; *v = prm_get(p);
     return 1;
 }
@@ -1533,7 +1638,7 @@ static void nav(int32_t d)
 
 static va_patch_t cur_rx;                       /* a .vap from the computer, on its way into the banks */
 /* SAVE: the edited patch into the banks, as a new patch or over the one it came from */
-static uint8_t rx[17u + 2u * VAZ_NF + 16u];
+static uint8_t rx[17u + 2u * VAZ_NF + 24u];   /* (a record, then its trailers: 'A' 9 bytes, 'M' 10) */
 static void do_save(void)
 {
     va_patch_t *pp = &cur_rx;                   /* (a copy in the receive buffer, not in use now: muted partials and */
@@ -1547,6 +1652,7 @@ static void do_save(void)
     for (int i = 0; i < 16; i++) pp->name[i] = save_name[i] ? save_name[i] : ' ';
     uint32_t len = vaz_encode((const uint8_t *)pp->name, (const int16_t *)(void *)((uint8_t *)pp + 20), rx);
     if (__builtin_memcmp(&arp, &ARP0, sizeof arp)) { rx[len] = 'A'; __builtin_memcpy(rx + len + 1u, &arp, 8); len += 9u; }
+    len += mfx_trailer(pp, rx + len);           /* (after the arp's: a VARIA before the MFX finds that one) */
     int r = -1;
     int32_t at;
     if (!save_new && sel >= (int32_t)VARIA_N_PRESETS && user_replace((uint32_t)sel - VARIA_N_PRESETS, rx, len) == 0) {
@@ -1715,6 +1821,7 @@ static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and steps
 }
 static uint32_t edit_held, edit_long, edit_t0;  /* EDIT held 0.6 s: MATRIX (and back) */
 static uint32_t arp_held, arp_long, arp_t0;     /* ARP held 0.6 s: its page */
+static uint32_t glo_held, glo_long, glo_t0;     /* GLO held 0.6 s: its MFX page */
 static void goto_sec(uint32_t s)
 {
     if (s == SEC_SAVE) { save_enter(); return; }
@@ -1775,7 +1882,11 @@ static void ui(uint32_t ev, int32_t arg)
         case HB_BTN_LEFT: nav(-1); return;
         case HB_BTN_RIGHT: nav(1); return;
         case HB_BTN_ENV: if (sec == SEC_ENV) pg[SEC_ENV] = (pg[SEC_ENV] + 1u) % SECS[SEC_ENV].n; goto_sec(SEC_ENV); return;
-        case HB_BTN_GLO: if (sec == SEC_GLO) pg[SEC_GLO] = (pg[SEC_GLO] + 1u) % SECS[SEC_GLO].n; goto_sec(SEC_GLO); return;
+        case HB_BTN_GLO:
+            glo_held = 1; glo_long = 0; glo_t0 = H->ms();
+            if (sec == SEC_GLO) pg[SEC_GLO] = (pg[SEC_GLO] + 1u) % SECS[SEC_GLO].n;
+            goto_sec(SEC_GLO);
+            return;
         case HB_BTN_LFO:
             if (sec == SEC_LFO) step_enter();   /* LFO twice: the step editor */
             else goto_sec(SEC_LFO);
@@ -1811,6 +1922,7 @@ static void ui(uint32_t ev, int32_t arg)
             ui_gen++;
         }
         if (id == HB_BTN_ARP) arp_held = 0;
+        if (id == HB_BTN_GLO) glo_held = 0;
         return;
     }
     if (kind != HB_EV_ENC) return;
@@ -1888,7 +2000,7 @@ static void pack_byte(uint8_t c)
     rxs.rl = 0;
 }
 static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
-#define V1_BYTES (VA_PATCH_BYTES - 8u)
+#define V1_BYTES (VA_PATCH_BYTES_V2 - 8u)
 static int data(const uint8_t *p, uint32_t n)
 {
     if (!n) return 1;
@@ -1907,8 +2019,10 @@ static int data(const uint8_t *p, uint32_t n)
                 rxs.mode = 2;                   /* a pack: the banks from the first */
                 zb_at = -1; zb.magic = ZB_MAGIC; zb.count = 0; zb.used = 0;
                 i = 4;
-            } else if (p[5] == 'V' && p[6] == 'A' && p[7] == 'P' && (rxs.size == VA_PATCH_BYTES || rxs.size == V1_BYTES)) {
+            } else if (p[5] == 'V' && p[6] == 'A' && p[7] == 'P'
+                       && (rxs.size == VA_PATCH_BYTES || rxs.size == VA_PATCH_BYTES_V2 || rxs.size == V1_BYTES)) {
                 rxs.mode = 1;
+                __builtin_memset(&cur_rx, 0, sizeof cur_rx);   /* (a VAP2 or VAP1: MFX off) */
             } else return 3;
         }
         if (rxs.mode == 1) __builtin_memcpy((uint8_t *)&cur_rx + at, p + 5, k);
@@ -1938,12 +2052,14 @@ static int data(const uint8_t *p, uint32_t n)
         return rxs.err;
     }
     uint8_t *v = (uint8_t *)&cur_rx;            /* a .vap: VAP1 grows its common part by the four fields */
+    if (rxs.size != VA_PATCH_BYTES) __builtin_memset(cur_rx.x, 0, sizeof cur_rx.x);
     if (v[3] == '1') {
         uint32_t common = 20u + 2u * (VC_N - 4u);
         __builtin_memmove(v + common + 8u, v + common, V1_BYTES - common);
         __builtin_memset(v + common, 0, 8u);
     }
     uint32_t len = vaz_encode(v + 4, (const int16_t *)(void *)(v + 20), rx);
+    len += mfx_trailer(&cur_rx, rx + len);
     int r = user_append(rx, len);
     if (r == 0) start_patch(VARIA_N_PRESETS + n_user - 1u);
     H->log(r == 0 ? "varia: patch in, kept" : "varia: patch in, not kept (the banks)");
@@ -1974,6 +2090,36 @@ static const char *const NOTES[23] = {"1/64T", "1/64", "1/32T", "1/32", "1/16T",
                                       "1/4T", "1/8.", "1/4", "1/2T", "1/4.", "1/2", "1T", "1/2.", "1", "2T", "1.", "2", "4"};
 static const char *const FADES[4] = {"ON-IN", "ONOUT", "OFFIN", "OFOUT"};
 static const char *const PAIRS[5] = {"OFF", "SYNC", "RING", "XMOD", "XMOD2"};
+static const char *const MCURVES[3] = {"SOFT", "HARD", "TUBE"};
+static const char *const MSHAPES[4] = {"SIN", "TRI", "SQR", "SAW"};
+static void mfx_fmt(char *s, int f, int32_t v)  /* an MFX field's value as the screen shows it */
+{
+    const va_mfx_prm_t *q = mfx_prm(f);
+    if (f == VX_MFX_TYPE) { cat(s, va_mfx_name[clampi(v, 0, VA_MFX_N - 1)]); return; }
+    if (!q) { s[0] = 0; return; }
+    switch (q->unit) {
+    case MU_PCT: cat(put_int(s, (v * 100 + 63) / 127, 0), "%"); return;
+    case MU_SIGN: put_int(s, v, 1); return;
+    case MU_RATE:                               /* (SYNC on: the note value rules) */
+        if (cur.x[VX_MFX_P4] && va_mfx_prm[mfx_type(&cur)][3].unit == MU_SYNC) { cat(s, "SYNC"); return; }
+        put_f(s, va_mfx_rate_hz((int)v), "Hz");
+        return;
+    case MU_SYNC: cat(s, v ? NOTES[clampi(v - 1, 0, 22)] : "OFF"); return;
+    case MU_PHZ: put_f(s, va_mfx_phaser_hz((int)v), "Hz"); return;
+    case MU_CMS: put_f(s, va_mfx_chorus_ms((int)v), "ms"); return;
+    case MU_FMS: put_f(s, va_mfx_flanger_ms((int)v), "ms"); return;
+    case MU_CURVE: cat(s, MCURVES[clampi(v, 0, 2)]); return;
+    case MU_SHAPE: cat(s, MSHAPES[clampi(v, 0, 3)]); return;
+    case MU_BITS: put_int(s, v, 0); return;
+    case MU_SRATE: put_f(s, 44100.0f / (float)(v < 1 ? 1 : v), "Hz"); return;
+    case MU_RFREQ:                              /* (TRACK on: a ratio to the note) */
+        if (cur.x[VX_MFX_P3]) { put_f(cat(s, "x"), va_mfx_ring_ratio((int)v), ""); return; }
+        put_f(s, va_mfx_ring_hz((int)v), "Hz");
+        return;
+    case MU_ONOFF: cat(s, v ? "ON" : "OFF"); return;
+    default: put_int(s, v, 0); return;
+    }
+}
 static void fmt(char *s, const prm_t *p, int32_t v)
 {
     uint32_t i = shown_part();
@@ -2014,6 +2160,7 @@ static void fmt(char *s, const prm_t *p, int32_t v)
     case U_MUTE: cat(s, psel >= 4u ? "-" : v ? "MUTED" : "ON"); return;
     case U_NONE: s[0] = 0; return;
     DRUMS(case U_KEYS: if (v > NPARTS) cat(s, "DRUMS"); else put_int(s, v, 0); return;)
+    case U_MFX: mfx_fmt(s, p->field, v); return;
     default: put_int(s, v, 0); return;
     }
 }
@@ -2351,7 +2498,7 @@ static void draw_step_page(void)
 /* PLAY: a splash while VARIA starts (its wordmark, its version, the tables' build as a bar), then the patch: its
  * label and number, its name, its partials as waveform icons (the pairs' link between), the voices and both cores as
  * bars (at most every 200 ms: draw()), the four knobs' values */
-#define VARIA_VERSION "1.0"
+#define VARIA_VERSION "0.2.0"
 static uint32_t t_start;
 static uint32_t played;                         /* VARIA has played since it started (a patch change: no splash) */
 static int splash(void)
@@ -2450,7 +2597,8 @@ static void draw_play(void)
     e = b; while (*e) e++;
     if (sel >= (int32_t)VARIA_N_PRESETS) { e = cat(e, "/"); e = put_int(e, (int32_t)n_user, 0); }   /* "51/64" */
     e = cat(e, "   OCT ");
-    put_int(e, (int32_t)octave_k - 2, 1);
+    e = put_int(e, (int32_t)octave_k - 2, 1);
+    if (mfx_type(&cur)) { e = cat(e, "   "); cat(e, va_mfx_name[mfx_type(&cur)]); }
     /* every row drawn off screen and put on in one go (a knob turned redraws the page: no blank page between) */
     H->cv_begin(240, 68, 0);                    /* the patch's number and octave, its name: rows 24..91 */
     cv_center(0, 6, 240, 0, b, COL_HEAD);
@@ -2536,6 +2684,92 @@ static void draw_matrix(void)
         H->text(k * 60, 170, 60, 0, NM[k], COL_DIM, 1);
         H->text(k * 60, 192, 60, 0, b, k == 1 && m[1 + mx_row] >= VA_MX_X0 ? COL_WARN : 0xFFFFu, 1);
     }
+}
+/* MFX (GLO's last two pages): the head with the legend's row, the type and a picture of what it does, the four
+ * values; each a canvas put on in one go, only their margins filled (a knob turned: no blank frame) */
+static int mfx_page(void) { return sec == SEC_GLO && pg[SEC_GLO] >= GLO_MFX; }
+static float mfx_lfo_y(int t, float u)          /* the picture's LFO: the type's own shape, -1..1 */
+{
+    u -= va_floor(u);
+    float tri = u < 0.5f ? 4.0f * u - 1.0f : 3.0f - 4.0f * u, sn = va_sin(6.2831853f * u);
+    if (t == MFX_PHASER || t == MFX_FLANGER) return tri;
+    if (t == MFX_TREMOLO || t == MFX_AUTOPAN)
+        switch (cur.x[VX_MFX_P3]) {
+        case 1: return tri;
+        case 2: return va_clamp(3.0f * sn, -1.0f, 1.0f);
+        case 3: return 1.0f - 2.0f * u;
+        default: return sn;
+        }
+    return sn;
+}
+static void draw_mfx(const page_t *pgp, const char *title)
+{
+    char b[48], *e;
+    int t = mfx_type(&cur);
+    const int16_t *x = cur.x;
+    uint16_t hc = t ? COL_HEAD : COL_DIM, wc = t ? HB_RGB(80, 200, 255) : HB_RGB(55, 55, 65);
+    H->cv_begin(240, 40, 0);                    /* the head: rows 24..63 */
+    e = cat(b, SECS[sec].name);
+    e = cat(e, "  ");
+    cat(e, title);
+    H->cv_text(4, 2, 0, b, COL_HEAD);
+    H->cv_text(236 - H->text_w(0, "PATCH"), 2, 0, "PATCH", 0xFFFFu);
+    if (state != S_PLAY || ext_busy >= 0) H->cv_text(4, 20, 0, "LOADING", COL_WARN);
+    else cv_center(0, 21, 240, 0, legend(), HB_RGB(235, 200, 110));
+    H->cv_blit(0, HB_TOP);
+    H->cv_begin(CV_W, CV_H, 0);                 /* the type, a picture: 4..235 x 64..159 */
+    cv_center(0, 0, CV_W, 1, t ? va_mfx_name[t] : "MFX OFF", t ? 0xFFFFu : COL_DIM);
+    {
+        const int32_t y0 = 66, A = 26;          /* the picture's middle row, its half height */
+        int32_t py = y0;
+        H->cv_line(0, y0, CV_W - 1, y0, HB_RGB(40, 40, 48));
+        for (int32_t xx = 0; xx < CV_W; xx++) {
+            float u = (float)xx / (float)(CV_W - 1), y;
+            switch (t) {
+            case MFX_DRIVE: {                   /* the curve: in -1..1 (x) to out, at DRIVE, by CURVE */
+                float in = (2.0f * u - 1.0f) * va_exp2((float)x[VX_MFX_P1] * (5.5f / 127.0f)) * 0.5f;
+                y = x[VX_MFX_P4] == 1 ? va_clamp(in, -0.8f, 0.8f) / 0.8f : x[VX_MFX_P4] == 2 ? va_tanh(in + 0.35f) - va_tanh(0.35f)
+                  : va_tanh(in);
+                break;
+            }
+            case MFX_CRUSH: {                   /* a sine, held DOWN frames (of 2 cycles' 232) and rounded to BITS */
+                int32_t hd = x[VX_MFX_P2] > 1 ? x[VX_MFX_P2] / 2 + 1 : 1;
+                float q = va_exp2((float)(x[VX_MFX_P1] - 1));
+                float uh = (float)((xx / hd) * hd) / (float)(CV_W - 1);
+                y = va_floor(va_sin(12.5663706f * uh) * q + 0.5f) / q;
+                break;
+            }
+            case MFX_RINGMOD:                   /* a slow sine times a fast one */
+                y = va_sin(12.5663706f * u) * va_sin(6.2831853f * u * (4.0f + (float)x[VX_MFX_P1] / 8.0f));
+                break;
+            case MFX_THRU: y = 0.0f; break;
+            default: {                          /* the LFO: two cycles, DEPTH high */
+                float d = (float)x[VX_MFX_P2] / 127.0f;
+                y = mfx_lfo_y(t, 2.0f * u) * (0.15f + 0.85f * d);
+            }
+            }
+            int32_t yy = y0 - (int32_t)(y * (float)A);
+            if (xx) H->cv_line(xx - 1, py, xx, yy, wc);
+            py = yy;
+        }
+        (void)hc;
+    }
+    H->cv_blit(4, 64);
+    H->fill(0, 64, 4, 104, 0);                  /* (the margins round it: never drawn on) */
+    H->fill(4 + CV_W, 64, 240 - 4 - CV_W, 104, 0);
+    H->fill(4, 64 + CV_H, CV_W, 104 - CV_H, 0);
+    H->cv_begin(240, 48, 0);                    /* the four values: rows 168..215 */
+    for (int k = 0; k < 4; k++) {
+        const prm_t *q = &pgp->p[k];
+        int32_t lo, hi;
+        if (q->unit == U_NONE || !mfx_range(q->field, &lo, &hi)) continue;
+        const char *nm = q->field == VX_MFX_TYPE ? "TYPE" : mfx_prm(q->field)->name;
+        mfx_fmt(b, q->field, prm_get(q));
+        int dim = q->field != VX_MFX_TYPE && !t;
+        cv_center(k * 60, 2, 60, 0, nm, COL_DIM);
+        cv_center(k * 60, 24, 60, 0, b, dim ? COL_DIM : 0xFFFFu);
+    }
+    H->cv_blit(0, 168);
 }
 /* the SMK-37: the faders' mode, and each fader's place (bright: it edits; dim: not met yet) with the value's mark */
 static void draw_faders(void)
@@ -2858,7 +3092,7 @@ static const char *legend(void)                 /* what the buttons do on this p
     case SEC_ENV: return "ENV: NEXT PAGE";
     case SEC_LFO: return "LFO: STEPS   ALG: LFO 1/2";
     case SEC_STEP: return "PLAY: KEYS   SEQ: SYNC";
-    case SEC_GLO: return "GLO: NEXT PAGE";
+    case SEC_GLO: return pg[SEC_GLO] >= GLO_MFX ? "K1: TYPE   GLO: NEXT PAGE" : "GLO: NEXT   HOLD GLO: MFX";
     case SEC_SAVE: return "SAVE: STORE   HOME: BACK";
     case SEC_ARP: return "ARP: OFF   HOLD ARP: PAGE";
     case SEC_MULTI: return "FX: NEXT > DRUMS";
@@ -2967,57 +3201,60 @@ static void draw(uint32_t full)
             e = put_int(e, (int32_t)pg[sec] + 1, 0);
             e = cat(e, "/");
             put_int(e, SECS[sec].n, 0);
-            /* The FILTER page: its curve computed before anything is cleared (it takes a while), then the head, the
-               curve and the strip drawn back to back, the curve's canvas over its own box: no blank graph or strip
-               while a knob turns. */
-            int fp = filter_page();
-            if (fp) curve_compute();
+            if (mfx_page()) draw_mfx(p, t);
+            else {
+                /* The FILTER page: its curve computed before anything is cleared (it takes a while), then the head, the
+                   curve and the strip drawn back to back, the curve's canvas over its own box: no blank graph or strip
+                   while a knob turns. */
+                int fp = filter_page();
+                if (fp) curve_compute();
 #if VF_FLOW
-            head_keep = fp && state == S_PLAY && ext_busy < 0 && !tables_missing;   /* (draw_flow below covers it) */
+                head_keep = fp && state == S_PLAY && ext_busy < 0 && !tables_missing;   /* (draw_flow below covers it) */
 #endif
-            draw_head(t);
-            head_keep = 0;
-            if (!fp) H->fill(0, 64, 240, 104, 0);
-            else {                              /* (only around the curve's canvas: 4..235 x 64..159) */
-                H->fill(0, 64, 4, 104, 0);
-                H->fill(4 + CV_W, 64, 240 - 4 - CV_W, 104, 0);
-                H->fill(4, 64 + CV_H, CV_W, 104 - CV_H, 0);
-            }
-            if (sec == SEC_MULTI) {
-                for (int k = 0; k < NPARTS; k++) {
-                    char b[40], *e2 = put_int(b, k + 1, 0);
-                    e2 = cat(e2, k == (int)settings.keys ? "* " : "  ");   /* (*: the keys play it) */
-                    patch_label(e2, k ? (ploaded[k] >= 0 ? ploaded[k] : settings.psel[k - 1]) : sel);
-                    while (*e2) e2++;
-                    e2 = cat(e2, " ");
-                    const char *nm = k ? (ploaded[k] >= 0 ? PP[k]->name : "") : cur.name;
-                    for (int i = 0; i < 16 && nm[i]; i++) *e2++ = nm[i];
-                    *e2 = 0;
-                    H->text(6, 70 + k * 22, 200, 0, b, k ? 0xFFFFu : COL_HEAD, 0);
-                    put_int(b, settings.plevel[k], 0);
-                    H->text(200, 70 + k * 22, 36, 0, b, COL_DIM, 2);
+                draw_head(t);
+                head_keep = 0;
+                if (!fp) H->fill(0, 64, 240, 104, 0);
+                else {                              /* (only around the curve's canvas: 4..235 x 64..159) */
+                    H->fill(0, 64, 4, 104, 0);
+                    H->fill(4 + CV_W, 64, 240 - 4 - CV_W, 104, 0);
+                    H->fill(4, 64 + CV_H, CV_W, 104 - CV_H, 0);
                 }
-            } else if (sec == SEC_ARP) draw_arp();
-            else if (p->env) draw_env(p->env);
-            else if (fp) {
+                if (sec == SEC_MULTI) {
+                    for (int k = 0; k < NPARTS; k++) {
+                        char b[40], *e2 = put_int(b, k + 1, 0);
+                        e2 = cat(e2, k == (int)settings.keys ? "* " : "  ");   /* (*: the keys play it) */
+                        patch_label(e2, k ? (ploaded[k] >= 0 ? ploaded[k] : settings.psel[k - 1]) : sel);
+                        while (*e2) e2++;
+                        e2 = cat(e2, " ");
+                        const char *nm = k ? (ploaded[k] >= 0 ? PP[k]->name : "") : cur.name;
+                        for (int i = 0; i < 16 && nm[i]; i++) *e2++ = nm[i];
+                        *e2 = 0;
+                        H->text(6, 70 + k * 22, 200, 0, b, k ? 0xFFFFu : COL_HEAD, 0);
+                        put_int(b, settings.plevel[k], 0);
+                        H->text(200, 70 + k * 22, 36, 0, b, COL_DIM, 2);
+                    }
+                } else if (sec == SEC_ARP) draw_arp();
+                else if (p->env) draw_env(p->env);
+                else if (fp) {
 #if VF_FLOW
-                if (state == S_PLAY && ext_busy < 0 && !tables_missing) draw_flow();   /* (first: the head cleared its row) */
+                    if (state == S_PLAY && ext_busy < 0 && !tables_missing) draw_flow();   /* (first: the head cleared its row) */
 #endif
-                draw_curve();
-            }
-            else if (sec == SEC_SEL) {
-                char b[40], *e2;
-                for (uint32_t i = 0; i < 4u; i++) {
-                    e2 = put_int(b, (int32_t)i + 1, 0);
-                    e2 = cat(e2, " ");
-                    if (!cur.p[i][VP_INCL]) cat(e2, "-");
-                    else { e2 = cat(e2, FORMS[clampi(form_of(cur.p[i]), 0, 10)]); if (muted >> i & 1u) cat(e2, " MUTED"); }
-                    H->text(20, 70 + (int32_t)i * 22, 200, 0, b, i == psel ? 0xFFFFu : COL_DIM, 0);
+                    draw_curve();
                 }
+                else if (sec == SEC_SEL) {
+                    char b[40], *e2;
+                    for (uint32_t i = 0; i < 4u; i++) {
+                        e2 = put_int(b, (int32_t)i + 1, 0);
+                        e2 = cat(e2, " ");
+                        if (!cur.p[i][VP_INCL]) cat(e2, "-");
+                        else { e2 = cat(e2, FORMS[clampi(form_of(cur.p[i]), 0, 10)]); if (muted >> i & 1u) cat(e2, " MUTED"); }
+                        H->text(20, 70 + (int32_t)i * 22, 200, 0, b, i == psel ? 0xFFFFu : COL_DIM, 0);
+                    }
+                }
+                draw_params(p);
             }
-            draw_params(p);
         }
-        if (sec != SEC_PLAY && !filter_page() && state == S_PLAY && ext_busy < 0 && !tables_missing)
+        if (sec != SEC_PLAY && !filter_page() && !mfx_page() && state == S_PLAY && ext_busy < 0 && !tables_missing)
             draw_legend(TRACK(sec == SEC_TRACK ? HB_TOP :) HB_TOP + 20);   /* (the tracker's page starts under it) */
         d_cpu = ~0u;
     }
@@ -3041,6 +3278,7 @@ static void draw(uint32_t full)
         else if (H->ms() - set_quiet > 3000u) set_pending = 0;   /* (silent since: the host has written it) */
     }
     if (arp_held && !arp_long && H->ms() - arp_t0 >= 600u) { arp_long = 1; goto_sec(SEC_ARP); }
+    if (glo_held && !glo_long && H->ms() - glo_t0 >= 600u) { glo_long = 1; pg[SEC_GLO] = GLO_MFX; goto_sec(SEC_GLO); }
     if (edit_held && !edit_long && H->ms() - edit_t0 >= 600u) {   /* EDIT held: MATRIX, or back to EDIT */
         edit_long = 1;
         goto_sec(sec == SEC_MTX ? SEC_EDIT : SEC_MTX);
@@ -3054,6 +3292,7 @@ static void draw(uint32_t full)
             H->log_u32("varia: cost/1000", (uint32_t)(vcost * 1000.0f));
             H->log_u32("varia: load0/1000", (uint32_t)(load0 * 1000.0f));
             H->log_u32("varia: load1/1000", (uint32_t)(load1 * 1000.0f));
+            if (mfx_cost() > 0.0f) H->log_u32("varia: mfx/1000", mfx_ticks * 1000u / BLOCK_TICKS);   /* (core 0's) */
             H->log_u32("varia: by guard", n_guard - d_guard);
             H->log_u32("varia: taken", n_steal - d_steal);
             d_guard = n_guard; d_steal = n_steal; d_sel = (uint32_t)sel;

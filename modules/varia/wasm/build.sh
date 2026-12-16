@@ -18,6 +18,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 FLAGS="--target=wasm32 -O2 -std=c11 -ffp-contract=off -fno-builtin -nostdlib -ffreestanding -Wall"
 $CC $FLAGS -c -o "$TMP/va_engine.o" "$HERE/../engine/va_engine.c"
+$CC $FLAGS -c -o "$TMP/va_mfx.o" "$HERE/../engine/va_mfx.c"
 $CC $FLAGS -c -o "$TMP/varia_wasm.o" "$HERE/varia_wasm.c"
 if [ -n "$WASM_LD" ]; then LD="$WASM_LD"
 elif [ -x "$(dirname "$CC")/wasm-ld" ]; then LD="$(dirname "$CC")/wasm-ld"
@@ -28,5 +29,5 @@ else
   LIB=$(dirname "$(ls ~/.rustup/toolchains/*/lib/libLLVM*.dylib 2>/dev/null | head -1)" 2>/dev/null)
   LD="env DYLD_LIBRARY_PATH=$LIB $RL -flavor wasm"
 fi
-$LD --no-entry --strip-all --initial-memory=8388608 -o "$OUT" "$TMP/va_engine.o" "$TMP/varia_wasm.o"
+$LD --no-entry --strip-all --initial-memory=8388608 -o "$OUT" "$TMP/va_engine.o" "$TMP/va_mfx.o" "$TMP/varia_wasm.o"
 ls -l "$OUT"

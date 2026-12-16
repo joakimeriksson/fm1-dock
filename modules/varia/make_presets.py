@@ -51,12 +51,14 @@ def fenv(depth, a=0, d=400, s=0, r=300):
     return dict(FENV_DEPTH=depth, FENV_T1=a, FENV_T3=d, FENV_L3=s, FENV_T4=r)
 
 
-def patch(name, parts, **common):
+def patch(name, parts, mfx=None, **common):
+    """a VAP3: the common fields, up to four partials, and the MFX (vapatch.mfx_fields; none: off)"""
     c = dict(COMMON, **common)
     vals = [int(c.get(k, 0)) for k in V.COMMON]
     for n in range(4):
         p = dict(PART, **parts[n]) if n < len(parts) and parts[n] else dict(PART)
         vals += [int(p.get(k, 0)) for k in V.PARTIAL]
+    vals += list(mfx) if mfx else [0] * len(V.MFX)
     return V.MAGIC + name.encode()[:16].ljust(16, b" ") + struct.pack(f"<{len(vals)}h", *vals)
 
 
