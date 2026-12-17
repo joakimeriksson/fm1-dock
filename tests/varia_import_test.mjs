@@ -18,10 +18,11 @@ const ok = (c, what) => { console.log(`${c ? "ok  " : "FAIL"} ${what}`); if (!c)
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // ------------------------------------------------------------------ the public set ---
-const vaz = new Uint8Array(readFileSync(join(ROOT, "modules/varia/sets/varia-public-56.vaz")));
+const vaz = new Uint8Array(readFileSync(join(ROOT, "modules/varia/sets/varia-public-64.vaz")));
 const vaps = Z.unpack(vaz);
-ok(vaps.length === 56 && vaps.every((v) => v.length === SIZE), `the public set: ${vaps.length} VAP3 patches`);
-ok(vaps.every((v) => v.subarray(SIZE - 2 * MFX.length).every((b) => b === 0)), "none of them has an MFX (off)");
+ok(vaps.length === 64 && vaps.every((v) => v.length === SIZE), `the public set: ${vaps.length} VAP3 patches`);
+const mfxOf = (v) => new DataView(v.buffer, v.byteOffset).getInt16(SIZE - 2 * MFX.length, true);
+ok(vaps.every((v, i) => (i < 56) === !mfxOf(v)), "1..56 have no MFX, 57..64 one each");
 const py = JSON.parse(execFileSync("python3", [join(ROOT, "modules/varia/tools/vapatch.py"), "mfx-json"]).toString());
 ok(JSON.stringify(py.fields) === JSON.stringify(MFX) && JSON.stringify(py.types) === JSON.stringify(MFX_TYPES),
   "vapatch.js's MFX types equal tools/vapatch.py's");
@@ -53,7 +54,7 @@ function render(vap, note = 60) {
   return peak;
 }
 const peaks = vaps.map((v) => render(v));
-ok(peaks.every((p) => p > 1e-3 && p < 8), `varia.wasm plays all 56 (peaks ${Math.min(...peaks).toFixed(3)} .. ${Math.max(...peaks).toFixed(3)})`);
+ok(peaks.every((p) => p > 1e-3 && p < 8), `varia.wasm plays all ${vaps.length} (peaks ${Math.min(...peaks).toFixed(3)} .. ${Math.max(...peaks).toFixed(3)})`);
 
 // ------------------------------------------------------------------ the MFX ---
 // each type on the set's first patch: its record keeps it (an 'M' trailer), the wasm plays it, and it changes the sound
