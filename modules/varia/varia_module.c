@@ -974,6 +974,11 @@ static void render(int32_t *out, uint32_t n)
 #if VARIA_TRACKER
     if (cut_reset) { cut_reset = 0; for (uint32_t k = 0; k < NPARTS; k++) if (cut_cc[k] != 64u) cut_apply(k, 64); }
     tr_begin();                                 /* the tracker's rows due in this block, each at its place */
+    {   /* a song playing: the synced LFOs and effects follow its tempo (stopped: GLO's again) */
+        static uint32_t t_bpm;
+        uint32_t want = tr_run && tr_song.bpm >= 40u ? tr_song.bpm : (uint32_t)settings.tempo;
+        if (want != t_bpm) { t_bpm = want; va_set_tempo((float)want); }
+    }
     for (uint32_t d = 0, k; d < n; d += k) { tk_off = d; k = tr_step(n - d); }
     tk_off = 0;
 #endif
