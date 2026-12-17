@@ -7,7 +7,7 @@ import { pairPorts, looksOurs } from "../install/ports.js";
 
 const NAME = "VARIA";
 const DOCK = "../modules/varia.dock";
-const SET = "files/varia-public-56.vaz", MFX_SET = "files/varia-mfx-24.vaz";
+const SET = "files/varia-public-64.vaz";
 const SONG_BANKS = [10, 11];                    // (varia_module.c TK_IDX, TK_BANKS: the song's banks)
 const REFUSED = { 1: "it did not understand the request", 3: "it is not a VARIA patch file", 4: "it arrived damaged: try again",
   5: "its banks are full", 6: "it could not be kept in flash", 7: "it arrived cut short: try again" };
@@ -165,7 +165,7 @@ async function install() {
       await reopen();
     }
     bar(1);
-    return `VARIA is ${old ? "updated" : "added"}. Hold HOME on the unit and pick VARIA, then send the 56-patch set.`;
+    return `VARIA is ${old ? "updated" : "added"}. Hold HOME on the unit and pick VARIA, then send the 64-patch set.`;
   });
 }
 
@@ -185,7 +185,7 @@ async function variaPlaying() {
 
 // ---- the public set: the .vaz to the module playing, as modules/varia/send.py (tools/dock.py send)
 
-async function sendSet(file = SET, what = "the 56-patch set") {
+async function sendSet(file = SET, what = "the 64-patch set") {
   await run(`Sending ${what}`, async () => {
     const bytes = await fetchBytes(file);
     if (String.fromCharCode(...bytes.subarray(0, 4)) !== "VAZP") throw new Error("The set file is damaged: reload the page.");
@@ -237,7 +237,6 @@ function init() {
   $("va-port").addEventListener("change", pick);
   $("va-install").addEventListener("click", install);
   $("va-set").addEventListener("click", () => sendSet());
-  $("va-mfxset").addEventListener("click", () => sendSet(MFX_SET, "the MFX set (24 patches, VARIA 0.2)"));
   for (const b of document.querySelectorAll("[data-song]"))
     b.addEventListener("click", async () => {
       try { await loadSong(await fetchBytes(b.dataset.song), b.dataset.title); } catch (e) { say(e.message, "bad"); }

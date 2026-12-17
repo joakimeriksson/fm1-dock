@@ -16,7 +16,7 @@ arpeggiator, sequencer and scale lock reach VARIA's keys). On an older host it s
 
 - **VARIA's page:** [joakimeriksson.github.io/fm1-dock/varia/](https://joakimeriksson.github.io/fm1-dock/varia/)
   installs VARIA, sends the public set and loads the demo songs from the browser, and plays the songs. It serves copies
-  of `sets/varia-public-56.vaz` and `songs/*.hbk`, `*.mid` from `docs/varia/files/` (`songs/build.sh` copies them).
+  of `sets/varia-public-64.vaz` and `songs/*.hbk`, `*.mid` from `docs/varia/files/` (`songs/build.sh` copies them).
 - **From the page:** [the fm1-dock page](https://joakimeriksson.github.io/fm1-dock/): connect the unit, then drop
   `varia.dock` on the console's **Deploy** (or add it from the catalog once it is there).
 - **From a computer:** `uv run --with python-rtmidi tools/dock.py deploy varia.dock` (the unit connected over USB,
@@ -29,7 +29,7 @@ The same `varia.dock` runs on the FM-1 and on the SMK-37 (it asks the host which
 1. Pick VARIA in the host's list (HOME held). It starts on the **PLAY** page with its first patch.
 2. Turn **SELECT** (or PRESETS) for the next patch. KNOB1..4 move cutoff, resonance, attack and release of every
    partial at once.
-3. To get the public set of 56 patches onto the unit: `modules/varia/send.py modules/varia/sets/varia-public-56.vaz`
+3. To get the public set of 64 patches onto the unit: `modules/varia/send.py modules/varia/sets/varia-public-64.vaz`
    (see [Sending patches](#sending-patches)).
 4. To change a patch: EDIT, ENV, LFO, GLO and MATRIX edit it, SAVE keeps it.
 
@@ -122,19 +122,19 @@ The patch picked, the tempo and the MULTI settings are kept when the unit is swi
 `modules/varia/send.py` (in this repository; Python 3 with `python-rtmidi`, it uses `tools/dock.py`) sends patches
 over USB-MIDI to the unit while VARIA plays:
 
-    uv run --with python-rtmidi modules/varia/send.py modules/varia/sets/varia-public-56.vaz   # the public set
+    uv run --with python-rtmidi modules/varia/send.py modules/varia/sets/varia-public-64.vaz   # the public set
     uv run --with python-rtmidi modules/varia/send.py my-patches/      # every .vap in a folder, as one set (up to 64)
     uv run --with python-rtmidi modules/varia/send.py my-patch.vap     # one patch, added after the set
-    modules/varia/send.py modules/varia/sets/varia-public-56.vaz --emu   # in fm1-emu instead (FM1_LIVE: fm1-live)
+    modules/varia/send.py modules/varia/sets/varia-public-64.vaz --emu   # in fm1-emu instead (FM1_LIVE: fm1-live)
 
 A `.vaz` is a set (a pack of patches), a `.vap` one patch. A set replaces every patch in the banks; a single patch is
-added. [sets/varia-public-56.md](sets/varia-public-56.md) lists the public set: 56 patches made for VARIA (basses,
-leads, pads, brass, keys, bells, effects, showcases for the step LFO and the matrix, and 24 made for the songs: acid
-lines, basses, stabs, pads, string machines, a theremin-like lead, wind, sea and space effects; no MFX).
-[sets/varia-mfx-24.md](sets/varia-mfx-24.md) lists the MFX set (`sets/varia-mfx-24.vaz`, `make_mfx_set.py`): 24
-patches made to show the effects (driven acid and basses, phased and ensemble strings, chorused and tremolo keys,
-auto-panned plucks, a gated pad, crushed leads, flanged sweeps, ring-modulated bells). It replaces the public set
-(the songs need that one back); its `.vap` files (`make_mfx_set.py --vap DIR`) can also be added one by one after it.
+added. [sets/varia-public-64.md](sets/varia-public-64.md) lists the public set: 64 patches made for VARIA. 1..56 are
+0.1's set as it was (the same numbers and bytes; no MFX): basses, leads, pads, brass, keys, bells, effects, showcases
+for the step LFO and the matrix, and 24 made for the songs (acid lines, basses, stabs, pads, string machines, a
+theremin-like lead, wind, sea and space effects). 57..64 show the MFX, one each: Driven Acid, Phased Strings, Ensemble
+Strings, Chorus EP, Pan Keys, Gate Pad, Crushed Lead, Ring Bell FX (a VARIA 0.1 plays them dry). `make_mfx_set.py`
+keeps 16 more MFX patches beside those 8 (flanged sweeps, tremolo keys, ring-modulated clangs, lo-fi leads...): it
+builds all 24 as `build/varia/varia-mfx-24.vaz`, and `--vap DIR` each as a `.vap` to add after the set.
 
 **The format.** A `.vap` is VAP3 from 0.2: VAP2's fields, then the MFX's (type and six values; `tools/vapatch.py`).
 VARIA still takes VAP2 and VAP1 files (MFX off). In the banks and a `.vaz` the MFX rides after a patch's record as an
@@ -278,18 +278,26 @@ file (channels 1..4 and 10, on the 16th grid, equal bars one pattern; `--pc`, `-
 
 > **Not the dock page's Presets box.** Its "Restore from a file" replaces **all** of VARIA's banks with the file's:
 > a song file has only the song, so the patch set in banks 1..9 is erased and has to be sent again
-> (`sets/varia-public-56.vaz`, from VARIA's page or `send.py`).
+> (`sets/varia-public-64.vaz`, from VARIA's page or `send.py`).
 
-**The demo songs** (`songs/`, they play the public set's patches: send `sets/varia-public-56.vaz` first):
+**The demo songs** (`songs/`, they play the public set's patches: send `sets/varia-public-64.vaz` first; a set of
+VARIA 0.1's 56 plays the first three only in part, their MFX patches being 57..64):
 
-- **Zero-G Circuit**: big beat, E minor, 136 BPM, 106 s; an acid hook with accents and slides, a Reese-style bass,
-  call-and-response stabs, risers, breaks on the TIGHT kit.
-- **Lift Off**: progressive house, 128 BPM, 94 s; the saws' filter moved by CC 74, drums on the CLUB kit.
-- **Orbital Tides**: ambient, D minor, 72 BPM, 147 s; string machines, a gentle sequence, a theremin-like lead, wind,
-  sea and space effects, program changes swapping the sounds as it moves, a soft pulse on the LOFI kit.
+- **Zero-G Circuit**: big beat, E minor, 136 BPM, 106 s; a driven acid hook (Driven Acid) with accents and slides, a
+  Reese-style bass, call-and-response stabs, risers, breaks on the TIGHT kit.
+- **Lift Off**: progressive house, 128 BPM, 94 s; the saws' filter moved by CC 74, a chorused electric-piano arpeggio
+  (Chorus EP), drums on the CLUB kit.
+- **Orbital Tides**: ambient, D minor, 72 BPM, 147 s; phased and ensemble string machines (Phased Strings, Ensemble
+  Strings), a gentle sequence, a theremin-like lead, wind, sea and space effects, program changes swapping the sounds
+  as it moves, a soft pulse on the LOFI kit.
+- **Phase Shift**: electro, A minor, 120 BPM, 104 s, made to show the effects: a driven acid bass, phased strings, a
+  ring-modulated bell, an auto-panned arpeggio, a tremolo-gated pad, a bit-crushed tune and chorused off-beat chords,
+  on the ELECTRO kit.
 
-All three are this repository's own; `songs/*.mid` are their sources, `songs/build.sh` makes the `.hbk` from them with
-`tools/midi2hbk.py` (a program change in the file becomes one in its row).
+All four are this repository's own; `songs/*.mid` are their sources (`songs/make_phase_shift.py` writes Phase
+Shift's), `songs/build.sh` makes the `.hbk` from them with `tools/midi2hbk.py` (a program change in the file becomes
+one in its row), `songs/render.py` their audio in the emulator (VARIA's page's MP3s). While a song plays, the synced
+LFOs and effects follow its tempo (stopped: GLO's TEMPO again).
 
 The banks are the unit's, nine for every module there together: the public set takes one, a song one or two.
 
@@ -299,8 +307,8 @@ The banks are the unit's, nine for every module there together: the public set t
   many as both cores carry. A 1-partial patch plays 12 (a SuperSAW one too), a 4-partial one about 5, a unison patch
   fewer (its stacks are voices' worth). A chord beyond that steals the oldest notes. The four parts share the same voices and the same budget.
 - **Effects: one a patch, no delay or reverb.** Each part runs its own patch's MFX (all four at once fit: the
-  effects take 1..4 % of core 0 each at 360 MHz). The public set's patches have none: they are made to sound good dry.
-  Delay and reverb are the dock's EFFECT add-ons (OPTIONS > EFFECT), after VARIA, where there is CPU left.
+  effects take 1..4 % of core 0 each at 360 MHz). The public set's 1..56 have none (made to sound good dry), 57..64
+  one each. Delay and reverb are the dock's EFFECT add-ons (OPTIONS > EFFECT), after VARIA, where there is CPU left.
 - **The pages edit part 1 only** (above). Parts 2..4 change patch when nothing of theirs sounds.
 - A patch's EQ plays (a patch sent from a computer may have one); the panel does not edit it.
 
@@ -366,4 +374,4 @@ freestanding (no libc), so the same sources give the same `varia.wasm`.
 The engine (`engine/`), its tables' generator (`tools/gen_public_tables.mjs`) and the patch tools (`tools/vapatch.py`,
 `tools/vapz.py`) came from va-fm1 (`take.py`); the MFX is VARIA's own (`engine/va_mfx.c`, the MFX fields and
 trailer in `tools/vapatch.py` / `tools/vapz.py`, which take.py now leaves alone). `make_presets.py` makes the nine OWN
-patches, `make_public_set.py` the public set, `make_mfx_set.py` the MFX set.
+patches, `make_public_set.py` the public set (57..64 from `make_mfx_set.py`, the MFX patches).

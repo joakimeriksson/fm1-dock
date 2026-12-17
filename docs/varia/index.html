@@ -84,35 +84,44 @@
       something on the page glows dimly, so they are found in the dark.</p></div>
     <div class="feat"><h3>An effect a patch</h3><p>MFX: drive, phaser, chorus, ensemble, flanger, tremolo, auto-pan,
       bit crush or ring modulation, saved with the patch, each part its own, rates synced to the tempo. GLO held opens it.</p></div>
-    <div class="feat"><h3>Patches</h3><p>9 of its own (OWN 1&ndash;9) always there, plus a public set of 56: basses,
-      leads, pads, brass, keys, bells, effects, and the sounds the songs play; and an MFX set of 24 that shows the effects.</p></div>
+    <div class="feat"><h3>Patches</h3><p>9 of its own (OWN 1&ndash;9) always there, plus a public set of 64: basses,
+      leads, pads, brass, keys, bells, effects, the sounds the songs play, and 8 that show the built-in effects.</p></div>
   </div>
 </section>
 
 <section id="listen" aria-labelledby="listen-h">
   <div class="sec-h"><h2 id="listen-h">Listen</h2></div>
-  <p class="sub">Three songs of VARIA's own, played by the tracker on the public set's patches and the drum kit.
-    Rendered in fm1-dock's emulator running the unit's firmware and VARIA, dry, with no effects added.</p>
+  <p class="sub">Four songs of VARIA's own, played by the tracker on the public set's patches and the drum kit.
+    Rendered in fm1-dock's emulator running the unit's firmware and VARIA: the effects are VARIA's own (each patch's
+    MFX), nothing added after.</p>
   <div class="va-songs">
     <article class="box va-song" aria-labelledby="s1-h">
       <h3 id="s1-h">Zero-G Circuit</h3>
-      <p>Big beat in E minor, 136 BPM, 1:46. An acid hook with accents and slides, a detuned bass, call-and-response
-        stabs, risers and breaks on the TIGHT kit.</p>
+      <p>Big beat in E minor, 136 BPM, 1:46. A driven acid hook with accents and slides, a detuned bass,
+        call-and-response stabs, risers and breaks on the TIGHT kit.</p>
       <audio controls preload="metadata" src="audio/zero-g-circuit.mp3"></audio>
       <p class="va-dl"><a href="files/zero-g-circuit.hbk" download>song (.hbk)</a><a href="files/zero-g-circuit.mid" download>MIDI (.mid)</a></p>
     </article>
     <article class="box va-song" aria-labelledby="s2-h">
       <h3 id="s2-h">Lift Off</h3>
-      <p>Progressive house, 128 BPM, 1:34. The saws' filter moves with CC 74; the drums are the CLUB kit.</p>
+      <p>Progressive house, 128 BPM, 1:34. The saws' filter moves with CC 74, a chorused electric-piano arpeggio
+        rides on top; the drums are the CLUB kit.</p>
       <audio controls preload="metadata" src="audio/lift-off.mp3"></audio>
       <p class="va-dl"><a href="files/lift-off.hbk" download>song (.hbk)</a><a href="files/lift-off.mid" download>MIDI (.mid)</a></p>
     </article>
     <article class="box va-song" aria-labelledby="s3-h">
       <h3 id="s3-h">Orbital Tides</h3>
-      <p>Ambient in D minor, 72 BPM, 2:27. String machines, a gentle sequence, a theremin-like lead, wind, sea and space
-        sounds, program changes swapping the sounds, a soft pulse on the LOFI kit.</p>
+      <p>Ambient in D minor, 72 BPM, 2:27. Phased and ensemble string machines, a gentle sequence, a theremin-like lead,
+        wind, sea and space sounds, program changes swapping the sounds, a soft pulse on the LOFI kit.</p>
       <audio controls preload="metadata" src="audio/orbital-tides.mp3"></audio>
       <p class="va-dl"><a href="files/orbital-tides.hbk" download>song (.hbk)</a><a href="files/orbital-tides.mid" download>MIDI (.mid)</a></p>
+    </article>
+    <article class="box va-song" aria-labelledby="s4-h">
+      <h3 id="s4-h">Phase Shift</h3>
+      <p>Electro in A minor, 120 BPM, 1:44, made to show the effects: a driven acid bass, phased strings, a ring-modulated
+        bell, an auto-panned arpeggio, a tremolo-gated pad, a bit-crushed lead and chorused chords, on the ELECTRO kit.</p>
+      <audio controls preload="metadata" src="audio/phase-shift.mp3"></audio>
+      <p class="va-dl"><a href="files/phase-shift.hbk" download>song (.hbk)</a><a href="files/phase-shift.mid" download>MIDI (.mid)</a></p>
     </article>
   </div>
 </section>
@@ -133,12 +142,11 @@
     <div class="box">
       <div class="box-h"><h3>2. Install and send</h3></div>
       <p class="dim">Install puts VARIA into fm1-dock's flash, or updates it; the other synths and the settings stay.
-        A set replaces the patches in VARIA's banks (OWN 1&ndash;9 and the song stay). The MFX set needs VARIA 0.2;
-        the songs play the 56-patch set.</p>
+        The set replaces the patches in VARIA's banks (OWN 1&ndash;9 and the song stay). The songs play it;
+        57&ndash;64 have effects, which need VARIA 0.2.</p>
       <div class="row">
         <button type="button" class="btn" id="va-install" data-needs-dock disabled>Install VARIA</button>
-        <button type="button" class="btn" id="va-set" data-needs-dock disabled>Send the 56-patch set</button>
-        <button type="button" class="btn" id="va-mfxset" data-needs-dock disabled>Send the MFX set (24)</button>
+        <button type="button" class="btn" id="va-set" data-needs-dock disabled>Send the 64-patch set</button>
       </div>
     </div>
     <div class="box">
@@ -149,6 +157,7 @@
         <button type="button" class="btn small" data-needs-dock disabled data-song="files/zero-g-circuit.hbk" data-title="Zero-G Circuit">Zero-G Circuit</button>
         <button type="button" class="btn small" data-needs-dock disabled data-song="files/lift-off.hbk" data-title="Lift Off">Lift Off</button>
         <button type="button" class="btn small" data-needs-dock disabled data-song="files/orbital-tides.hbk" data-title="Orbital Tides">Orbital Tides</button>
+        <button type="button" class="btn small" data-needs-dock disabled data-song="files/phase-shift.hbk" data-title="Phase Shift">Phase Shift</button>
         <label class="btn small disabled" data-needs-dock>Your own .hbk…<input type="file" id="va-hbk-file" accept=".hbk" hidden disabled></label>
       </div>
     </div>
@@ -170,10 +179,10 @@
       <div class="box-h"><h3>The files</h3></div>
       <ul class="va-req">
         <li><a href="../modules/varia.dock" download>varia.dock</a>: the synth, for the dock page's console or <code>tools/dock.py deploy</code></li>
-        <li><a href="files/varia-public-56.vaz" download>varia-public-56.vaz</a>: the 56-patch set (<a href="https://github.com/joakimeriksson/fm1-dock/blob/main/modules/varia/sets/varia-public-56.md">its list</a>)</li>
-        <li><a href="files/varia-mfx-24.vaz" download>varia-mfx-24.vaz</a>: 24 patches made for the effects, VARIA 0.2 (<a href="https://github.com/joakimeriksson/fm1-dock/blob/main/modules/varia/sets/varia-mfx-24.md">its list</a>)</li>
+        <li><a href="files/varia-public-64.vaz" download>varia-public-64.vaz</a>: the 64-patch set (<a href="https://github.com/joakimeriksson/fm1-dock/blob/main/modules/varia/sets/varia-public-64.md">its list</a>)</li>
         <li>The songs: <a href="files/zero-g-circuit.hbk" download>Zero-G Circuit</a>, <a href="files/lift-off.hbk" download>Lift Off</a>,
-          <a href="files/orbital-tides.hbk" download>Orbital Tides</a> (.hbk), and their MIDI files under <a href="#listen">Listen</a></li>
+          <a href="files/orbital-tides.hbk" download>Orbital Tides</a>, <a href="files/phase-shift.hbk" download>Phase Shift</a>
+          (.hbk), and their MIDI files under <a href="#listen">Listen</a></li>
         <li>From a computer instead: <code>modules/varia/send.py</code> sends the set, <code>tools/dock.py bank-put SONG.hbk VARIA</code> a song</li>
       </ul>
     </div>
@@ -227,7 +236,7 @@
         <code>--pc</code> sets up the four parts' patches and the kit, <code>--level</code> the parts' levels:</p>
       <pre class="va-code"><code>python3 tools/midi2hbk.py my-song.mid -o my-song.hbk \
   --module VARIA --layout varia \
-  --pc 26,9,12,37,1 --level 127,120,127,127</code></pre>
+  --pc 26,9,68,37,1 --level 127,120,127,127</code></pre>
       <p class="dim small">The songs' own commands are in <code>modules/varia/songs/build.sh</code>; their MIDI files
         under <a href="#listen">Listen</a> are good starting points.</p>
     </div>
