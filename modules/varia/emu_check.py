@@ -638,7 +638,7 @@ def tracker_flash(wd):
     if not flash.exists() or flash.stat().st_mtime < fw.stat().st_mtime:   # (a flash holds its firmware: made anew
         if flash.exists():                                                 # with every build)
             flash.unlink()
-        subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-56.vaz"),
+        subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-64.vaz"),
                         "--emu", "--no-note", "--flash", str(flash)], check=True, capture_output=True)
     f = Path(wd) / "flash.bin"
     f.write_bytes(flash.read_bytes())
@@ -651,7 +651,7 @@ FX8 = [f"{t}:2" for t in range(0, 8 * 250, 250)]  # FX x8 from PLAY: MULTI x3, D
 def s_tracker(wd):
     """the tracker (modules/lib/tracker.c) playing VARIA: Lift Off (modules/varia/songs/lift-off.hbk) written into the
     banks (a .hbk, as the page's Presets box or dock.py bank-put), FX x8 to the TRACKER page, GLO (the song view), PLAY:
-    its first row sets the parts (program changes: the set's #18 #1 #4 #29, levels 127 120 127 127) and the CLUB kit,
+    its first row sets the parts (program changes: the set's #18 #1 #60 #29, levels 127 120 127 127) and the CLUB kit,
     the parts and the drums sound; REC, a key writes a cell, SAVE: after a restart it is there; a pack sent after keeps
     the song (its banks are not the patches')"""
     ok = True
@@ -675,9 +675,9 @@ def s_tracker(wd):
         return 10 * np.log10(S[fr > 6000].sum() / S.sum() + 1e-12)
     # the drums: none in bars 1..4 (7.5 s at 128 BPM), closed hats from bar 5, the kick and a clap from bar 9 (15 s)
     h0, h1 = hi(a + 1, a + 7), hi(a + 16, a + 22)
-    ok &= check("tracker", sel == 26 and pl[1:] == [9, 12, 37] and list(st[18:22]) == [127, 120, 127, 127]
+    ok &= check("tracker", sel == 26 and pl[1:] == [9, 68, 37] and list(st[18:22]) == [127, 120, 127, 127]
                 and kit[145] == 30 and lv > -35 and h1 > h0 + 10,
-                f"Lift Off from its .hbk: part 1 patch {sel - 8} (#18), parts 2-4 {[p - 8 for p in pl[1:]]} (#1 #4 #29), "
+                f"Lift Off from its .hbk: part 1 patch {sel - 8} (#18), parts 2-4 {[p - 8 for p in pl[1:]]} (#1 #60 #29), "
                 f"levels {list(st[18:22])}, kit CHARACTER {kit[145]} (CLUB 30); {lv:.1f} dB; above 6 kHz {h0:.1f} dB "
                 f"without drums, {h1:.1f} with (bars 9..12)")
     led = list(ram(wd, "led_lv", 14))           # the buttons' lights: 1 lit, 2 the glow (FX 2, GLO 7, HOME 8, PLAY 12, REC 13)
@@ -694,7 +694,7 @@ def s_tracker(wd):
     c = syms("tr_song", 210)
     ok &= check("tracker", c[200] == 60 and c[:4] == b"VRT1",
                 f"REC, key C4 into the first cell, SAVE; after a restart it holds {c[200]} (60)")
-    subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-56.vaz"),
+    subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-64.vaz"),
                     "--emu", "--no-note", "--flash", str(f)], check=True, capture_output=True)
     run([], 4000, wd, f)
     c2 = syms("tr_song", 210)
@@ -724,7 +724,7 @@ def s_song_stop(wd):
     key = rms_db(x, (tp + 11100) / 1000, (tp + 11900) / 1000)
     led = list(ram(wd, "led_lv", 14))
     return check("songstop", led[12] == 1 and led[2] == 2 and led[13] == 0 and sel == 3 and psel == [5, 0, 0] and list(st[18:22]) == [127] * 4 and kit[145] == 16
-                 and sec == 0 and len(vz_after) == 1 and played > -40 and key > -45,
+                 and sec == 0 and len(vz_after) == 1 and played > -50 and key > -45,   # (played: its first bars, one part)
                  f"the song played ({played:.0f} dB), stopped: parts 2-4 back to {psel} ([5, 0, 0]), levels {list(st[18:22])}, "
                  f"kit CHARACTER {kit[145]} (16); FX, HOME: page {sec} (PLAY); SELECT +1: patch {sel + 1} (OWN 4, "
                  f"{len(vz_after)} load), a key {key:.0f} dB; PLAY page lights: PLAY {led[12]}, FX {led[2]}, REC {led[13]}")
@@ -838,8 +838,13 @@ def s_mfx_old(wd):
     cases.append(("4 parts", k, 8000))
     flashes = {}
     for fw, tag in ((str(base.relative_to(ROOT)), "base"), ("build/fm1-dock.fwsc", "new")):
-        flashes[tag] = mfx_flash(wd, ROOT / "modules/varia/sets/varia-public-56.vaz", fw, tag)
-    exact, msg, ok = 0, [], True
+        flashes[tag] = mfx_flash(wd, ROOT / "modules/varia/sets/varia-public-64.vaz", fw, tag)
+    old = subprocess.run(["git", "-C", str(ROOT), "show", "be8a324:modules/varia/sets/varia-public-56.vaz"],
+                         capture_output=True).stdout      # (VARIA 0.1's public set, from the history)
+    new = (ROOT / "modules/varia/sets/varia-public-64.vaz").read_bytes()
+    ok = check("mfxold", len(old) > 4 and new[:len(old)] == old,
+               f"the public set's first 56 records are VARIA 0.1's, byte for byte ({len(old)} of {len(new)} bytes)")
+    exact, msg = 0, []
     for name, keys, ms in cases:
         xs = []
         for fw, tag in ((str(base.relative_to(ROOT)), "base"), ("build/fm1-dock.fwsc", "new")):
