@@ -48,9 +48,12 @@
 #endif
 #define TR_OFF 0xFFu                            /* a cell's n[0]: OFF (0: nothing, the note before goes on) */
 #define TR_PC 128u                              /* an FX's CC number: a program change (its value the program) */
+#define TR_RPT 129u                             /* an FX's CC number: a repeat: the track's notes struck again every
+                                                 * value clocks (6 a row: 3 32nds, 2 triplets, 4 16th triplets), while
+                                                 * they last; 0 stops it */
 
 typedef struct { uint8_t n[TR_NOTES], vel; uint8_t fx[TR_FX][2]; } tr_cell_t;   /* fx[k]: 0 none, 1..127 that CC,
-                                                 * TR_PC a program change; and its value */
+                                                 * TR_PC a program change, TR_RPT a repeat; and its value */
 typedef struct {
     uint32_t magic;
     uint8_t bpm, n_order, w_part, n_words;      /* w_part: the part (track) the words are for, 0xFF none */
