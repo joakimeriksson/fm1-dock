@@ -38,10 +38,12 @@ static uint32_t Y0, LINES, mask = (1u << TR_TRACKS) - 1u, rf;
 enum { REQ_NONE, REQ_PAT, REQ_SONG, REQ_STOP };
 static volatile uint8_t t_req, t_pat, t_row, t_opos, t_song, t_next = 0xFF;
 volatile uint8_t tr_run;
-static volatile uint8_t t_lp = 0xFF, t_lr;      /* the row played last (its pattern), for the page */
+static volatile uint8_t t_lp = 0xFF, t_lr, t_lo;   /* the row played last (its pattern, its place), for the page */
 static uint32_t acc, step;
 static uint8_t clk_age = 0xFF, clk_tick;        /* blocks since the last F8; F8s since the last row (theirs or ours) */
 static uint8_t snd[TR_TRACKS][TR_NOTES];        /* what each track plays now */
+static uint8_t svel[TR_TRACKS], rpt[TR_TRACKS], rpt_n[TR_TRACKS], fresh[TR_TRACKS];   /* its velocity; its repeat:
+                                                 * every rpt clocks (0: none), the clocks since; struck on this clock */
 #define OQ 64u                                  /* to MIDI out, from the interrupt to the main loop */
 static struct { uint8_t st, d1, d2; } oq[OQ];
 static volatile uint32_t oq_w, oq_r;
@@ -79,6 +81,8 @@ static void row_fire(void)
             if (fc == TR_PC) {
                 CB->fx(tr, TR_PC, fv);
                 out_put(0xC0u | CH[tr], fv, 0);
+            } else if (fc == TR_RPT) {
+                rpt[tr] = (uint8_t)fv; rpt_n[tr] = 0; fresh[tr] = 1;   /* (from this row: the notes held, or the row's) */
             } else if (fc && fc < 128u) {
                 CB->fx(tr, fc, fv);
                 out_put(0xB0u | CH[tr], fc, fv);
@@ -86,13 +90,18 @@ static void row_fire(void)
         }
         if (c->n[0]) {
             t_off(tr);
+            for (k = 0; k < TR_FX && c->fx[k][0] != TR_RPT; k++) ;
+            if (k == TR_FX || c->n[0] == TR_OFF) rpt[tr] = 0;   /* (a new note ends a repeat, unless it has its own) */
+            rpt_n[tr] = 0; fresh[tr] = 1;
+            svel[tr] = c->vel ? c->vel : 100u;
             if (c->n[0] != TR_OFF)
                 for (i = 0; i < TR_NOTES; i++)
-                    if (c->n[i] && c->n[i] < 128u) { snd[tr][i] = c->n[i]; t_note(tr, c->n[i], c->vel ? c->vel : 100u); }
+                    if (c->n[i] && c->n[i] < 128u) { snd[tr][i] = c->n[i]; t_note(tr, c->n[i], svel[tr]); }
         }
     }
     t_lp = t_pat;
     t_lr = t_row;
+    t_lo = t_opos;
     if (++t_row >= S.len[t_pat]) {             /* the pattern's end: the next */
         t_row = 0;
         if (t_song) {
@@ -104,9 +113,24 @@ static void row_fire(void)
         t_next = 0xFF;
     }
 }
+/* a clock: the row on every sixth, then the repeats due (a note struck on this clock is not struck again) */
+static void t_clock(void)
+{
+    uint32_t tr, i;
+    if (++clk_tick >= 6u) { clk_tick = 0; row_fire(); }
+    for (tr = 0; tr < TR_TRACKS; tr++) {
+        if (fresh[tr]) { fresh[tr] = 0; continue; }
+        if (!rpt[tr] || !(mask >> tr & 1u) || ++rpt_n[tr] < rpt[tr]) continue;
+        rpt_n[tr] = 0;
+        for (i = 0; i < TR_NOTES; i++)
+            if (snd[tr][i]) { t_note(tr, snd[tr][i], 0); t_note(tr, snd[tr][i], svel[tr]); }
+    }
+}
 static void t_start(uint32_t song, uint32_t pat)
 {
+    uint32_t tr;
     t_all_off();
+    for (tr = 0; tr < TR_TRACKS; tr++) rpt[tr] = 0;
     t_song = (uint8_t)song;
     t_opos = 0;
     t_pat = (uint8_t)(song ? S.order[0] : pat);
@@ -128,7 +152,7 @@ void tr_rt(uint32_t st)
 {
     if (st == 0xF8u) {
         clk_age = 0;
-        if (tr_run && ++clk_tick >= 6u) { clk_tick = 0; row_fire(); }
+        if (tr_run) t_clock();
     } else if (st == 0xFAu) {
         t_start(t_song, t_pat);
     } else if (st == 0xFBu) {
@@ -158,7 +182,7 @@ uint32_t tr_step(uint32_t k)
         if (acc >= CLK_UNIT) {
             acc -= CLK_UNIT;
             if (CB->tick) CB->tick();
-            if (++clk_tick >= 6u) { clk_tick = 0; row_fire(); }
+            t_clock();
         }
         f = (CLK_UNIT - acc + step - 1u) / step;   /* frames to the next clock, on the 32-frame grid */
         f = (f + 31u) & ~31u;
@@ -235,8 +259,9 @@ void tr_ui(uint32_t ev, int32_t arg)
                     if (c->n[i]) c->n[i] = (uint8_t)clampi((int32_t)c->n[i] + arg, 1, 127);
             break;
         case HB_ENC_KNOB2: c->vel = (uint8_t)clampi((int32_t)(c->vel ? c->vel : 100u) + arg, 1, 127); break;
-        case HB_ENC_KNOB3:                      /* none, CC 1..127; left from none: PC, a program change */
-            if (fx[0] == TR_PC) fx[0] = arg > 0 ? 0u : 127u;
+        case HB_ENC_KNOB3:                      /* none, CC 1..127; left from none: PC, a program change; then RPT */
+            if (fx[0] == TR_RPT) fx[0] = arg > 0 ? (uint8_t)TR_PC : 127u;
+            else if (fx[0] == TR_PC) fx[0] = arg > 0 ? 0u : (uint8_t)TR_RPT;
             else if (!fx[0] && arg < 0) fx[0] = (uint8_t)TR_PC;
             else fx[0] = (uint8_t)clampi((int32_t)fx[0] + arg, 0, 127);
             break;
@@ -425,6 +450,12 @@ void tr_draw(uint32_t full)
         full = 1;
     }
     if (say_t && now - say_t > 1500u) { say_t = 0; say = 0; }
+    if (tr_run && t_song && !editing && t_lp < TR_PATS) {  /* a song playing: the page follows it (its place, its pattern, its row) */
+        o_pos = t_lo;
+        e_pat = t_lp;
+        e_row = t_lr;
+        c = &S.c[e_pat][e_row][e_tr];
+    }
     h = mix(mix(mix(mix(mix(mix(2166136261u, e_pat), S.bpm), tr_run), editing), song_view), say ? 1u + (uint32_t)say[0] : 0u);
     if (full || h != top_key) {
         top_key = h;
@@ -467,6 +498,7 @@ void tr_draw(uint32_t full)
             o = num(o, c->vel ? c->vel : 100u, 1);
             if (TR_FX > 1u) { o = put(o, "  F"); o = num(o, e_fx + 1u, 1); }
             if (fx[0] == TR_PC) { o = put(o, "  PC "); num(o, fx[1], 1); }
+            else if (fx[0] == TR_RPT) { o = put(o, "  RPT "); num(o, fx[1], 1); }
             else if (fx[0]) { o = put(o, "  CC"); o = num(o, fx[0], 1); o = put(o, "="); num(o, fx[1], 1); }
         } else {
             put(o, "PLAY: the song from the top");

@@ -4,8 +4,13 @@
     modules/varia/emu_check.py [NAME ...]        (build/fm1-dock.fwsc with VARIA: ./build.sh --modules varia --only)
 Scenarios: cutoff (EDIT's filter page on a held note), mute (SEL), form (a new waveform while the note plays
 on), tempo (GLO's tempo: the step pattern's length), mono (GLO: mono + portamento), save (SAVE, then a
-restart from the same flash: the patch comes back). Ids: buttons SEL 3, ENV 4, LFO 5, EDIT 6, GLO 7, SAVE 9,
+restart from the same flash: the patch comes back); the MFX: mfxold (patches without one play as before, sample for
+sample, against build/fm1-dock-base.fwsc), mfxtypes (each type changes the sound; four parts with four at once),
+mfxpage (GLO held: the MFX page, a type picked on a held note, no blank frame while knobs turn, SAVE keeps it; the
+SMK-37's fader edits it). Ids: buttons SEL 3, ENV 4, LFO 5, EDIT 6, GLO 7, SAVE 9,
 PLAY 12; encoders e0 SELECT, e1 ALGORITHM, e2..e5 KNOB1..4, e6 PRESETS; key k is 14 + k."""
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +20,8 @@ import numpy as np
 from scipy.io import wavfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "modules/varia"))
+sys.path.insert(0, str(ROOT / "modules/varia/tools"))
 PICK = ["600:8", "2300:8^", "2700:e0:1", "3000:12", "3100:12^"]
 SR = 44100
 
@@ -631,7 +638,7 @@ def tracker_flash(wd):
     if not flash.exists() or flash.stat().st_mtime < fw.stat().st_mtime:   # (a flash holds its firmware: made anew
         if flash.exists():                                                 # with every build)
             flash.unlink()
-        subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-56.vaz"),
+        subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-64.vaz"),
                         "--emu", "--no-note", "--flash", str(flash)], check=True, capture_output=True)
     f = Path(wd) / "flash.bin"
     f.write_bytes(flash.read_bytes())
@@ -644,7 +651,7 @@ FX8 = [f"{t}:2" for t in range(0, 8 * 250, 250)]  # FX x8 from PLAY: MULTI x3, D
 def s_tracker(wd):
     """the tracker (modules/lib/tracker.c) playing VARIA: Lift Off (modules/varia/songs/lift-off.hbk) written into the
     banks (a .hbk, as the page's Presets box or dock.py bank-put), FX x8 to the TRACKER page, GLO (the song view), PLAY:
-    its first row sets the parts (program changes: the set's #18 #1 #4 #29, levels 127 120 127 127) and the CLUB kit,
+    its first row sets the parts (program changes: the set's #18 #1 #60 #29, levels 127 120 127 127) and the CLUB kit,
     the parts and the drums sound; REC, a key writes a cell, SAVE: after a restart it is there; a pack sent after keeps
     the song (its banks are not the patches')"""
     ok = True
@@ -668,9 +675,9 @@ def s_tracker(wd):
         return 10 * np.log10(S[fr > 6000].sum() / S.sum() + 1e-12)
     # the drums: none in bars 1..4 (7.5 s at 128 BPM), closed hats from bar 5, the kick and a clap from bar 9 (15 s)
     h0, h1 = hi(a + 1, a + 7), hi(a + 16, a + 22)
-    ok &= check("tracker", sel == 26 and pl[1:] == [9, 12, 37] and list(st[18:22]) == [127, 120, 127, 127]
+    ok &= check("tracker", sel == 26 and pl[1:] == [9, 68, 37] and list(st[18:22]) == [127, 120, 127, 127]
                 and kit[145] == 30 and lv > -35 and h1 > h0 + 10,
-                f"Lift Off from its .hbk: part 1 patch {sel - 8} (#18), parts 2-4 {[p - 8 for p in pl[1:]]} (#1 #4 #29), "
+                f"Lift Off from its .hbk: part 1 patch {sel - 8} (#18), parts 2-4 {[p - 8 for p in pl[1:]]} (#1 #60 #29), "
                 f"levels {list(st[18:22])}, kit CHARACTER {kit[145]} (CLUB 30); {lv:.1f} dB; above 6 kHz {h0:.1f} dB "
                 f"without drums, {h1:.1f} with (bars 9..12)")
     led = list(ram(wd, "led_lv", 14))           # the buttons' lights: 1 lit, 2 the glow (FX 2, GLO 7, HOME 8, PLAY 12, REC 13)
@@ -687,7 +694,7 @@ def s_tracker(wd):
     c = syms("tr_song", 210)
     ok &= check("tracker", c[200] == 60 and c[:4] == b"VRT1",
                 f"REC, key C4 into the first cell, SAVE; after a restart it holds {c[200]} (60)")
-    subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-56.vaz"),
+    subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(ROOT / "modules/varia/sets/varia-public-64.vaz"),
                     "--emu", "--no-note", "--flash", str(f)], check=True, capture_output=True)
     run([], 4000, wd, f)
     c2 = syms("tr_song", 210)
@@ -717,7 +724,7 @@ def s_song_stop(wd):
     key = rms_db(x, (tp + 11100) / 1000, (tp + 11900) / 1000)
     led = list(ram(wd, "led_lv", 14))
     return check("songstop", led[12] == 1 and led[2] == 2 and led[13] == 0 and sel == 3 and psel == [5, 0, 0] and list(st[18:22]) == [127] * 4 and kit[145] == 16
-                 and sec == 0 and len(vz_after) == 1 and played > -40 and key > -45,
+                 and sec == 0 and len(vz_after) == 1 and played > -50 and key > -45,   # (played: its first bars, one part)
                  f"the song played ({played:.0f} dB), stopped: parts 2-4 back to {psel} ([5, 0, 0]), levels {list(st[18:22])}, "
                  f"kit CHARACTER {kit[145]} (16); FX, HOME: page {sec} (PLAY); SELECT +1: patch {sel + 1} (OWN 4, "
                  f"{len(vz_after)} load), a key {key:.0f} dB; PLAY page lights: PLAY {led[12]}, FX {led[2]}, REC {led[13]}")
@@ -763,12 +770,220 @@ def s_mono_multi(wd):
     return ok
 
 
+# ---- the MFX ----------------------------------------------------------------------------------------------------
+def mfx_vaps(d):
+    """made-up patches (a saw through the ladder, no tone of anyone's): THRU, then each MFX type with its defaults"""
+    import make_presets as M
+    d.mkdir(parents=True, exist_ok=True)
+    for f in d.glob("*.vap"):
+        f.unlink()
+    base = [{**M.osc("SAW"), **M.vcf("VCF1", 800, 100), **M.amp(0, 500, 1023, 300)}]
+    for i, (t, _) in enumerate(M.V.MFX_TYPES):
+        (d / f"{i:02d}.vap").write_bytes(M.patch(f"MFX {t}", base, mfx=M.V.mfx_fields(t) if i else None, LEVEL=100))
+    return len(M.V.MFX_TYPES)
+
+
+def mfx_flash(wd, src, fw="build/fm1-dock.fwsc", tag=""):
+    """a fresh flash with these patches (a folder or a .vaz) in the banks, for the build fw"""
+    flash = Path(wd) / f"set{tag}.bin"
+    if flash.exists():
+        flash.unlink()
+    subprocess.run([sys.executable, str(ROOT / "modules/varia/send.py"), str(src), "--emu", "--no-note", "--flash", str(flash),
+                    "--fwsc", str(ROOT / fw)], check=True, capture_output=True)
+    return flash
+
+
+def stereo(wd):
+    sr, d = wavfile.read(Path(wd) / "audio.wav")
+    return d.astype(np.float64) / 32768
+
+
+def seg_stats(x, a, b):
+    s = x[int(a * SR):int(b * SR)]
+    m = s.mean(axis=1)
+    hop = 441
+    env = np.array([np.sqrt(np.mean(m[i:i + hop] ** 2)) for i in range(0, len(m) - hop, hop)])
+    pan = np.array([np.sqrt(np.mean(s[i:i + hop, 0] ** 2)) - np.sqrt(np.mean(s[i:i + hop, 1] ** 2))
+                    for i in range(0, len(s) - hop, hop)])
+    S = np.abs(np.fft.rfft(m * np.hanning(len(m))))
+    f = np.fft.rfftfreq(len(m), 1 / SR)
+    return dict(db=10 * np.log10(np.mean(s ** 2) + 1e-12), corr=float(np.corrcoef(s[:, 0], s[:, 1])[0, 1]),
+                cen=float((S * f).sum() / S.sum()), mod=float(env.std() / (env.mean() + 1e-12)), pan=float(pan.std()),
+                peak=float(np.abs(s).max()))
+
+
+def s_mfx_old(wd):
+    """a patch without an MFX plays as before the MFX, sample for sample: the public set in the banks of this build
+    and of the build before (build/fm1-dock-base.fwsc: VARIA 0.1's), the same keys, a run each (a program change to
+    OWN 6 and the set's #3 #11 #15 #25, a chord or a line; then the four parts at once), the audio compared. (In one
+    run the program changes would land a block apart in the two builds, their main loops' timing being another's, and a
+    release still sounding then fades at another sample: a run each keeps to what the patch plays.) A patch whose
+    sound draws on the engine's shared random stream (analog feel, random pitch or pan) may differ by a few LSB from its
+    first note, the two builds' main loops and render interleaving their draws differently (each build alone is
+    deterministic): that one passes level-identical, within 0.1 dB)"""
+    base = ROOT / "build/fm1-dock-base.fwsc"
+    if not base.exists():
+        print("skip  mfxold  no build/fm1-dock-base.fwsc (VARIA 0.1: ./build.sh --modules varia --only at be8a324)")
+        return True
+    cases = []
+    for pc, notes in ((5, [60, 64, 67]), (11, [45, 57, 45, 52]), (19, [48, 55, 60, 64]), (23, [48, 55, 60, 64]),
+                      (33, [60, 64, 67, 72])):
+        k = list(PICK) + [f"3500:mc0{pc:02x}"]
+        for j, n in enumerate(notes):
+            k += [f"{5000 + 150 * j}:m90{n:02x}64", f"{5000 + 150 * j + 1200}:m80{n:02x}00"]
+        cases.append((f"#{pc - 8 if pc > 8 else 'OWN ' + str(pc + 1)}", k, 8000))
+    k = list(PICK) + ["3500:mc103", "3500:mc212", "3500:mc31a"]   # parts 2..4: #4 #11 #19 (part 1: OWN 1)
+    for ch, n in enumerate((48, 60, 64, 67)):
+        k += [f"5000:m9{ch}{n:02x}64", f"6500:m8{ch}{n:02x}00"]
+    cases.append(("4 parts", k, 8000))
+    flashes = {}
+    for fw, tag in ((str(base.relative_to(ROOT)), "base"), ("build/fm1-dock.fwsc", "new")):
+        flashes[tag] = mfx_flash(wd, ROOT / "modules/varia/sets/varia-public-64.vaz", fw, tag)
+    old = subprocess.run(["git", "-C", str(ROOT), "show", "be8a324:modules/varia/sets/varia-public-56.vaz"],
+                         capture_output=True).stdout      # (VARIA 0.1's public set, from the history)
+    new = (ROOT / "modules/varia/sets/varia-public-64.vaz").read_bytes()
+    ok = check("mfxold", len(old) > 4 and new[:len(old)] == old,
+               f"the public set's first 56 records are VARIA 0.1's, byte for byte ({len(old)} of {len(new)} bytes)")
+    exact, msg = 0, []
+    for name, keys, ms in cases:
+        xs = []
+        for fw, tag in ((str(base.relative_to(ROOT)), "base"), ("build/fm1-dock.fwsc", "new")):
+            f = Path(wd) / "flash.bin"
+            f.write_bytes(flashes[tag].read_bytes())
+            run(keys, ms, wd, f, fwsc=fw)
+            xs.append(stereo(wd))
+        a, b = xs
+        n = min(len(a), len(b))
+        d = np.abs(a[:n] - b[:n]).max() * 32768
+        lv = rms_db(a.mean(axis=1), 4.9, 7.5)
+        dl = abs(lv - rms_db(b.mean(axis=1), 4.9, 7.5))
+        exact += d == 0
+        ok &= lv > -60 and (d == 0 or dl < 0.1)
+        msg.append(f"{name} {'=' if d == 0 else f'{d:.0f} LSB, {dl:.2f} dB'}")
+    return check("mfxold", ok, f"VARIA 0.1 against this build, the public set: {exact} of {len(cases)} sample for sample "
+                 f"({', '.join(msg)})")
+
+
+def s_mfx_types(wd):
+    """each MFX type changes the sound of the same saw chord (made-up patches: THRU, then each type with its defaults,
+    picked by program change): its level, brightness, stereo, wobble or panning moves against THRU; nothing clips or
+    goes silent; then four parts at once, each with another effect: all sound, no overrun"""
+    d = Path(wd) / "types"
+    nt = mfx_vaps(d)
+    f = Path(wd) / "flash.bin"
+    f.write_bytes(mfx_flash(wd, d).read_bytes())
+    keys, t, seg = list(PICK), 3500, []
+    for i in range(nt):
+        keys.append(f"{t}:mc0{9 + i:02x}")
+        t += 500
+        keys += [f"{t}:m90{n:02x}64" for n in (48, 52, 55)] + [f"{t + 1800}:m80{n:02x}00" for n in (48, 52, 55)]
+        seg.append((t + 300) / 1000)
+        t += 2400
+    keys += [f"{t}:mc0{9 + 2:02x}", f"{t}:mc1{9 + 3:02x}", f"{t}:mc2{9 + 5:02x}", f"{t}:mc3{9 + 4:02x}"]
+    t4 = t + 1500
+    keys += [f"{t4}:m9{ch}{n:02x}64" for ch in range(4) for n in (48 + 7 * ch, 52 + 7 * ch)]
+    keys += [f"{t4 + 2000}:m8{ch}{n:02x}00" for ch in range(4) for n in (48 + 7 * ch, 52 + 7 * ch)]
+    _, log = run(keys, t4 + 3000, wd, f)
+    x = stereo(wd)
+    st = [seg_stats(x, a, a + 1.4) for a in seg]
+    th, ok, msg = st[0], True, []
+    import make_presets as M
+    for i in range(1, nt):
+        s = st[i]
+        moved = {"level": abs(s["db"] - th["db"]) > 1.0, "tone": abs(s["cen"] / th["cen"] - 1) > 0.08,
+                 "stereo": th["corr"] - s["corr"] > 0.1, "wobble": s["mod"] > th["mod"] * 1.5 + 0.02,
+                 "pan": s["pan"] > th["pan"] + 0.01}
+        good = any(moved.values()) and s["peak"] < 0.99 and s["db"] > th["db"] - 10
+        ok &= good
+        msg.append(f"{M.V.MFX_TYPES[i][0]} {'+'.join(k for k, v in moved.items() if v) or 'NOTHING'}")
+    ok = check("mfxtypes", ok, "; ".join(msg))
+    four = seg_stats(x, t4 / 1000 + 0.4, t4 / 1000 + 1.8)
+    over = int(re.search(r"(\d+) overruns", log).group(1))
+    v = ram(wd, "voices_pub")[0]
+    return check("mfxtypes", ok and four["db"] > -40 and over == 0 and four["peak"] < 0.99,
+                 f"four parts at once (PHASER, CHORUS, FLANGER, ENSEMBLE): {four['db']:.1f} dB, peak {four['peak']:.2f}, "
+                 f"{v} voices at the end, {over} overruns") and ok
+
+
+LCD = (370, 42)                                 # fm1-live's panel: the screen's pixel (x, y) at LCD + 2 (x, y)
+
+
+def frames_blank(fdir, t0, t1, step):
+    """the film's frames from t0 to t1 ms: how many show the MFX page's head (rows 24..63), its picture (64..159) or its
+    four values (168..215) blank, of how many"""
+    from PIL import Image
+    bad, n = 0, 0
+    for k in range(t0 // step, t1 // step):
+        f = Path(fdir) / f"{k:06d}.ppm"
+        if not f.exists():
+            continue
+        a = np.asarray(Image.open(f).convert("L"))
+        n += 1
+        for y0, y1 in ((24, 64), (64, 160), (168, 216)):
+            box = a[LCD[1] + 2 * y0:LCD[1] + 2 * y1, LCD[0]:LCD[0] + 480]
+            if (box > 40).sum() < 20:
+                bad += 1
+                break
+    return bad, n
+
+
+def s_mfx_page(wd):
+    """GLO held 0.6 s: the MFX page; on a held note KNOB1 +3 (CHORUS): the sound goes wide; KNOB2 and KNOB3 turned 20
+    times while the screen is filmed every 5 ms: no frame with the page's head, picture or values blank; SAVE, SAVE
+    (a new patch): after a restart it plays with its chorus. Then the SMK-37: GLOBE held, fader 1 (PAGE) up from the
+    bottom: the type follows it"""
+    ok = True
+    import shutil
+    flash = Path(wd) / "flash.bin"
+    if flash.exists():
+        flash.unlink()
+    turns = [f"{6000 + 60 * k}:e{3 + k % 2}:{1 if k < 10 else -1}" for k in range(20)]
+    keys = PICK + ["4000:m903064", "4400:7", "5100:7^", "5500:e2:3"] + turns + ["8000:m803000", "8500:9", "9000:9"]
+    fdir = Path(wd) / "film"
+    shutil.rmtree(fdir, ignore_errors=True)
+    os.environ["FM1_BENCH_FRAMES"] = f"{fdir},5"
+    try:
+        run(keys, 12000, wd, flash)
+    finally:
+        del os.environ["FM1_BENCH_FRAMES"]
+    x = stereo(wd)
+    a, b = seg_stats(x, 4.5, 5.3), seg_stats(x, 6.0, 7.5)
+    log = (Path(wd) / "log.txt").read_text()
+    pg_glo = int.from_bytes(ram(wd, "pg", 4 * 7)[24:28], "little")
+    cur = ram(wd, "cur", 1552)
+    typ = int.from_bytes(cur[1536:1538], "little")
+    bad, n = frames_blank(fdir, 5600, 7400, 5)
+    shutil.copy(Path(wd) / "panel.png", Path(wd) / "mfx-page.png")
+    ok &= check("mfxpage", pg_glo == 4 and typ == 3 and a["corr"] > 0.99 and b["corr"] < 0.9,
+                f"GLO held: GLO's page {pg_glo + 1} (5: MFX), type {typ} (3: CHORUS); "
+                f"left / right correlation {a['corr']:.2f} -> {b['corr']:.2f} (screen: {wd}/mfx-page.png)")
+    ok &= check("mfxpage", n > 300 and bad == 0, f"{n} frames filmed while KNOB2 / KNOB3 turned 20 times: {bad} with a blank part")
+    x2, _ = run(["4000:m903064", "5500:m803000"], 6500, wd, flash)
+    s2 = seg_stats(stereo(wd), 4.3, 5.4)
+    typ2 = int.from_bytes(ram(wd, "cur", 1552)[1536:1538], "little")
+    ok &= check("mfxpage", "varia: saved" in log and typ2 == 3 and s2["corr"] < 0.9,
+                f"saved; after a restart the patch plays with its MFX (type {typ2}, correlation {s2['corr']:.2f})")
+    smk = SPICK + ["3400:globe", "4200:globe^", "4600:a16:300", "4900:a16:0", "5200:a16:600"]   # (soft takeover: down
+    # across the type's 0, then up)
+    run(smk, 6000, wd, fwsc=SMK)
+    cur = ram(wd, "cur", 1552)
+    typ3 = int.from_bytes(cur[1536:1538], "little")
+    sec = ram(wd, "sec")[0]
+    shutil.copy(Path(wd) / "panel.png", Path(wd) / "mfx-smk.png")
+    pg3 = int.from_bytes(ram(wd, "pg", 4 * 7)[24:28], "little")
+    ok &= check("mfxpage", sec == 6 and pg3 == 4 and 3 <= typ3 <= 7,
+                f"SMK-37: GLOBE held, section {sec} (6: GLO) page {pg3 + 1} (5: MFX); fader 1 down across the type, then "
+                f"moved up: type {typ3} "
+                f"(screen: {wd}/mfx-smk.png)")
+    return ok
+
+
 SCEN = {"tracker": s_tracker, "monomulti": s_mono_multi, "songstop": s_song_stop, "drums": s_drums, "drumsui": s_drums_ui, "cutoff": s_cutoff, "mute": s_mute, "form": s_form, "tempo": s_tempo, "mono": s_mono, "save": s_save,
         "mtxvel": s_mtx_vel, "mtxlfo": s_mtx_lfo, "mtxmod": s_mtx_mod, "mtxsave": s_mtx_save,
         "fadpage": s_fad_page, "fadperf": s_fad_perf, "fadmix": s_fad_mix, "xbtn": s_xbtn,
         "arptime": s_arp_time, "arpmode": s_arp_modes, "arpswing": s_arp_swing, "arpclock": s_arp_clock,
         "arpsave": s_arp_save, "arpquant": s_arp_quant, "packs": s_packs, "multi": s_multi,
-        "keys": s_keys}
+        "keys": s_keys, "mfxold": s_mfx_old, "mfxtypes": s_mfx_types, "mfxpage": s_mfx_page}
 
 
 def main():

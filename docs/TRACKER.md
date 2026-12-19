@@ -9,9 +9,11 @@ channel.
 
 - **Tracks:** `TR_TRACKS`, each played on a channel the module gives (a pack's parts: its first four).
 - **Patterns:** `TR_PATS`, each up to `TR_ROWS` rows (a row a 16th; a pattern's length 1..16 rows).
-- **The song:** up to `TR_ORDER` places, each a pattern; PLAY on the song view plays them in order, round and round.
+- **The song:** up to `TR_ORDER` places, each a pattern; PLAY on the song view plays them in order, round and round,
+  and the page follows it: the place, the pattern and the row playing (not while REC).
 - **A cell:** up to `TR_NOTES` notes (a chord), OFF, or nothing (the note before goes on); a velocity; and `TR_FX`
-  FX slots, each a CC (1..127) or a program change (`TR_PC`), given before the row's notes.
+  FX slots, each a CC (1..127), a program change (`TR_PC`), given before the row's notes, or a repeat (`TR_RPT`):
+  the track's notes struck again every value clocks (6 a row) while they last, until the next note, OFF or RPT 0.
 - **Words** (`TR_WORDS` lines, 0 for none): text a pack hands to one part at its start (KLINGKLANG's VOCODER), and
   with `TR_TEXT` each line as written too, for that part's screen (data `'T'` index text after its `'W'`).
 - **Tempo:** 40..240 BPM, or MIDI clock (any input) while one comes: 6 clocks a row, Start and Stop too.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// VARIA's patch (VAP2) from a tone's virtual-analog view (svz.js vaView: the oscillators, filters, envelopes, LFOs,
+// VARIA's patch (VAP3) from a tone's virtual-analog view (svz.js vaView: the oscillators, filters, envelopes, LFOs,
 // matrix and structure of a four-partial tone, as raw values and labels). The layout and the neutral names are
 // modules/varia/tools/vapatch.py's; the values are copied as they are (raw parameter values, enums as the codes of
 // the public lists): no sound law is applied here, the engine interprets them.
@@ -54,8 +54,24 @@ export const PARTIAL = ["INCL", "OSC_KIND", "VA_FORM", "PW", "PWM_DEPTH", "SSAW_
   "RANGE", "KRANGE_LO", "KRANGE_UP", "KFADE_LO", "KFADE_UP", "VRANGE_LO", "VRANGE_UP", "VFADE_LO", "VFADE_UP",
   ...LFOF.map((k) => `LFO1_${k}`), ...LFOF.map((k) => `LFO2_${k}`),
   ...[1, 2, 3, 4].flatMap((c) => ["SRC", "DST1", "DST2", "DST3", "DST4", "SENS1", "SENS2", "SENS3", "SENS4"].map((k) => `MX${c}_${k}`))];
-export const MAGIC = "VAP2";
-export const SIZE = 4 + 16 + 2 * (COMMON.length + 4 * PARTIAL.length);
+// VARIA's MFX (tools/vapatch.py MFX, MFX_TYPES: the same, tests/varia_import_test.mjs checks): one effect a patch,
+// its type and up to six parameters [name, low, high, default, unit]. An imported tone's effect is left out (MFX off):
+// the tone files' effect numbers are not mapped (no public list of them to map from).
+export const MFX = ["MFX_TYPE", "MFX_P1", "MFX_P2", "MFX_P3", "MFX_P4", "MFX_P5", "MFX_P6", "MFX_RSV"];
+export const MFX_TYPES = [
+  ["THRU", []],
+  ["DRIVE", [["DRIVE", 0, 127, 64, "INT"], ["TONE", 0, 127, 80, "INT"], ["LEVEL", 0, 127, 90, "INT"], ["CURVE", 0, 2, 0, "CURVE"], ["MIX", 0, 127, 127, "PCT"]]],
+  ["PHASER", [["RATE", 0, 127, 40, "RATE"], ["DEPTH", 0, 127, 90, "INT"], ["RESO", 0, 127, 60, "INT"], ["SYNC", 0, 23, 0, "SYNC"], ["MANUAL", 0, 127, 64, "PHZ"], ["MIX", 0, 127, 64, "PCT"]]],
+  ["CHORUS", [["RATE", 0, 127, 50, "RATE"], ["DEPTH", 0, 127, 60, "INT"], ["MIX", 0, 127, 64, "PCT"], ["SYNC", 0, 23, 0, "SYNC"], ["DELAY", 0, 127, 40, "CMS"], ["WIDTH", 0, 127, 127, "INT"]]],
+  ["ENSEMBLE", [["RATE", 0, 127, 53, "RATE"], ["DEPTH", 0, 127, 70, "INT"], ["MIX", 0, 127, 80, "PCT"], ["SHIMMR", 0, 127, 50, "INT"], ["SPREAD", 0, 127, 100, "INT"]]],
+  ["FLANGER", [["RATE", 0, 127, 24, "RATE"], ["DEPTH", 0, 127, 80, "INT"], ["FEEDBK", -63, 63, 40, "SIGN"], ["SYNC", 0, 23, 0, "SYNC"], ["MANUAL", 0, 127, 30, "FMS"], ["MIX", 0, 127, 64, "PCT"]]],
+  ["TREMOLO", [["RATE", 0, 127, 96, "RATE"], ["DEPTH", 0, 127, 80, "INT"], ["SHAPE", 0, 3, 0, "SHAPE"], ["SYNC", 0, 23, 0, "SYNC"]]],
+  ["AUTOPAN", [["RATE", 0, 127, 64, "RATE"], ["DEPTH", 0, 127, 100, "INT"], ["SHAPE", 0, 3, 0, "SHAPE"], ["SYNC", 0, 23, 0, "SYNC"]]],
+  ["CRUSH", [["BITS", 1, 16, 8, "BITS"], ["DOWN", 1, 48, 4, "SRATE"], ["MIX", 0, 127, 127, "PCT"], ["TONE", 0, 127, 127, "INT"]]],
+  ["RINGMOD", [["FREQ", 0, 127, 64, "RFREQ"], ["MIX", 0, 127, 100, "PCT"], ["TRACK", 0, 1, 0, "ONOFF"]]]];
+export const MAGIC = "VAP3";                      // "VAP2": the same without the MFX fields (MFX off)
+export const SIZE = 4 + 16 + 2 * (COMMON.length + 4 * PARTIAL.length + MFX.length);
+export const SIZE_V2 = SIZE - 2 * MFX.length;
 
 const raw = (f, d = 0) => (f === undefined || f === null ? d : typeof f === "object" ? f.value : f);
 const label = (f) => (f && typeof f === "object" ? f.label ?? null : null);
@@ -154,7 +170,7 @@ function commonValues(view) {
   return COMMON.map((k) => int(v[k]));
 }
 
-/** a tone's VA view -> { bytes: its VAP2 (Uint8Array, SIZE long), dropped: what VARIA does not model of it } */
+/** a tone's VA view -> { bytes: its VAP3 (Uint8Array, SIZE long; MFX off), dropped: what VARIA does not model of it } */
 export function pack(view) {
   const dropped = [], vals = commonValues(view);
   const byIndex = Object.fromEntries(view.partials.map((p) => [p.index, p]));
@@ -167,5 +183,5 @@ export function pack(view) {
   return { bytes: out, dropped };
 }
 
-/** a VAP2's name (trimmed) */
+/** a .vap's name (trimmed) */
 export const vapName = (vap) => String.fromCharCode(...vap.subarray(4, 20)).replace(/\s+$/, "");

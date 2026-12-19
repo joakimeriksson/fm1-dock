@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Z from "../docs/varia/vapz.js";
-import { pack, SIZE } from "../docs/varia/vapatch.js";
+import { pack, SIZE, MFX, MFX_TYPES } from "../docs/varia/vapatch.js";
 import { LAYOUT, readSvz } from "../docs/varia/svz.js";
 import { readB67, SLOT } from "../docs/varia/b67.js";
 
@@ -18,9 +18,14 @@ const ok = (c, what) => { console.log(`${c ? "ok  " : "FAIL"} ${what}`); if (!c)
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // ------------------------------------------------------------------ the public set ---
-const vaz = new Uint8Array(readFileSync(join(ROOT, "modules/varia/sets/varia-public-56.vaz")));
+const vaz = new Uint8Array(readFileSync(join(ROOT, "modules/varia/sets/varia-public-64.vaz")));
 const vaps = Z.unpack(vaz);
-ok(vaps.length === 56 && vaps.every((v) => v.length === SIZE), `the public set: ${vaps.length} VAP2 patches`);
+ok(vaps.length === 64 && vaps.every((v) => v.length === SIZE), `the public set: ${vaps.length} VAP3 patches`);
+const mfxOf = (v) => new DataView(v.buffer, v.byteOffset).getInt16(SIZE - 2 * MFX.length, true);
+ok(vaps.every((v, i) => (i < 56) === !mfxOf(v)), "1..56 have no MFX, 57..64 one each");
+const py = JSON.parse(execFileSync("python3", [join(ROOT, "modules/varia/tools/vapatch.py"), "mfx-json"]).toString());
+ok(JSON.stringify(py.fields) === JSON.stringify(MFX) && JSON.stringify(py.types) === JSON.stringify(MFX_TYPES),
+  "vapatch.js's MFX types equal tools/vapatch.py's");
 ok(same(Z.pack(vaps), vaz), "vapz.js packs them again byte for byte");
 const dir = mkdtempSync(join(tmpdir(), "varia-import-"));
 try {
@@ -49,7 +54,36 @@ function render(vap, note = 60) {
   return peak;
 }
 const peaks = vaps.map((v) => render(v));
-ok(peaks.every((p) => p > 1e-3 && p < 8), `varia.wasm plays all 56 (peaks ${Math.min(...peaks).toFixed(3)} .. ${Math.max(...peaks).toFixed(3)})`);
+ok(peaks.every((p) => p > 1e-3 && p < 8), `varia.wasm plays all ${vaps.length} (peaks ${Math.min(...peaks).toFixed(3)} .. ${Math.max(...peaks).toFixed(3)})`);
+
+// ------------------------------------------------------------------ the MFX ---
+// each type on the set's first patch: its record keeps it (an 'M' trailer), the wasm plays it, and it changes the sound
+{
+  const base = vaps[0], dry = [];
+  const tone = (vap) => {
+    new Uint8Array(x.memory.buffer).set(vap, x.va_w_patch());
+    x.va_w_load(); x.va_w_note_on(48, 100);
+    const out = [];
+    for (let b = 0; b < 200; b++) { x.va_w_render(128); out.push(...new Float32Array(x.memory.buffer, x.va_w_out(0), 128)); }
+    x.va_w_panic();
+    return out;
+  };
+  const d0 = tone(base);
+  let good = 0;
+  MFX_TYPES.forEach(([name, ps], t) => {
+    if (!t) return;
+    const v = base.slice(), dv = new DataView(v.buffer);
+    const at = SIZE - 2 * MFX.length;
+    dv.setInt16(at, t, true);
+    ps.forEach((q, i) => dv.setInt16(at + 2 * (1 + i), q[3], true));
+    const r = Z.record(v), back = Z.decode(r);
+    const o = tone(v);
+    const diff = o.reduce((a, s, i) => a + (s - d0[i]) ** 2, 0) / d0.reduce((a, s) => a + s * s, 0);
+    if (same(back, v) && r[r.length - 10] === 0x4d && o.every(Number.isFinite) && diff > 1e-3) good++;
+    else console.log(`  ${name}: diff ${diff}`);
+  });
+  ok(good === MFX_TYPES.length - 1, `every MFX type kept by its record and heard in varia.wasm (${good} of ${MFX_TYPES.length - 1})`);
+}
 
 // ------------------------------------------------------------------ the two readers ---
 // a tone of our own: a saw on partial 1 through the ladder filter, the other partials off

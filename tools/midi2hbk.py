@@ -10,7 +10,9 @@ What it does: the channels (--channels, in track order) become the tracks; the n
 (a row; a pattern a 4/4 bar of 16 rows); a track plays one chord at a time (up to the layout's notes; a note that
 starts while another of its track sounds ends that one), its notes end at an OFF where nothing follows them; a drum
 track (--drums) has no OFFs. CC 11 and CC 74 (--cc) go into the cells' FX slots, each bar starting with the values
-in force, so equal bars are one pattern (the song's order lists them); the file's program changes go in where they
+in force, so equal bars are one pattern (the song's order lists them); notes struck again faster than the grid (a
+roll, a ratchet: the same notes at an even spacing of MIDI clocks, 6 a row, from a row on) are one note with a repeat
+(RPT, the spacing) and a stop where the next would fall past their last; the file's program changes go in where they
 stand (a part's patch changed in the song), before the CCs. A one-row pattern first sets the tracks up:
 --pc a program change each (a module's own numbers: VARIA's 0..8 are its OWN 1..9, 9 the set's patch 1), --level
 CC 7 each. The tempo is the file's first. Where the song does not fit (more distinct bars than patterns), it stops."""
@@ -29,7 +31,7 @@ LAYOUTS = {   # tracks, patterns, rows, order, notes, FX slots, words, magic, th
     "varia": dict(tracks=5, pats=64, rows=16, order=128, notes=3, fx=2, words=0, magic=0x31545256, idx=10, max_banks=2,
                   packed=True),  # (VARIA keeps it packed: "VRZ1", its length, the zeros as runs: varia_module.c tk_save)
 }
-OFF, PC, WLEN = 0xFF, 128, 48
+OFF, PC, RPT, WLEN = 0xFF, 128, 129, 48
 BANK = 8176                                     # a bank's bytes (hb_module.h HB_BANK_MAX)
 
 
@@ -76,6 +78,63 @@ def read_midi(path):
     return div, (60e6 / tempo[0][1] if tempo else 120.0), ev
 
 
+def find_repeats(ev, six, track):
+    """the rolls: per track, its strikes (the notes started on a MIDI clock) the same notes at an even spacing s of
+    clocks (not a row's: s 1..12, not 6 or 12), the first on a row, until the next would fall past a row the last's is
+    in; each one note (the first's, held to the last's end) and its repeat. The events without the others' notes."""
+    clk = six / 6
+    on = {}                                      # (track, clock) -> {note: event index}
+    for i, (t, st, *d) in enumerate(ev):
+        if st & 0xF0 == 0x90 and d[1] and st & 15 in track:
+            on.setdefault((track[st & 15], round(t / clk)), {})[d[0]] = i
+    def off_of(i):                               # the note-off that ends event i's note
+        t0, st, n = ev[i][0], ev[i][1], ev[i][2]
+        for j in range(i + 1, len(ev)):
+            t, s2, *d = ev[j]
+            if s2 & 15 == st & 15 and d and d[0] == n and (s2 & 0xF0 == 0x80 or (s2 & 0xF0 == 0x90 and not d[1])):
+                return j
+        return None
+    rolls, drop = [], set()
+    for tr in sorted({k[0] for k in on}):
+        cl = sorted(c for k, c in on if k == tr)
+        i = 0
+        while i < len(cl):
+            c0, best = cl[i], None
+            if c0 % 6 == 0:
+                for sp in range(1, 13):
+                    if sp % 6 == 0:
+                        continue
+                    k, notes = 0, set(on[(tr, c0)])
+                    while ((tr, c0 + (k + 1) * sp) in on and set(on[(tr, c0 + (k + 1) * sp)]) == notes
+                           and not any((tr, c) in on for c in range(c0 + k * sp + 1, c0 + (k + 1) * sp))):
+                        k += 1   # (the same notes at the spacing, nothing of the track between)
+                    while k and c0 + (k + 1) * sp < (c0 + k * sp) // 6 * 6 + 6:   # (the next before the next row)
+                        k -= 1
+                    if k and (not best or k * sp > best[1] * best[0]):
+                        best = (sp, k)
+            if not best:
+                i += 1
+                continue
+            sp, k = best
+            last = c0 + k * sp
+            for m in range(1, k + 1):
+                for n, j in on[(tr, c0 + m * sp)].items():
+                    drop.add(j)
+                    o = off_of(j)
+                    if o is not None:
+                        drop.add(o)
+            for n, j in on[(tr, c0)].items():    # the first held to the last's end
+                o, ol = off_of(j), off_of(on[(tr, last)][n])
+                if o is not None and ol is not None:
+                    drop.add(o)
+                    ev.append((ev[ol][0], 0x80 | ev[o][1] & 15, n, 0))
+            rolls.append((tr, c0 // 6, sp, last // 6 + 1))
+            i = cl.index(last) + 1
+    ev = [e for j, e in enumerate(ev) if j not in drop]
+    ev.sort(key=lambda e: e[0])
+    return ev, rolls
+
+
 def convert(a):
     L = LAYOUTS[a.layout]
     chans = [int(c) - 1 for c in a.channels.split(",")]
@@ -86,6 +145,7 @@ def convert(a):
     six = div // 4
     rows_bar = 16
     track = {c: i for i, c in enumerate(chans)}
+    ev, rolls = find_repeats(ev, six, track) if L["fx"] and not a.no_repeat else (ev, [])
     ccs = [int(c) for c in a.cc.split(",") if c]
     last = max(e[0] for e in ev)
     n_rows = (last + six - 1) // six + 1
@@ -128,6 +188,11 @@ def convert(a):
             c = cells.get((r, tr))
             if not c or not c["notes"]:
                 cells.setdefault((r, tr), dict(notes=[], vel=0, fx={}))["off"] = True
+    for tr, r, sp, stop in rolls:                # the repeats: on the first's row; stopped where nothing else does
+        cells.setdefault((r, tr), dict(notes=[], vel=0, fx={}))["fx"][RPT] = sp
+        c = cells.get((stop, tr))
+        if not c or not (c["notes"] or c.get("off")):
+            cells.setdefault((stop, tr), dict(notes=[], vel=0, fx={}))["fx"][RPT] = 0
     # the CCs: the value in force at each row (by the row's middle), each bar starting with it
     state, prev = {}, {}
     cc_ev = sorted((t, track[st & 15], d[0], d[1]) for t, st, *d in ev
@@ -151,7 +216,7 @@ def convert(a):
         elif c and c.get("off"):
             n[0] = OFF
         fx = []
-        for num in sorted((c or {}).get("fx", {}), key=lambda x: -1 if x == PC else ccs.index(x) if x in ccs else 99):
+        for num in sorted((c or {}).get("fx", {}), key=lambda x: -2 if x == PC else -1 if x == RPT else ccs.index(x) if x in ccs else 99):
             fx.append((num, c["fx"][num]))
         if len(fx) > L["fx"]:
             raise SystemExit(f"a cell with {len(fx)} FX, the layout has {L['fx']} slots: fewer --cc")
@@ -211,7 +276,7 @@ def convert(a):
     Path(a.o).write_bytes(hd.hbk_pack(entries))
     print(f"{a.o}: {a.module}, {round(bpm)} BPM, {n_bars} bars, {len(pats)} patterns of {L['pats']}, {len(order)} places, "
           f"{raw} bytes{f' (packed {len(song)})' if L['packed'] else ''} in {len(banks)} bank(s) (idx {L['idx']}..{L['idx'] + len(banks) - 1}); notes beyond "
-          f"{L['notes']} a cell: {lost['chord']}, notes ended early by the next: {lost['cut']}")
+          f"{L['notes']} a cell: {lost['chord']}, notes ended early by the next: {lost['cut']}, repeats: {len(rolls)}")
     return dict(patterns=len(pats), bytes=len(song), banks=len(banks), lost=lost)
 
 
@@ -227,6 +292,7 @@ def main():
     ap.add_argument("--pc", help="a program change each track first (-1: none)")
     ap.add_argument("--level", help="CC 7 each track first (-1: none)")
     ap.add_argument("--bpm", type=float, help="the tempo (default: the file's)")
+    ap.add_argument("--no-repeat", action="store_true", help="no repeats (RPT): every note on the grid")
     ap.add_argument("--version", type=int, default=0, help="the module's version in the .hbk (0: not known)")
     convert(ap.parse_args())
 

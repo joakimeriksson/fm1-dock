@@ -2,10 +2,13 @@
 /* VARIA's engine (engine/: the public tables, run-time waveforms) for a browser: WebAssembly, with a small voice
  * allocator around it, for the AudioWorklet of docs/varia/varia-worklet.js (the import page's audition).
  *   modules/varia/wasm/build.sh  -> docs/varia/varia.wasm
- * The JS side writes a VAP2 patch (VA_PATCH_BYTES) at va_w_patch(), calls va_w_load(), then va_w_note_on / off /
- * midi and va_w_render(n) for each block (n <= VA_BLOCK), reading va_w_out(0) / va_w_out(1).
+ * The JS side writes a VAP3 patch (VA_PATCH_BYTES; or a VAP2, VA_PATCH_BYTES_V2: MFX off) at va_w_patch(), calls
+ * va_w_load(), then va_w_note_on / off / midi and va_w_render(n) for each block (n <= VA_BLOCK), reading va_w_out(0) /
+ * va_w_out(1). The patch's MFX (engine/va_mfx.c) plays on the voices' sum, as on the unit.
  * (The engine only: VARIA's module adds mono / legato / portamento, the arpeggiator and the parts on top of it.) */
 #include "../engine/va_engine.h"
+#include "../engine/va_mfx.h"
+#include "../engine/va_math.h"
 
 #define WEXPORT(name) __attribute__((export_name(#name)))
 #define NV 12                                   /* voices (VARIA's own count) */
@@ -37,6 +40,8 @@ static va_partial_t part[NV * PER];
 static int on[NV], held[NV], vnote[NV];
 static unsigned age[NV], ages, clock, pedal;
 static float L[VA_BLOCK], R[VA_BLOCK];
+static va_mfx_t fx;
+static int last_note = -1;
 
 WEXPORT(va_w_patch) unsigned char *va_w_patch(void) { return (unsigned char *)&patch; }
 WEXPORT(va_w_out) float *va_w_out(int ch) { return ch ? R : L; }
@@ -50,10 +55,17 @@ WEXPORT(va_w_setup) void va_w_setup(int cr, unsigned seed)
     if (seed) va_seed(seed);
 }
 
-/* the patch written at va_w_patch(): its tables built, every voice stopped. -> words of tables, -1 not a VAP2 */
+/* the tempo synced LFOs and MFX follow (the engine's: 120 until set) */
+WEXPORT(va_w_tempo) void va_w_tempo(int bpm) { va_set_tempo((float)bpm); }
+
+/* the patch written at va_w_patch(): its tables built, every voice stopped. -> words of tables, -1 not a VAP2 / VAP3 */
 WEXPORT(va_w_load) int va_w_load(void)
 {
-    if (memcmp(patch.magic, "VAP2", 4)) return -1;
+    if (!memcmp(patch.magic, "VAP2", 4)) memset(patch.x, 0, sizeof patch.x);   /* (a VAP2: no MFX fields) */
+    else if (memcmp(patch.magic, "VAP3", 4)) return -1;
+    va_mfx_set(&fx, patch.x);
+    va_mfx_reset(&fx);
+    last_note = -1;
     if (va_voice_partials_needed(&patch) > PER) return -2;
     for (int k = 0; k < NV; k++) on[k] = 0;
     va_ctl_reset(&ctl);
@@ -73,6 +85,7 @@ WEXPORT(va_w_note_on) void va_w_note_on(int note, int vel)
     va_voice_note_on(&vo[pick], note, vel, clock);
     on[pick] = held[pick] = 1;
     vnote[pick] = note;
+    last_note = note;
     age[pick] = ++ages;
 }
 
@@ -94,7 +107,7 @@ WEXPORT(va_w_midi) void va_w_midi(int st, int d1, int d2)
 }
 
 /* every voice silenced at once (a new patch, the page hidden) */
-WEXPORT(va_w_panic) void va_w_panic(void) { for (int k = 0; k < NV; k++) on[k] = held[k] = 0; }
+WEXPORT(va_w_panic) void va_w_panic(void) { for (int k = 0; k < NV; k++) on[k] = held[k] = 0; va_mfx_reset(&fx); }
 
 /* n frames (<= VA_BLOCK) of every sounding voice into va_w_out(0 / 1). -> the voices sounding */
 WEXPORT(va_w_render) int va_w_render(int n)
@@ -107,6 +120,8 @@ WEXPORT(va_w_render) int va_w_render(int n)
         va_voice_process(&vo[k], L, R, n, &sc);
         if (!held[k] && va_voice_done(&vo[k])) on[k] = 0; else live++;
     }
+    if (patch.x[VX_MFX_TYPE])                   /* (always: its tail rings on after the voices) */
+        va_mfx_run(&fx, L, R, n, last_note >= 0 ? 440.0f * va_exp2((float)(last_note - 69) / 12.0f) : 0.0f);
     clock += (unsigned)n;
     return live;
 }

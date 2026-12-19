@@ -3,12 +3,13 @@
 // patch is its name and the fields that differ from a neutral default patch, as (field gap, value - default) pairs
 // in varints (zigzag for the value); a patch that would not be smaller goes raw.
 //   record   kind u8 (0 sparse, 1 raw), name[16], then sparse: varint n, n x (varint gap, varint zigzag(delta));
-//            raw: the VAP2 fields (int16 LE)
+//            raw: the VAP2 fields (int16 LE); then trailers: 'M' n, n x int8 the MFX fields (none: off), 'A' 8 bytes
+//            (VARIA's arpeggiator, passed over)
 //   pack     "VAZP", then records, each [varint length][record]   (what VARIA takes as a whole set)
-import { COMMON, PARTIAL, MAGIC, SIZE } from "./vapatch.js";
+import { COMMON, PARTIAL, MFX, MAGIC, SIZE, SIZE_V2 } from "./vapatch.js";
 
-const NC = COMMON.length, NP = PARTIAL.length;
-export const NF = NC + 4 * NP;
+const NC = COMMON.length, NP = PARTIAL.length, NX = MFX.length;
+export const NF = NC + 4 * NP;                    // a record's body (VAP2's fields); the MFX's: its 'M' trailer
 
 // neutral values: a VA saw partial switched off, open filter, full levels (tools/vapz.py's DEFAULT)
 const COMMON_D = { LEVEL: 127, BEND_UP: 2, BEND_DW: 2, UNISON_SIZE: 4, UNISON_DETN: 20, RING12: 127, RING34: 127,
@@ -36,16 +37,20 @@ export function varint(n) {
 }
 const zz = (v) => (v >= 0 ? v * 2 : -v * 2 - 1);
 
+// a VAP3's (or VAP2's: MFX off) fields: the body's, then the MFX's
 function fields(vap) {
-  if (String.fromCharCode(...vap.subarray(0, 4)) !== MAGIC || vap.length !== SIZE) throw new Error("not a VAP2 patch");
-  const dv = new DataView(vap.buffer, vap.byteOffset, vap.byteLength), vals = new Array(NF);
+  const m = String.fromCharCode(...vap.subarray(0, 4));
+  if (!((m === MAGIC && vap.length === SIZE) || (m === "VAP2" && vap.length === SIZE_V2))) throw new Error("not a VAP3 / VAP2 patch");
+  const dv = new DataView(vap.buffer, vap.byteOffset, vap.byteLength), vals = new Array(NF), x = new Array(NX).fill(0);
   for (let i = 0; i < NF; i++) vals[i] = dv.getInt16(20 + 2 * i, true);
-  return vals;
+  if (m === MAGIC) for (let i = 0; i < NX; i++) x[i] = dv.getInt16(20 + 2 * (NF + i), true);
+  return { vals, x };
 }
 
-/** one VAP2 -> its VAZ record (Uint8Array) */
+/** one VAP3 (or VAP2) -> its VAZ record (Uint8Array) */
 export function record(vap) {
-  const vals = fields(vap), name = vap.subarray(4, 20);
+  const { vals, x } = fields(vap), name = vap.subarray(4, 20);
+  const trailer = x[0] ? [0x4d, NX, ...x.map((v) => v & 255)] : [];
   const body = [];
   let n = 0, last = -1;
   for (let i = 0; i < NF; i++) if (vals[i] !== DEFAULT[i]) n++;
@@ -55,16 +60,27 @@ export function record(vap) {
     body.push(...varint(i - last), ...varint(zz(vals[i] - DEFAULT[i])));
     last = i;
   }
-  if (body.length < 2 * NF) return Uint8Array.from([0, ...name, ...body]);
-  return Uint8Array.from([1, ...name, ...vap.subarray(20, 20 + 2 * NF)]);
+  if (body.length < 2 * NF) return Uint8Array.from([0, ...name, ...body, ...trailer]);
+  return Uint8Array.from([1, ...name, ...vap.subarray(20, 20 + 2 * NF), ...trailer]);
 }
 
-/** a record -> VAP2 bytes (what VARIA's decoder gives) */
+// the MFX fields from a record's trailers, from p ('M': them; 'A': passed over; none: off)
+function trailers(rec, p, dv) {
+  while (p < rec.length) {
+    if (rec[p] === 0x41 && p + 9 <= rec.length) p += 9;
+    else if (rec[p] === 0x4d && p + 2 + rec[p + 1] <= rec.length) {
+      for (let i = 0; i < Math.min(rec[p + 1], NX); i++) dv.setInt16(20 + 2 * (NF + i), (rec[p + 2 + i] << 24) >> 24, true);
+      p += 2 + rec[p + 1];
+    } else break;
+  }
+}
+
+/** a record -> VAP3 bytes (what VARIA's decoder gives) */
 export function decode(rec) {
   const out = new Uint8Array(SIZE), dv = new DataView(out.buffer);
   for (let i = 0; i < 4; i++) out[i] = MAGIC.charCodeAt(i);
   out.set(rec.subarray(1, 17), 4);
-  if (rec[0] === 1) { out.set(rec.subarray(17, 17 + 2 * NF), 20); return out; }
+  if (rec[0] === 1) { out.set(rec.subarray(17, 17 + 2 * NF), 20); trailers(rec, 17 + 2 * NF, dv); return out; }
   const vals = DEFAULT.slice();
   let p = 17;
   const rd = () => { let n = 0, s = 1; for (;;) { const b = rec[p++]; n += (b & 0x7f) * s; s *= 128; if (!(b & 0x80)) return n; } };
@@ -72,17 +88,18 @@ export function decode(rec) {
   let at = -1;
   for (let k = 0; k < n; k++) { at += rd(); const z = rd(); vals[at] = DEFAULT[at] + (z & 1 ? -(z + 1) / 2 : z / 2); }
   vals.forEach((x, i) => dv.setInt16(20 + 2 * i, x, true));
+  trailers(rec, p, dv);
   return out;
 }
 
-/** VAP2 patches -> a VAZP pack (Uint8Array) */
+/** VAP3 (or VAP2) patches -> a VAZP pack (Uint8Array) */
 export function pack(vaps) {
   const out = [0x56, 0x41, 0x5a, 0x50];          // "VAZP"
   for (const v of vaps) { const r = record(v); out.push(...varint(r.length), ...r); }
   return Uint8Array.from(out);
 }
 
-/** a VAZP pack -> its VAP2 patches */
+/** a VAZP pack -> its VAP3 patches */
 export function unpack(bytes) {
   if (String.fromCharCode(...bytes.subarray(0, 4)) !== "VAZP") throw new Error("not a VAZP pack");
   const out = [];

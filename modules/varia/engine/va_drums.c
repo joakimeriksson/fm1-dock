@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* VARIA DRUMS (va_drums.h): 16 instruments, 33 types, 6 kits, three generators, one voice an instrument. All of it
+/* VARIA DRUMS (va_drums.h): 16 instruments, 34 types, 7 kits, three generators, one voice an instrument. All of it
  * computed: no samples, no tables but the recipes and kits below. A sounding DRUM voice costs ~35 operations a
  * sample, a SNARE one ~55, a METAL one ~65; a silent kit nothing (vd_render returns at once). */
 #include "va_drums.h"
@@ -18,7 +18,7 @@ enum { T_DRUM, T_SNARE, T_METAL };
  *   mix   the noise (SNARE: the bodies 1 - mix; METAL: the squares 1 - mix)
  *   aux   SNARE body 2's level; METAL the fast part's share
  *   att   METAL the attack; DRUM the click's level
- *   n     METAL the squares (0..6); SNARE the noise's bursts (CLAP)
+ *   n     METAL the squares (0..6); SNARE the noise's bursts (CLAP); DRUM the click's length, ms (0: 1.2)
  *   drv   the drive into the voice's saturation (0: 1) */
 typedef struct {
     uint8_t type, n, q, mix, aux, drv, gain, pad;
@@ -37,45 +37,47 @@ static const rec_t REC[] = {
     R(DR, 0,   52, 7.0f,  0.30f,  0.028f,    0, 0.0f,    0, 0.0f, 0.0f, 0.60f,  1.8f, 0.62f),   /*  1 PUNCH */
     R(DR, 0,   60, 5.0f,  0.14f,  0.015f,    0, 0.0f,    0, 0.0f, 0.0f, 0.80f,  1.5f, 0.62f),   /*  2 TIGHT */
     R(DR, 0,   50, 8.0f,  0.35f,  0.035f,    0, 0.0f,    0, 0.0f, 0.0f, 0.40f,  2.5f, 0.55f),   /*  3 DIST */
-    R(SN, 0,  480, 3.5f,  0.014f, 0.016f, 5000, 1.0f, 2500, 0.35f, 0.7f, 0.0f,  1.0f, 0.55f),   /*  4 RIM */
-    R(SN, 0,  820, 2.2f,  0.008f, 0.010f, 6000, 1.0f, 3500, 0.60f, 0.5f, 0.0f,  1.0f, 0.55f),   /*  5 STICK */
-    R(SN, 0,  185, 1.78f, 0.12f,  0.110f, 4000, 0.8f, 1200, 0.35f, 0.6f, 0.0f,  1.0f, 0.55f),   /*  6 SNARE TONAL */
-    R(SN, 0,  200, 1.7f,  0.18f,  0.050f, 6500, 0.7f, 2000, 0.75f, 0.5f, 0.0f,  1.0f, 0.55f),   /*  7 SNAPPY */
-    R(SN, 0,  150, 1.6f,  0.28f,  0.140f, 3000, 0.7f,  700, 0.55f, 0.7f, 0.0f,  1.4f, 0.55f),   /*  8 FAT */
-    R(SN, 4,    0, 1.0f,  0.18f,  0.004f, 1100, 1.6f,  600, 1.0f,  0.0f, 0.0f,  1.0f, 0.90f),   /*  9 CLAP CLASSIC */
-    R(SN, 3,    0, 1.0f,  0.07f,  0.003f, 1500, 1.4f,  800, 1.0f,  0.0f, 0.0f,  1.0f, 0.90f),   /* 10 TIGHT */
-    R(SN, 6,    0, 1.0f,  0.45f,  0.005f,  900, 1.2f,  400, 1.0f,  0.0f, 0.0f,  1.0f, 0.85f),   /* 11 BIG */
-    R(SN, 0, 2450, 1.0f,  0.005f, 0.045f, 5000, 1.0f, 2000, 0.0f,  0.0f, 0.0f,  1.0f, 0.35f),   /* 12 CLAVE */
-    R(SN, 0, 1100, 2.4f,  0.006f, 0.060f, 3000, 1.0f, 1000, 0.05f, 0.4f, 0.0f,  1.0f, 0.40f),   /* 13 WOOD */
-    R(DR, 0,  128, 1.6f,  0.32f,  0.050f,    0, 0.0f,    0, 0.0f,  0.0f, 0.15f, 1.0f, 0.45f),   /* 14 TOM SINE */
-    R(DR, 0,  128, 1.5f,  0.30f,  0.040f, 1800, 0.8f,  200, 0.35f, 0.0f, 0.20f, 1.0f, 0.45f),   /* 15 NOISY */
-    R(DR, 0,  115, 3.0f,  0.40f,  0.120f,    0, 0.0f,    0, 0.0f,  0.0f, 0.10f, 1.3f, 0.45f),   /* 16 SWEEP */
-    R(ME, 6,  330, 0.0f,  0.045f, 0.008f, 9500, 1.2f, 7000, 0.25f, 0.4f, 0.0f,  1.0f, 0.80f),   /* 17 HAT METAL */
-    R(ME, 0,    0, 0.0f,  0.040f, 0.006f, 10000, 0.8f, 7500, 1.0f, 0.3f, 0.0f,  1.0f, 0.80f),   /* 18 NOISE */
-    R(ME, 6,  520, 0.0f,  0.035f, 0.005f, 12000, 1.0f, 9000, 0.4f, 0.5f, 0.0f,  1.0f, 0.75f),   /* 19 BRIGHT */
-    R(DR, 0,  300, 1.25f, 0.16f,  0.020f,    0, 0.0f,    0, 0.0f,  0.0f, 0.08f, 1.2f, 0.40f),   /* 20 CONGA */
-    R(DR, 0,  420, 1.3f,  0.10f,  0.012f,    0, 0.0f,    0, 0.0f,  0.0f, 0.12f, 1.2f, 0.40f),   /* 21 BONGO */
-    R(ME, 0,    0, 0.0f,  0.070f, 0.010f, 7500, 1.0f, 4500, 1.0f,  0.0f, 0.012f, 1.0f, 0.60f),  /* 22 SHAKER */
-    R(ME, 0,    0, 0.0f,  0.045f, 0.010f, 10000, 1.5f, 6500, 1.0f, 0.0f, 0.004f, 1.0f, 0.60f),  /* 23 CABASA */
-    R(ME, 2,  560, 0.0f,  0.28f,  0.012f,  820, 2.5f,  300, 0.0f,  0.6f, 0.0f,  1.0f, 0.45f),   /* 24 COWBELL */
-    R(ME, 4,  620, 0.0f,  0.35f,  0.010f, 1400, 2.0f,  500, 0.0f,  0.5f, 0.0f,  1.0f, 0.45f),   /* 25 METAL */
-    R(ME, 6,  410, 0.0f,  1.40f,  0.050f, 7000, 0.7f, 3800, 0.5f,  0.5f, 0.0f,  1.0f, 0.45f),   /* 26 CRASH */
-    R(ME, 6,  520, 0.0f,  0.55f,  0.020f, 9000, 0.8f, 5000, 0.55f, 0.5f, 0.0f,  1.0f, 0.45f),   /* 27 SPLASH */
-    R(ME, 0,    0, 0.0f,  1.60f,  0.080f, 6000, 0.5f, 3000, 1.0f,  0.4f, 0.0f,  1.0f, 0.45f),   /* 28 NOISE */
-    R(ME, 6, 1150, 0.0f,  0.22f,  0.020f, 8500, 1.2f, 5500, 0.5f,  0.3f, 0.004f, 1.0f, 0.50f),  /* 29 TAMB */
-    R(ME, 6, 1600, 0.0f,  0.35f,  0.030f, 10000, 1.5f, 7000, 0.3f, 0.3f, 0.002f, 1.0f, 0.50f),  /* 30 JINGLE */
-    R(ME, 6,  370, 0.0f,  1.30f,  0.030f, 5200, 1.0f, 2600, 0.15f, 0.3f, 0.0f,  1.0f, 0.60f),   /* 31 RIDE */
-    R(ME, 3,  600, 0.0f,  0.90f,  0.010f, 2600, 2.2f,  900, 0.05f, 0.5f, 0.0f,  1.0f, 0.55f),   /* 32 BELL */
+    R(DR, 4,   52, 8.0f,  0.30f,  0.007f,    0, 0.0f,    0, 0.0f, 0.0f, 1.20f,  1.4f, 0.66f),   /*  4 EDM: a 4 ms click, a
+                                                                             * fast drop, a driven sub held ~0.15 s */
+    R(SN, 0,  480, 3.5f,  0.014f, 0.016f, 5000, 1.0f, 2500, 0.35f, 0.7f, 0.0f,  1.0f, 0.55f),   /*  5 RIM */
+    R(SN, 0,  820, 2.2f,  0.008f, 0.010f, 6000, 1.0f, 3500, 0.60f, 0.5f, 0.0f,  1.0f, 0.55f),   /*  6 STICK */
+    R(SN, 0,  185, 1.78f, 0.12f,  0.110f, 4000, 0.8f, 1200, 0.35f, 0.6f, 0.0f,  1.0f, 0.55f),   /*  7 SNARE TONAL */
+    R(SN, 0,  200, 1.7f,  0.18f,  0.050f, 6500, 0.7f, 2000, 0.75f, 0.5f, 0.0f,  1.0f, 0.55f),   /*  8 SNAPPY */
+    R(SN, 0,  150, 1.6f,  0.28f,  0.140f, 3000, 0.7f,  700, 0.55f, 0.7f, 0.0f,  1.4f, 0.55f),   /*  9 FAT */
+    R(SN, 4,    0, 1.0f,  0.18f,  0.004f, 1100, 1.6f,  600, 1.0f,  0.0f, 0.0f,  1.0f, 0.90f),   /* 10 CLAP CLASSIC */
+    R(SN, 3,    0, 1.0f,  0.07f,  0.003f, 1500, 1.4f,  800, 1.0f,  0.0f, 0.0f,  1.0f, 0.90f),   /* 11 TIGHT */
+    R(SN, 6,    0, 1.0f,  0.45f,  0.005f,  900, 1.2f,  400, 1.0f,  0.0f, 0.0f,  1.0f, 0.85f),   /* 12 BIG */
+    R(SN, 0, 2450, 1.0f,  0.005f, 0.045f, 5000, 1.0f, 2000, 0.0f,  0.0f, 0.0f,  1.0f, 0.35f),   /* 13 CLAVE */
+    R(SN, 0, 1100, 2.4f,  0.006f, 0.060f, 3000, 1.0f, 1000, 0.05f, 0.4f, 0.0f,  1.0f, 0.40f),   /* 14 WOOD */
+    R(DR, 0,  128, 1.6f,  0.32f,  0.050f,    0, 0.0f,    0, 0.0f,  0.0f, 0.15f, 1.0f, 0.45f),   /* 15 TOM SINE */
+    R(DR, 0,  128, 1.5f,  0.30f,  0.040f, 1800, 0.8f,  200, 0.35f, 0.0f, 0.20f, 1.0f, 0.45f),   /* 16 NOISY */
+    R(DR, 0,  115, 3.0f,  0.40f,  0.120f,    0, 0.0f,    0, 0.0f,  0.0f, 0.10f, 1.3f, 0.45f),   /* 17 SWEEP */
+    R(ME, 6,  330, 0.0f,  0.045f, 0.008f, 9500, 1.2f, 7000, 0.25f, 0.4f, 0.0f,  1.0f, 0.80f),   /* 18 HAT METAL */
+    R(ME, 0,    0, 0.0f,  0.040f, 0.006f, 10000, 0.8f, 7500, 1.0f, 0.3f, 0.0f,  1.0f, 0.80f),   /* 19 NOISE */
+    R(ME, 6,  520, 0.0f,  0.035f, 0.005f, 12000, 1.0f, 9000, 0.4f, 0.5f, 0.0f,  1.0f, 0.75f),   /* 20 BRIGHT */
+    R(DR, 0,  300, 1.25f, 0.16f,  0.020f,    0, 0.0f,    0, 0.0f,  0.0f, 0.08f, 1.2f, 0.40f),   /* 21 CONGA */
+    R(DR, 0,  420, 1.3f,  0.10f,  0.012f,    0, 0.0f,    0, 0.0f,  0.0f, 0.12f, 1.2f, 0.40f),   /* 22 BONGO */
+    R(ME, 0,    0, 0.0f,  0.070f, 0.010f, 7500, 1.0f, 4500, 1.0f,  0.0f, 0.012f, 1.0f, 0.60f),  /* 23 SHAKER */
+    R(ME, 0,    0, 0.0f,  0.045f, 0.010f, 10000, 1.5f, 6500, 1.0f, 0.0f, 0.004f, 1.0f, 0.60f),  /* 24 CABASA */
+    R(ME, 2,  560, 0.0f,  0.28f,  0.012f,  820, 2.5f,  300, 0.0f,  0.6f, 0.0f,  1.0f, 0.45f),   /* 25 COWBELL */
+    R(ME, 4,  620, 0.0f,  0.35f,  0.010f, 1400, 2.0f,  500, 0.0f,  0.5f, 0.0f,  1.0f, 0.45f),   /* 26 METAL */
+    R(ME, 6,  410, 0.0f,  1.40f,  0.050f, 7000, 0.7f, 3800, 0.5f,  0.5f, 0.0f,  1.0f, 0.45f),   /* 27 CRASH */
+    R(ME, 6,  520, 0.0f,  0.55f,  0.020f, 9000, 0.8f, 5000, 0.55f, 0.5f, 0.0f,  1.0f, 0.45f),   /* 28 SPLASH */
+    R(ME, 0,    0, 0.0f,  1.60f,  0.080f, 6000, 0.5f, 3000, 1.0f,  0.4f, 0.0f,  1.0f, 0.45f),   /* 29 NOISE */
+    R(ME, 6, 1150, 0.0f,  0.22f,  0.020f, 8500, 1.2f, 5500, 0.5f,  0.3f, 0.004f, 1.0f, 0.50f),  /* 30 TAMB */
+    R(ME, 6, 1600, 0.0f,  0.35f,  0.030f, 10000, 1.5f, 7000, 0.3f, 0.3f, 0.002f, 1.0f, 0.50f),  /* 31 JINGLE */
+    R(ME, 6,  370, 0.0f,  1.30f,  0.030f, 5200, 1.0f, 2600, 0.15f, 0.3f, 0.0f,  1.0f, 0.60f),   /* 32 RIDE */
+    R(ME, 3,  600, 0.0f,  0.90f,  0.010f, 2600, 2.2f,  900, 0.05f, 0.5f, 0.0f,  1.0f, 0.55f),   /* 33 BELL */
 };
-static const char TNAME[][7] = {"BOOM", "PUNCH", "TIGHT", "DIST", "RIM", "STICK", "TONAL", "SNAPPY", "FAT",
+static const char TNAME[][7] = {"BOOM", "PUNCH", "TIGHT", "DIST", "EDM", "RIM", "STICK", "TONAL", "SNAPPY", "FAT",
     "CLASSC", "TIGHT", "BIG", "CLAVE", "WOOD", "SINE", "NOISY", "SWEEP", "METAL", "NOISE", "BRIGHT", "CONGA", "BONGO",
     "SHAKER", "CABASA", "BELL", "METAL", "CRASH", "SPLASH", "NOISE", "TAMB", "JINGLE", "RIDE", "BELL"};
 /* an instrument: its first type, how many, its pitch (x 1/64: the toms share their types) and decay (x 1/4: the
  * hats share theirs), its pan as made */
 static const struct { uint8_t first, n, fm, dm, pan; } SL[VD_N] = {
-    {0, 4, 64, 4, 64}, {4, 2, 64, 4, 56}, {6, 3, 64, 4, 64}, {9, 3, 64, 4, 67}, {12, 2, 64, 4, 74}, {14, 3, 44, 4, 46},
-    {17, 3, 64, 4, 72}, {20, 2, 64, 4, 74}, {22, 2, 64, 4, 75}, {14, 3, 64, 4, 62}, {17, 3, 64, 40, 72},
-    {24, 2, 64, 4, 56}, {14, 3, 88, 4, 78}, {26, 3, 64, 4, 54}, {29, 2, 64, 4, 78}, {31, 2, 64, 4, 74}};
+    {0, 5, 64, 4, 64}, {5, 2, 64, 4, 56}, {7, 3, 64, 4, 64}, {10, 3, 64, 4, 67}, {13, 2, 64, 4, 74}, {15, 3, 44, 4, 46},
+    {18, 3, 64, 4, 72}, {21, 2, 64, 4, 74}, {23, 2, 64, 4, 75}, {15, 3, 64, 4, 62}, {18, 3, 64, 40, 72},
+    {25, 2, 64, 4, 56}, {15, 3, 88, 4, 78}, {27, 3, 64, 4, 54}, {30, 2, 64, 4, 78}, {32, 2, 64, 4, 74}};
 const char vd_name[VD_N][7] = {"KICK", "RIM", "SNARE", "CLAP", "CLAVE", "LO TOM", "CL HAT", "CONGA",
                                "SHAKER", "MD TOM", "OP HAT", "COWBEL", "HI TOM", "CRASH", "TAMB", "RIDE"};
 static const float RAT[6] = {1.0f, 1.4471f, 1.6170f, 1.9265f, 2.5028f, 2.6637f};   /* the squares, inharmonic */
@@ -84,7 +86,7 @@ const char *vd_type_name(int s, int t) { return TNAME[SL[s].first + t]; }
 
 /* the kits: what each changes from STANDARD (every instrument's type 0, its parameters as made): (instrument << 4 |
  * parameter, value) pairs; parameter 9 the kit's CHARACTER, 10 its LEVEL; 0xFF ends a kit */
-const char vd_kit_name[VD_NKITS][8] = {"STANDRD", "CLUB", "BOOMY", "TIGHT", "LOFI", "ELECTRO"};
+const char vd_kit_name[VD_NKITS][8] = {"STANDRD", "CLUB", "BOOMY", "TIGHT", "LOFI", "ELECTRO", "EDM"};
 #define K(s, p, v) (uint8_t)((s) << 4 | (p)), (v)
 #define KCHAR 9
 #define KLEV 10
@@ -104,7 +106,11 @@ static const uint8_t KITS[] = {
     K(VD_KICK, VD_TYPE, 3), K(VD_KICK, VD_TUNE, 66), K(VD_SNARE, VD_TYPE, 1), K(VD_SNARE, VD_TONE, 80),
     K(VD_SNARE, VD_NOISE, 80), K(VD_CHH, VD_TYPE, 2), K(VD_OHH, VD_TYPE, 2), K(VD_LTOM, VD_TYPE, 2),
     K(VD_MTOM, VD_TYPE, 2), K(VD_HTOM, VD_TYPE, 2), K(VD_COWBELL, VD_TYPE, 1), K(VD_RIDE, VD_TYPE, 1),
-    K(0, KCHAR, 50), 0xFF};
+    K(0, KCHAR, 50), 0xFF,
+    K(VD_KICK, VD_TYPE, 4), K(VD_KICK, VD_TUNE, 65), K(VD_SNARE, VD_TYPE, 1), K(VD_SNARE, VD_LEVEL, 80),
+    K(VD_CLAP, VD_TYPE, 2), K(VD_CLAP, VD_DECAY, 56), K(VD_CHH, VD_TYPE, 2), K(VD_OHH, VD_TYPE, 2),
+    K(VD_OHH, VD_DECAY, 60), K(VD_CRASH, VD_DECAY, 76), 0xFF};   /* (CHARACTER as STANDRD's: at 36 the kick, clap and
+                                                                    * snare together clipped the bus flat on 2 and 4) */
 void vd_kit_load(vd_cfg_t *c, int kit)
 {
     const uint8_t *q = KITS;
@@ -233,7 +239,7 @@ void vd_trigger(vd_kit_t *k, int s, uint32_t vel)
     if (d->type == T_DRUM) {
         v->dep = ((float)d->r * 0.01f - 1.0f) * tm;   /* TONE: the sweep's depth */
         v->kp = dk(tau2);
-        v->k2 = dk(0.0012f);
+        v->k2 = dk(d->n ? (float)d->n * 0.001f : 0.0012f);   /* the click's length (n ms; 1.2 ms as made) */
         v->aux = att * cf;                      /* CLICK: the click */
         if (!d->fc) v->mix = 0.0f;
         fc = (float)d->fc;
@@ -323,7 +329,8 @@ static void voice(vd_kit_t *k, vd_voice_t *v, int n)
     k->rng = r;
     v->dc = dc;
     v->last = y * 0.5f * (gl + gr) + dc;
-    if (v->env < 1e-4f && v->e2 < 1e-4f && !v->burst) v->on = 0;
+    if (v->env < 1e-3f && v->e2 < 1e-3f && !v->burst) v->on = 0;   /* (-60 dB: gone under any mix; the crash's and the ride's
+                                                 * tails 30 % shorter in time, not in sound) */
 }
 
 void vd_render(vd_kit_t *k, float *L, float *R, int n)

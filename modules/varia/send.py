@@ -8,8 +8,8 @@
                                                     in fm1-emu instead: fm1-dock boots, VARIA is picked, the patch goes
                                                     in through the DIN jack (MODULE frames), the note plays
                                                     (tools/dock.py emu: build/emu-varia-send/audio.wav, screen, log)
-  modules/varia/send.py DIR [--emu ...]            the .vap files in DIR (VAP1 or VAP2), as one pack (up to 64)
-  modules/varia/send.py FILE.vaz [--emu ...]       a pack already made (sets/varia-public-56.vaz)
+  modules/varia/send.py DIR [--emu ...]            the .vap files in DIR (VAP1, VAP2 or VAP3), as one pack (up to 64)
+  modules/varia/send.py FILE.vaz [--emu ...]       a pack already made (sets/varia-public-64.vaz)
 A single patch is added after the set; a pack replaces the set. What is sent is also written to build/varia/."""
 import argparse
 import re
@@ -75,7 +75,7 @@ def main():
         out = ROOT / "build/varia" / Path(a.file).name
     elif a.file.endswith(".vap"):
         blob = Path(a.file).read_bytes()
-        if blob[:4] not in (b"VAP1", b"VAP2"):
+        if blob[:4] not in (b"VAP1", b"VAP2", b"VAP3"):
             raise SystemExit(f"{a.file}: not a VARIA patch")
         name = blob[4:20].decode("ascii", "replace").strip()
     else:

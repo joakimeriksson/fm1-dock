@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """VARIA's "Try it in the browser" (docs/varia/tryit.js): fm1-emu's page boots fm1-dock with VARIA installed, the
-public set of 56 patches in its banks, the song Lift Off in its song banks and VARIA picked, and plays it.
+public set of 64 patches in its banks, the song Lift Off in its song banks and VARIA picked, and plays it.
 
 fm1-emu's page (web/tryout.js) takes ?flash= (sectors laid over the package's fresh flash) and ?script= (input on
 the emulated clock), from its own origin only: the site's files at joakimeriksson.github.io/fm1-dock/varia/tryit/,
@@ -46,7 +46,7 @@ import hbdeploy as hd  # noqa: E402
 import tryit  # noqa: E402
 
 DOCK = SRC / "docs/modules/varia.dock"
-SET = SRC / "modules/varia/sets/varia-public-56.vaz"
+SET = SRC / "modules/varia/sets/varia-public-64.vaz"
 SONG = SRC / "modules/varia/songs/lift-off.hbk"
 SECTOR = 4096
 MAX_SECTORS = 256                               # fm1-emu web/tryout.js parseSectors
@@ -238,7 +238,7 @@ def main(argv):
     ap.add_argument("--dock", default=str(DOCK))
     ap.add_argument("--set", default=str(SET))
     ap.add_argument("--song", default=str(SONG))
-    ap.add_argument("--patches", type=int, default=56, help="the patches in the set (the public set: 56)")
+    ap.add_argument("--patches", type=int, default=64, help="the patches in the set (the public set: 64)")
     ap.add_argument("--check", help="DIR: boot each flash again and play the script (audio, panel)")
     ap.add_argument("--mhz", type=int, default=240)
     a = ap.parse_args(argv)
