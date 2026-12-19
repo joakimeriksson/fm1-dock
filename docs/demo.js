@@ -17,7 +17,7 @@ import { pack7, unpack7 } from "./install/fm1ota.js";
 const HS = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
 const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
 const AREAS = { fm1: [[0x96000, 0xE0000]], smk37: [[0x70000, 0xB8000], [0xC2000, 0xE2000]] };
-const PACKAGE = [["SINE", 0, 0], ["CS-1", 1, 53000], ["SCINTILLA", 1, 89000], ["OBERVAVE", 1, 152000]];
+const PACKAGE = [["SINE", 0, 0], ["CS-1", 1, 53000], ["SCINTILLA", 1, 89000], ["OBERVAVE", 1, 195000]];
 const SCENES = {
   fm1: { model: "FM-1", identity: "FM-1_921", dock: "0.5", added: [["FM-1 SID", 272640]] },
   fresh: { model: "FM-1", identity: "FM-1_921", dock: "0.6", added: [] },

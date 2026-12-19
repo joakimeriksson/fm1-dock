@@ -5,8 +5,13 @@
  * own gfx.c (its canvas and font) onto the host's fill and blit; the storage on the host's: the
  * settings in the module's settings record (240 B), the user programs and the pattern slots in its
  * banks (bank_load_n / bank_save_n, a few KB each; the bank area is shared by every module, so a
- * slot that finds no free bank is not saved, and OberVave says so). What a module cannot have:
- * OberVave 1.5's old patterns (blob_load: their conversion), the SMK-37 (BOARD_SMK37 0). */
+ * slot that finds no free bank is not saved, and OberVave says so). The second core (3.8): the host's (c1_run,
+ * c1_wait). MIDI clock out (3.7 CLK OUT): from render(), on the host's MIDI out. What a module cannot have:
+ * OberVave 1.5's old patterns (blob_load: their conversion), OberVave's SMK-37 panel (BOARD_SMK37 0: on an SMK-37 the
+ * host hands it the FM-1's), the radio (4.0: OBV_RADIO 0, as OberVave's SMK-37 build; the host owns BLE), the battery
+ * (the host does not read it: the header shows none), LIGHTS (no backlight in the host's LEDs; take.py hides the
+ * knob), SYNC USB / TRS (one clock from the host: AUTO / INT, take.py), FM-1 Mirror and the backup page (the host's
+ * BIG SCREEN and the page's Presets; take.py). */
 #include <stdint.h>
 #define fm1_led_key hbf_led_key                 /* (hb_fm1.h's, lit only: this file's has the glow beside it) */
 #include "hb_fm1.h"
@@ -16,9 +21,10 @@
 #define APP_NAME "OBERVAVE"
 #endif
 #ifndef APP_VER
-#define APP_VER "3.0"
+#define APP_VER "4.0"
 #endif
 #define BOARD_SMK37 0
+#define OBV_RADIO 0                             /* (4.0's Wi-Fi, Link, Bluetooth MIDI: not in a module, as on OberVave's SMK-37) */
 #define FS 44100u
 #define HALF_FRAMES 256u
 
@@ -76,6 +82,43 @@ static void obv_leds_resend(void)               /* (back from the host's module 
         obv_led(id);
 }
 
+/* ---- MIDI out: the main loop's, and the clock's from render() (3.7 CLK OUT), which waits while the main loop writes */
+static volatile uint8_t midi_send_busy;
+static void obv_midi_send(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    midi_send_busy = 1;
+    H->midi_send(st, d1, d2);
+    midi_send_busy = 0;
+}
+static void midi_out_event(uint32_t pkt) { H->midi_send(pkt >> 8 & 0xFFu, pkt >> 16 & 0xFFu, pkt >> 24 & 0xFFu); }
+#define midi_send obv_midi_send                 /* (not hb_fm1.h's: this one says when it writes) */
+
+/* ---- what OberVave reads of the hardware itself: the battery (the host does not read it: none), MASTER (VIBE LINK
+ * sends it on: the host's MASTER gain back as the pot's 0..1023), LIGHTS' backlight (the host's LEDs have none) */
+enum { FM1_ADC_BATT, FM1_ADC_MASTER };
+static int32_t fm1_adc_read(uint32_t ch)
+{
+    uint32_t g;
+    if (ch != FM1_ADC_MASTER) return -1;
+    g = H->master();
+    return (int32_t)(g >= 4096u ? 1023u : g * 1023u / 4096u);
+}
+#define FM1_NCOL 1u
+static uint8_t fm1_led_bg[FM1_NCOL];            /* (setup_apply writes them; nothing reads them) */
+static uint32_t fm1_led_bg_ns;
+
+/* ---- the second core (3.8): the host's, lent to render() one job at a time (hb_host_t c1_run / c1_wait). A half it
+ * does not take (core 1 screened in the first ~0.75 s, or held) runs on one core (take.py: c1_half_start). OberVave's
+ * C1_LOST holds it for good, as here: cpu1_state FAILED, one core until the module starts again */
+#define FELUCCA_CPU1 1
+enum { CPU1_OFF, CPU1_NOSTART, CPU1_FAILED, CPU1_OK };
+static uint8_t cpu1_state;                      /* (init: CPU1_OK on a host that has c1_run) */
+static int fm1_cpu1_run(void (*fn)(uint32_t), uint32_t a) { return H->c1_run(fn, a); }
+static int fm1_cpu1_wait(void) { return H->c1_wait(); }
+static void fm1_cpu1_hold(void) {}              /* (the host holds it: a late job, c1_wait -1) */
+static inline uint32_t fm1_cpu1_ld(const volatile uint32_t *x) { __asm__ volatile("csync" ::: "memory"); return *x; }
+static inline void fm1_cpu1_st(volatile uint32_t *x, uint32_t v) { *x = v; __asm__ volatile("csync" ::: "memory"); }
+
 /* ---- the screen: gfx.c's canvas onto the host's (blit: bytes as the panel takes them, as gfx.c makes them) */
 static void lcd_sync(void) {}
 static void lcd_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c) { H->fill((int32_t)x, (int32_t)y, (int32_t)w, (int32_t)h, c); }
@@ -83,7 +126,7 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 {
     H->blit((int32_t)x, (int32_t)y, (int32_t)w, (int32_t)h, px);
 }
-#define CV_MAX (240u * 120u)
+#define CV_MAX (240u * 112u)                   /* (OberVave's tallest strip: 112 rows; Dinghy's 120) */
 #include "gfx.c"
 
 /* ---- the storage */

@@ -1,29 +1,41 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* OBERVAVE: zvenson's OberVave 3.0 (github.com/zvenson/obervave, bcddc4b), an 8-voice analog-style
+/* OBERVAVE: zvenson's OberVave 4.0 (github.com/zvenson/obervave, f90e541), an 8-voice analog-style
  * polysynth on four tracks with a mixer, effects and a step sequencer, as a fm1-dock module: its own app
  * (obervave/obervave.c, split by take.py: app_init, app_loop) on fm1-dock's host (obervave/platform.c,
- * from obv_platform.inc). Its voices, effects and sequencer render in the host's audio interrupt (as on
- * Dinghy, one core); its panel, screen and MIDI are the host's. HOME held 1.5 s alone opens fm1-dock's
- * module list. */
+ * from obv_platform.inc). Its voices, effects and sequencer render in the host's audio interrupt, the reverb and
+ * part of the voices on the host's second core where it lends it (OberVave 3.8's split); its panel, screen and MIDI
+ * are the host's. Without 4.0's radio (Wi-Fi, Ableton Link, Bluetooth MIDI: the host owns BLE). HOME held 1.5 s
+ * alone opens fm1-dock's module list. */
 #include "obervave/obervave.c"
 
 static void render(int32_t *out, uint32_t n)
 {
-    if (n == HALF_FRAMES)
+    if (n == HALF_FRAMES) {
+        /* CLK OUT (3.7): the clocks of the last half, each at the first block after its time, give or take half a
+         * block (OberVave's own: a 10 kHz timer the module does not have) */
+        clk_tick(fm1_ticks() + HALF_FRAMES * (FM1_TICKS_PER_US * 10000u) / 441u / 2u);
         app_audio(out, n);
+    }
 }
 
 static void ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
+static void midi(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    if (st >= 0xF8u) midi_rt(st);               /* (HB_F_MIDI_RT: clock and transport in the audio interrupt, just before
+                                                 * render, as OberVave takes them where they arrive; the main loop is told) */
+    hbf_midi(st, d1, d2);
+}
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
 
+static uint8_t kp_part[128];                    /* the track a PLAY note began on: its note off goes there too */
 static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its play layer's keys play
                                                       one (keys_in) */
 {
     note &= 127u;
     midi_send((vel ? 0x90u : 0x80u) | MIDI_OUT_CH, note, vel);
-    note_in(vel ? 1u : 0u, note, vel);
+    if (vel) kp_part[note] = (uint8_t)(seq_trk % NTRK);
+    note_in(vel ? 1u : 0u, note, vel, kp_part[note]);
     if (notes_shown()) dirty_steps = dirty_page = 1;
 }
 
@@ -41,6 +53,7 @@ static void draw(uint32_t full)
 static int init(const hb_host_t *h)
 {
     H = h;
+    cpu1_state = HB_HOST_HAS(h, c1_wait) && h->c1_run && h->c1_wait ? CPU1_OK : CPU1_OFF;
     app_init();
     obv_leds_resend();
     hb_play_entry(H, key_play);
@@ -60,6 +73,12 @@ static void release(void)
     ps_dirty = 0;
     if (set_dirty) settings_save(&set, sizeof set);
     set_dirty = 0;
+    if (pend_slot) {                            /* (3.5) MEMORY's SAVE, which waits for the sound to stop as well */
+        i = pend_slot - 1u;
+        slot_save(i, &pat_old, sizeof pat_old, &psnd[i], sizeof psnd[i]);
+        pend_slot = 0;
+    }
 }
 
-HB_DESC = {HB_ABI, "OBERVAVE", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "OBERVAVE", init, release, note, cc, render, ui, draw, 0, 0,
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_MIDI_RT, midi};

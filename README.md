@@ -235,7 +235,7 @@ RAM needs it. The originals are linked; their manuals apply.
 | --- | --- | --- | --- | --- |
 | **CS-1** | twochannels | 8, two layers each | 52 KiB | A CS-80-style polysynth: two layers, its tone bars, effects and user presets, velocity and aftertouch from the keys. Half its voices on the second core. [The original](https://github.com/twochannels/CS-1). |
 | **Scintilla** | Joakim Eriksson | 8 | 58 KiB | The 1981 Elka Synthex: all 80 factory patches, the laser harp ("Ring mod.") among them. Half its voices on the second core. [Its page](https://joakimeriksson.github.io/scintilla-fm1/). |
-| **OberVave** | zvenson | 8, shared by four tracks | 149 KiB | A four-track analog-style poly with arpeggiator, sequencer and effects. [The original](https://github.com/zvenson/obervave). |
+| **OberVave** | zvenson | 8, shared by four tracks | 191 KiB | OberVave 4.0: a four-track analog-style poly with a mixer, arpeggiator, sequencer, scales and chords, and effects (without 4.0's Wi-Fi, Link and Bluetooth: the dock's own). The reverb and some voices on the second core. [The original](https://github.com/zvenson/obervave). |
 | **SINE** | zvenson (Dinghy) | 4 | in the host | Dinghy's sine: the fallback when a module fails, and the smallest module to copy. |
 
 **Added with one click on [the page](https://joakimeriksson.github.io/fm1-dock/#modules)**, or with `tools/dock.py deploy`:

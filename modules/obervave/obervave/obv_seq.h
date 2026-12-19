@@ -217,10 +217,94 @@ static void seq_auto(uint32_t t, uint32_t i)
         live_p[t].v[a->param] = v;
     }
 }
+/* MIDI clock lock. The clock's tempo alone lets our beat slide off the master's (its 48-frame rounding, the 0.3 % it
+ * must move before it is taken, the jitter): ~0.4 s in 5 minutes. So where the master's quarter (24 clocks from its
+ * START) falls against our beat is measured, and the next quarter of ours is stretched or shortened by part of it, a
+ * PI loop: the proportional half takes the phase back, the integral the tempo's offset. Beat, tracks and arp all read
+ * the one quarter latched on the beat (seq_q), so the tracks stay on the beat while it moves. */
+static uint32_t ext_seen, ext_q0;
+static int32_t ext_err, ext_i;                  /* frames, + = our beat came early */
+/* (3.9, the user 2026-12-12: an FM-1 beside a VIBE "läuft auseinander") started here with PLAY while a clock comes in,
+ * no START from the master: the tempo alone again, ~60 ms a minute at 97 BPM. ctl_ext_lock 2 = locked to the clock all
+ * the same, where our beat stood against its quarters at the first one (ext_ref): that distance is kept. */
+static int32_t ext_ref; static uint32_t ext_ref_ok;
+static void ext_measure(void)                   /* (each block) a master's quarter began: how far off our beat is */
+{
+    uint32_t q = quarter_len();
+    int32_t e;
+    if (!ctl_ext_lock && ctl_ext_quarter) { ctl_ext_lock = 2u; ext_ref_ok = 0; ext_seen = ctl_ext_beats; return; }
+    if (ext_seen == ctl_ext_beats) return;
+    ext_seen = ctl_ext_beats;
+    if (!ctl_ext_lock || !ctl_ext_quarter) return;
+    e = seq_beat_cnt < q / 2u ? (int32_t)seq_beat_cnt : (int32_t)seq_beat_cnt - (int32_t)q;
+    if (ctl_ext_lock == 2u) {
+        if (!ext_ref_ok) { ext_ref = e; ext_ref_ok = 1; return; }
+        e -= ext_ref;
+        if (e > (int32_t)(q / 2u)) e -= (int32_t)q; else if (e < -(int32_t)(q / 2u)) e += (int32_t)q;
+    }
+    ext_err = e;
+}
+static void ext_latch(void)                     /* (on our beat) the quarter that starts now */
+{
+    int32_t q = (int32_t)ctl_ext_quarter, c = 0, lim;
+    seq_q = tempo_quarter();
+    if (!q) { ext_err = ext_i = 0; return; }
+    lim = q / 64;
+    if (ctl_ext_quarter != ext_q0) {            /* the tempo measured again: a small step is the measurement's own (its
+                                                 * jitter, 256-frame blocks over 2 s), the quarter goes on as it was;
+                                                 * a big one is a new tempo, its offset new too */
+        int32_t d = (int32_t)ext_q0 - q;
+        ext_i = ext_q0 && d >= -lim && d <= lim ? ext_i + d : 0;
+        ext_q0 = ctl_ext_quarter;
+    }
+    if (ctl_ext_lock) {
+        ext_i = clampi(ext_i + ext_err / 8, -lim, lim);
+        lim = q / 32; c = clampi(ext_i + ext_err / 2, -lim, lim);   /* (at most ~3 % a quarter: no audible lurch) */
+    }
+    ext_err = 0;
+    seq_q = (uint32_t)(q + c);
+}
+
+/* MIDI clock out (3.7; asked for by several: a drum machine or a groovebox following OberVave over USB): 24 clocks a
+ * quarter, the first on the beat, START with the tracks' first step (after a count-in), STOP at the stop; stopped the
+ * clock runs on (the follower keeps the tempo). Placed here to the block, each with the time it is due (the half's
+ * start + its frame + one half: about when it is heard); the 10 kHz timer hands them to the USB then (clk_tick in
+ * obervave.c), so they do not leave in bunches of an audio half. Not while a MIDI clock leads (no echo). */
+#define CKQ 32u
+static struct { uint32_t due; uint32_t st; } ck_q[CKQ];
+static volatile uint32_t ck_w, ck_r;
+static uint32_t ck_acc, ck_k;
+static void ck_put(uint32_t st)
+{
+    TRACE('K', st, eng_t - CTL);
+    if (ck_w - ck_r >= CKQ) return;
+#ifndef OBV_HOST
+    ck_q[ck_w % CKQ].due = ck_t0 + (ck_off + 256u) * (FM1_TICKS_PER_US * 10000u) / 441u;
+#endif
+    ck_q[ck_w % CKQ].st = st;
+    ck_w++;
+}
+static int ck_on(void) { return ctl_clk_out && (!ctl_ext_quarter || ctl_ext_link); }
+static void ck_tick(uint32_t q, uint32_t beat, uint32_t run)   /* per block; beat: this block is one */
+{
+    if (!ck_on()) { ck_acc = 0; ck_k = 0; return; }
+    if (beat) { ck_put(0xF8u); ck_k = 1; ck_acc = 0; return; }
+    ck_acc += CTL * 24u;
+    if (ck_acc >= q && (ck_k < 24u || !run)) {  /* (running: 24 a beat, the 25th is the next beat's) */
+        ck_acc -= q;
+        ck_k++;
+        ck_put(0xF8u);
+    }
+}
+
 static void seq_tick(void)
 {
     uint32_t t, q;
     if (!ctl_seq_run) {
+        seq_q = 0;
+        if (ctl_ext_lock == 2u) ctl_ext_lock = 0;   /* (our own lock: the next start finds its place anew) */
+        if (seq_was && ck_on()) ck_put(0xFCu);
+        ck_tick(quarter_len(), 0, 0);
         if (seq_was) { for (t = 0; t < NTRK; t++) seq_release_t(t); seq_was = 0; }
         seq_take_requests();                    /* (stopped: a pad switches its track at once) */
         return;
@@ -233,12 +317,18 @@ static void seq_tick(void)
         seq_beat_n = 0;
         count_left = ctl_count ? 4u : 0u;
         seq_was = 1;
+        if (!ctl_count && ck_on()) ck_put(0xFAu);
+        seq_q = ext_q0 = 0; ext_err = ext_i = 0; ext_seen = ctl_ext_beats;   /* (the master's quarters from here) */
+        ext_ref_ok = 0;
     }
+    ext_measure();
+    if (seq_beat_cnt < CTL) ext_latch();
     q = quarter_len();
     if (seq_beat_cnt < CTL) {                   /* a beat (in this block): the PLAY light, the click, the count-in; a downbeat: requests */
         if (ctl_count && !count_left) {         /* counted in: the tracks from the top, now */
             ctl_count = 0;
             seq_beat_n = 0;
+            if (ck_on()) ck_put(0xFAu);
             for (t = 0; t < NTRK; t++) seq_from_top(t);
         }
         if (!ctl_count && seq_beat_n % BAR_BEATS == 0u) {   /* the bar's first beat: what waited for it */
@@ -256,13 +346,16 @@ static void seq_tick(void)
             }
             seq_take_requests();
         }
+        TRACE('B', seq_beat_n, eng_t - CTL - seq_beat_cnt);   /* (tests/clock_sync_test.py: the beat's frame) */
         ui_seq_beat++;
         ui_seq_bar_beat = seq_beat_n % BAR_BEATS;
         if (ctl_click || ctl_count) click_start(seq_beat_n % BAR_BEATS == 0u);
         seq_beat_n++;
         if (count_left) count_left--;
         ui_seq_count = ctl_count ? count_left + 1u : 0u;
-    }
+        ck_tick(q, 1, 1);
+    } else
+        ck_tick(q, 0, 1);
     seq_beat_cnt += CTL;
     if (seq_beat_cnt >= q)                      /* the next beat: what is over keeps going (a DAW's quarter is any length) */
         seq_beat_cnt = seq_beat_cnt - q < CTL ? seq_beat_cnt - q : 0u;
