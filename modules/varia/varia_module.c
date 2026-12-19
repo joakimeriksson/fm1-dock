@@ -672,6 +672,19 @@ static void cc_part(uint32_t k, uint32_t a, uint32_t b)   /* (render) a CC to pa
     if (k < NPARTS && a == 74u && b != cut_cc[k]) cut_apply(k, b);
     if (k < NPARTS && a == 7u) lvl_req[k] = (uint8_t)(b + 1u);   /* (the main loop: after a song's start is noted) */
 }
+/* a part's notes that came while its patch changed (a program change in the song: the main loop loads the patch a
+ * few frames later): held back, and started with the new patch when it is in (tk_flush), not with the old one */
+#define TK_HOLD 6u
+static uint8_t tk_hn[NPARTS], tk_hk[NPARTS][TK_HOLD][2];
+static void tk_flush(void)                      /* (render, a block's start) the held notes of a part loaded now */
+{
+    for (uint32_t tr = 0; tr < NPARTS; tr++) {
+        if (!tk_hn[tr] || pblock[tr]) continue;
+        cpart = tr;
+        for (uint32_t i = 0; i < tk_hn[tr]; i++) { note_on(tk_hk[tr][i][0], tk_hk[tr][i][1]); starts++; }
+        tk_hn[tr] = 0;
+    }
+}
 /* (render) the tracker's rows: notes start where the row falls in the block (as the arp's), let go there too */
 static void tk_note(uint32_t tr, uint32_t note, uint32_t vel)
 {
@@ -681,8 +694,14 @@ static void tk_note(uint32_t tr, uint32_t note, uint32_t vel)
         return;
     }
     cpart = tr;
+    if (pblock[tr]) {                           /* (its patch changing: held back; one let go before it starts: gone) */
+        uint32_t i, n = tk_hn[tr];
+        for (i = 0; i < n && tk_hk[tr][i][0] != note; i++) ;
+        if (i < n) { tk_hk[tr][i][0] = tk_hk[tr][n - 1u][0]; tk_hk[tr][i][1] = tk_hk[tr][n - 1u][1]; tk_hn[tr] = (uint8_t)--n; }
+        if (vel && n < TK_HOLD) { tk_hk[tr][n][0] = (uint8_t)note; tk_hk[tr][n][1] = (uint8_t)vel; tk_hn[tr] = (uint8_t)(n + 1u); }
+        if (vel) return;
+    }
     if (vel) {
-        if (pblock[tr]) return;                 /* (its patch changing) */
         uint32_t was = ages;
         note_on(note, vel);
         starts++;
@@ -700,7 +719,16 @@ static void tk_note(uint32_t tr, uint32_t note, uint32_t vel)
 }
 static void tk_fx(uint32_t tr, uint32_t c, uint32_t v)
 {
-    if (c == TR_PC) { pc_req[tr < NPARTS ? tr : NPARTS] = (uint16_t)(v + 1u); return; }
+    if (c == TR_PC) {
+        /* the part's notes from here held back until its new patch is in (the main loop clears pblock): none of them
+         * with the old sound. (Not when the patch is the one it has: nothing would clear it.) */
+        if (tr < NPARTS) {
+            int32_t idx = clampi((int32_t)v, 0, (int32_t)n_patches() - 1);
+            if (idx != (tr ? ploaded[tr] : sel)) pblock[tr] = 1;
+        }
+        pc_req[tr < NPARTS ? tr : NPARTS] = (uint16_t)(v + 1u);
+        return;
+    }
     if (tr < NPARTS) cc_part(tr, c, v);
 }
 #endif
@@ -897,7 +925,7 @@ static void events(void)
 /* one lane's voices: the unison ones' stacks of this lane (they glide a block at a time: render() steps them before
  * the lanes start), and every other voice of the rest, in CHUNKs while one of them glides (a voice rendered in pieces
  * gives the same bits) */
-static uint32_t fade_n;
+static uint32_t fade_n, blk_prev;             /* blk_prev: the last block's render, all of it (ticks) */
 static void vrender(uint32_t v, uint32_t l, float *L, float *R, uint32_t a, uint32_t k, va_scratch_t *sc)
 {
     if (!k) return;
@@ -979,6 +1007,7 @@ static void render(int32_t *out, uint32_t n)
         uint32_t want = tr_run && tr_song.bpm >= 40u ? tr_song.bpm : (uint32_t)settings.tempo;
         if (want != t_bpm) { t_bpm = want; va_set_tempo((float)want); }
     }
+    tk_flush();
     for (uint32_t d = 0, k; d < n; d += k) { tk_off = d; k = tr_step(n - d); }
     tk_off = 0;
 #endif
@@ -1092,6 +1121,8 @@ static void render(int32_t *out, uint32_t n)
          * started): the oldest released voice is cut, else the oldest held one let go */
         static uint32_t over;
         uint32_t tl0 = tl + mfx_ticks, busy = tl0 > c1_ticks ? tl0 : c1_ticks;   /* (core 0: the effects too) */
+        if (blk_prev > busy) busy = blk_prev;   /* (the whole block as it ran last: events, the tracker, the wait
+                                                 * for core 1, the mix too; the unit's overruns are of that) */
         last_load = (float)busy / (float)BLOCK_TICKS;
         load0 = (float)tl0 / (float)BLOCK_TICKS;
         load1 = (float)c1_ticks / (float)BLOCK_TICKS;
@@ -1108,6 +1139,7 @@ static void render(int32_t *out, uint32_t n)
         if (slot[i] && !vheld[i] && va_voice_done(slot[i])) slot[i] = 0;
     {
         uint32_t d0 = H->ticks() - t0, d1 = lanes == 2 ? c1_ticks : 0u, nv = 0;
+        blk_prev = d0;
         if (d0 > worst0) worst0 = d0;
         if (d1 > worst1) worst1 = d1;
         for (i = 0; i < VMAX; i++) nv += slot[i] != 0;
@@ -2933,8 +2965,9 @@ static void pc_sync(void)
     } else if (!tr_run && was_run) {
         was_run = 0;
         for (uint32_t k = 0; k <= NPARTS; k++) pc_req[k] = 0;
-        for (uint32_t k = 0; k < NPARTS; k++) lvl_req[k] = 0;
+        for (uint32_t k = 0; k < NPARTS; k++) { lvl_req[k] = 0; tk_hn[k] = 0; }
         if (mine.sel != sel) pc_req[0] = (uint16_t)(mine.sel + 1);
+        else if (!pc0_wait) pblock[0] = 0;      /* (a change the tracker held, not done) */
         for (uint32_t k = 0; k < 3u; k++) settings.psel[k] = mine.psel[k];
         for (uint32_t k = 0; k < NPARTS; k++) settings.plevel[k] = mine.plevel[k];
         if (settings.keys != mine.keys) keys_to(mine.keys);
@@ -3120,7 +3153,7 @@ static void parts_sync(void)
     for (int k = 1; k < NPARTS; k++) {
         int32_t want = clampi(settings.psel[k - 1], 0, (int32_t)n_patches() - 1);
         plv[k] = ((float)settings.plevel[k] / 127.0f) * ((float)settings.plevel[k] / 127.0f);
-        if (want == ploaded[k]) continue;
+        if (want == ploaded[k]) { if (!pc_req[k]) pblock[k] = 0; continue; }   /* (one the tracker held: none to load) */
 #if VARIA_TRACKER                               /* (TRACKER: only the part's voices out, unless the room changes: a
                                                  * program change in a song does not stop the other parts) */
         {
