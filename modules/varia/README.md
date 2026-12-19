@@ -230,10 +230,11 @@ light as they are hit. REC is not VARIA's here: it stays the host's record (on t
 On an SMK-37 the faders (FADER BANK on PAGE) edit SHAPE while the knobs edit SOUND (and SOUND on the other pages):
 eight values at once.
 
-**Types:** KICK BOOM, PUNCH, TIGHT, DIST · RIM RIM, STICK · SNARE TONAL, SNAPPY, FAT · CLAP CLASSC, TIGHT, BIG ·
+**Types:** KICK BOOM, PUNCH, TIGHT, DIST, EDM · RIM RIM, STICK · SNARE TONAL, SNAPPY, FAT · CLAP CLASSC, TIGHT, BIG ·
 CLAVE CLAVE, WOOD · the toms SINE, NOISY, SWEEP · the hats METAL, NOISE, BRIGHT · CONGA CONGA, BONGO · SHAKER
 SHAKER, CABASA · COWBELL BELL, METAL · CRASH CRASH, SPLASH, NOISE · TAMB TAMB, JINGLE · RIDE RIDE, BELL.
-**Kits:** STANDRD, CLUB, BOOMY, TIGHT, LOFI, ELECTRO.
+**Kits:** STANDRD, CLUB, BOOMY, TIGHT, LOFI, ELECTRO, EDM (the EDM kick: a sweep from ~2 kHz onto a
+driven sub at A, the big clap, bright hats).
 
 The kit as edited is kept with VARIA's settings (written in silence, as they are); a VARIA before the drums leaves
 the STANDARD kit. The kit renders on whichever core had more room in the last block, inside VARIA's CPU budget (its
@@ -250,9 +251,16 @@ the kit as MULTI and DRUMS have them, which the song may set:
 
 - **program change** on parts 1..4: the part's patch from the set (0..8 OWN 1..9, 9 the set's patch 1, 10 its 2 ...),
   as MULTI's PATCHES; only that part's voices are faded for it (all of them only when the new patch needs more room).
-  On the drum track: a kit (0 STANDRD .. 5 ELECTRO). MIDI in's program changes do the same.
+  On the drum track: a kit (0 STANDRD .. 6 EDM). MIDI in's program changes do the same.
 - **CC 74**: the part's cutoffs moved by (value - 64) x 8 from its patch's, as PLAY's K5 moves them; **CC 7**: its
   level (MULTI's LEVELS). Both from MIDI in too.
+- **RPT** (an FX's number right of PC on KNOB3): a repeat: the track's notes struck again every value clocks (6 a
+  row: 3 32nds, 2 32nd triplets, 4 16th triplets) while they last; the next note or OFF ends it, RPT 0 too. A roll
+  or a ratchet from one cell; `tools/midi2hbk.py` writes one for evenly repeated notes in the file (`--no-repeat`
+  not).
+
+A part's notes wait for its patch while a program change loads it (the first note after the change has its new
+sound, on time). While a song plays, the page follows it: the pattern playing and its row (not while REC).
 
 **The TRACKER page**: FX after DRUMS' KIT (FX x8 from PLAY); HOME back to PLAY; on the SMK-37 `<` `>` too.
 

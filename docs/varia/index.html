@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#f7f5fb" media="(prefers-color-scheme: light)">
 <meta property="og:type" content="website">
 <meta property="og:title" content="VARIA: a four-partial virtual-analog synth for fm1-dock">
-<meta property="og:description" content="Four partials a voice, four parts, a drum kit on channel 10 and a tracker, on the M-VAVE FM-1 and SMK-37, with a built-in effect a patch. Version 0.2, for feedback.">
+<meta property="og:description" content="Four partials a voice, four parts, a drum kit on channel 10 and a tracker, on the M-VAVE FM-1 and SMK-37, with a built-in effect a patch. Version 0.3, for feedback.">
 <meta property="og:url" content="https://joakimeriksson.github.io/fm1-dock/varia/">
 <meta property="og:image" content="https://joakimeriksson.github.io/fm1-dock/media/screen_varia.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -37,7 +37,7 @@
       <h1 id="top-h">VARIA<br><span>four partials, four parts.</span></h1>
       <p class="lede">A four-partial virtual-analog synth for the M-VAVE FM-1 and SMK-37 on fm1-dock.</p>
       <ul class="va-facts" aria-label="At a glance">
-        <li class="pill acc">version 0.2.0, for feedback</li>
+        <li class="pill acc">version 0.3.0, for feedback</li>
         <li class="pill">GPL-3.0</li>
         <li class="pill">by Joakim Eriksson</li>
       </ul>
@@ -77,7 +77,7 @@
     <div class="feat"><h3>4 parts</h3><p>Four patches at once on MIDI channels 1&ndash;4, each with its own level and
       controllers. MULTI picks the patches, the levels and the part the keys play.</p></div>
     <div class="feat"><h3>Drum kit, channel 10</h3><p>16 synthesized instruments with 2&ndash;4 types each and 9
-      parameters, 6 preset kits. No samples. The SMK-37's pads play it; so do the keys.</p></div>
+      parameters, 7 preset kits (EDM the newest). No samples. The SMK-37's pads play it; so do the keys.</p></div>
     <div class="feat"><h3>Tracker</h3><p>5 tracks (the four parts and the drums), 64 patterns of 16 rows, a song of up to
       128 patterns. Record from the keys, save to flash, or make a song from a MIDI file.</p></div>
     <div class="feat"><h3>Lit buttons</h3><p>On the FM-1 the page's own button lights, and every button that does
@@ -226,8 +226,9 @@
         <li><b>Channels 1&ndash;4</b>: VARIA's four parts. <b>Channel 10</b>: the drums, notes 36&ndash;51, up to 3 hits a row.</li>
         <li><b>The 16th grid</b>: a row is a 16th note, a pattern a 4/4 bar. Up to 64 different bars; repeated bars share a pattern, and the song runs up to 128 of them.</li>
         <li><b>One chord per track</b> at a time, up to 3 notes; a new note ends the one before it.</li>
-        <li><b>Program change</b> on a part sets its patch: 0&ndash;8 are OWN 1&ndash;9, 9 is the set's patch 1, 10 its patch 2, and so on. On channel 10 it picks the kit (0&ndash;5).</li>
+        <li><b>Program change</b> on a part sets its patch: 0&ndash;8 are OWN 1&ndash;9, 9 is the set's patch 1, 10 its patch 2, and so on. On channel 10 it picks the kit (0&ndash;6, 6 the EDM kit).</li>
         <li><b>CC 74</b> moves the part's cutoff from its patch's; <b>CC 7</b> sets the part's level.</li>
+        <li><b>Fast repeats</b>: a note struck again and again at an even 32nd or triplet spacing becomes one cell with the tracker's RPT (a roll or a ratchet).</li>
       </ul>
     </div>
     <div class="box">
@@ -269,7 +270,7 @@
 
 <section id="feedback" aria-labelledby="feedback-h">
   <div class="sec-h"><h2 id="feedback-h">Feedback</h2></div>
-  <p class="sub">This is 0.2.0. Open an issue on <a href="https://github.com/joakimeriksson/fm1-dock/issues">GitHub</a>
+  <p class="sub">This is 0.3.0. Open an issue on <a href="https://github.com/joakimeriksson/fm1-dock/issues">GitHub</a>
     titled &ldquo;VARIA: &hellip;&rdquo;, with your unit (FM-1, or the SMK-37 model), the patch and what you did.</p>
   <div class="panel">
     <ul class="va-list">
