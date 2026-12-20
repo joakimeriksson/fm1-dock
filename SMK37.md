@@ -111,9 +111,9 @@ update's staging. So fm1-dock copies the calibration out of it **at its first st
 there, and keeps the copy with its settings (the log says `BLE: the radio's trims kept`). It looks in the whole
 region: where the stock firmware keeps its store on a unit is not measured.
 
-So install fm1-dock **from the stock firmware**, after the stock firmware has run at least once: then the calibration is
-there. If the keyboard ran another firmware that wrote over that region, BLUETOOTH says **NO CAL**: install the stock
-firmware with M-Vave's updater, switch the keyboard on once, then install fm1-dock again.
+If there is no calibration to copy (the keyboard ran another firmware that wrote over that region, or the stock
+firmware never stored one), BLUETOOTH 2 starts the radio from the board's own constant trims instead (the log's rf cal
+source 3): it works without reinstalling the stock firmware (#210).
 
 What is known, and how (fm1-emu runs the stock firmwares of both on the same chip model):
 
