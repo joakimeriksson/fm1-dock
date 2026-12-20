@@ -3,7 +3,7 @@
 """fm1-dock on the M-Vave SMK-37 in fm1-emu (fm1-live, headless; its SMK-37 board from the package's identity):
   ./build.sh --board smk37 && tests/smk_test.py        (FM1_LIVE: an fm1-live that takes SMK-37 velocities, the
                                                        analog inputs `ms:aN:V` and FM1_USB_SEND=@file)
-  - boot: the unit's key curves read, the three modules of the package checked, BLUETOOTH OFF; a key plays the sine;
+  - boot: the unit's key curves read, the three modules of the package checked, no BLUETOOTH; a key plays the sine;
   - the radio's trims: stock's VM (as stock v016 writes it) anywhere in its region is found and copied into the
     settings at boot, at its start (0x9D000) and in its last sector (0xBF000);
   - keys: the middle 27 play as the FM-1's, the outer ones (C3, C6) as notes beyond them, with their velocity;
@@ -13,7 +13,8 @@
   - deploys over USB (the SMK-37 has no MIDI in jack): FM-1 SID into the first area (from 0x70000), AMB-1 into the
     second (from 0xC2000, above the calibration); the stock firmware's mapping marker goes first; both run; the
     protected ranges (the head, BTIF and the calibration, the stock resources, key_mac) are as they were;
-  - BLE-MIDI: FM-1 SID wrote over stock's VM; BLUETOOTH ON from the list starts the radio from the copy (as far as
+  - BLE-MIDI: none in a new flash; the BLUETOOTH add-on deployed over USB, OFF; FM-1 SID wrote over stock's VM;
+    BLUETOOTH ON from the list starts the radio from the copy (as far as
     fm1-emu goes: its start-up program against the emulator's BT registers, then advertising), and from boot after;
   - OCTAVE- held at power-on: the USB rescue, which answers the installers as an SMK-37 (SMK-37 Pro_000)."""
 import os
@@ -32,6 +33,7 @@ import hbdeploy  # noqa: E402
 import hbmod  # noqa: E402
 
 FWSC = SRC / "build" / "fm1-dock-smk37.fwsc"
+BLE_DOCK = SRC / "build" / "modules" / "ble.dock"
 DT = (0xB8000, 0xB9000)
 AREA1, AREA2 = (0x70000, 0xB8000), (0xC2000, 0xE2000)
 PROTECTED = [(0x0, 0x4000), (0xC0000, 0xC2000), (0xF4000, 0xFE000), (0xFF000, 0x100000)]
@@ -126,10 +128,11 @@ def states(log, what):
 
 
 def toggle(at):
-    """BLUETOOTH from the list: PATCH held (HOME, past a module's own panel), K2 (SELECT) down to its last line,
-    SCALE (SEL), PATCH: at .. at + 2950 ms"""
+    """BLUETOOTH in OPTIONS: PATCH held (HOME, past a module's own panel), K2 (SELECT) down to the list's last line
+    (BLUETOOTH), SCALE twice (its page: ON), PATCH twice (OPTIONS, then the module): at .. at + 3650 ms"""
     return [f"{at}:patch", f"{at + 1800}:patch^", f"{at + 2100}:e1:40", f"{at + 2600}:scale", f"{at + 2650}:scale^",
-            f"{at + 2900}:patch", f"{at + 2950}:patch^"]
+            f"{at + 2900}:scale", f"{at + 2950}:scale^", f"{at + 3200}:patch", f"{at + 3250}:patch^",
+            f"{at + 3600}:patch", f"{at + 3650}:patch^"]
 
 
 def planted(src, at):
@@ -193,8 +196,8 @@ def main():
         out, log, _ = live(1500, ["900:k12"], flash)
         check("curves", "SMK-37: the factory key curves" in log, "the unit's key curves read (USRTRIM, 0xC1000)")
         check("modules", sum("slot ok" in ln for ln in log.splitlines()) == 3, "CS-1, Scintilla and OberVave checked")
-        check("ble", states(log, "BLE") == ["OFF"] and "BLE: no radio trims" in log,
-              f"HX checked, BLUETOOTH {states(log, 'BLE')}; no stock VM in a new flash")
+        check("no ble", not states(log, "BLE") and "BLE: no BLUETOOTH add-on" in log,
+              "BLUETOOTH is an add-on: none in a new flash, nothing of HX runs")
         check("sine", peak(out) > 1000, f"a middle key plays the sine (peak {peak(out)})")
         base = flash.read_bytes()
 
@@ -376,7 +379,13 @@ def main():
 
         print("BLE-MIDI")
         gone = after[0x9D000:0x9D000 + len(SMK_VM)] != SMK_VM
-        out, log, _ = live(6500, toggle(900) + ["4800:k12", "5500:k12^"], flash)
+        send, ms = usb_deploy(BLE_DOCK.read_bytes())               # (added as the page adds it: the unit restarts)
+        _, _, usb = live(ms, [], flash, usb=send)
+        st = committed(usb)
+        _, log, _ = live(1500, [], flash)
+        check("ble", st == "done" and states(log, "BLE") == ["OFF"],
+              f"BLUETOOTH added over USB (COMMIT {st}): HX checked, BLUETOOTH {states(log, 'BLE')}")
+        out, log, _ = live(7000, toggle(900) + ["4800:k12", "5500:k12^"], flash)   # (written as the list is left)
         check("ble on", gone and states(log, "BLE set") == ["ON"] and peak(out) > 100,
               f"stock's VM written over ({gone}); BLUETOOTH ON from the list: {states(log, 'BLE set')} (the radio's "
               f"start-up ran, from the copy); the module plays on (peak {peak(out)})")
