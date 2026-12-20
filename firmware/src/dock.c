@@ -3483,8 +3483,8 @@ static void play_note(uint32_t ch, uint32_t key, uint32_t vel)
  * only when nothing plays: no key held, 2 s after the last change and the last MIDI note on / off, and the sound
  * itself quiet for ST_QUIET_MS (platform.c audio_loud_ms: a held MIDI note, the sustain pedal, a release, an echo, a
  * sequence all count). A module that never goes quiet keeps its changes in RAM until it does, or until the next module
- * switch (start_module writes them before the new one sounds): later, never a click. Deploys, deletes and BLE's
- * trims write at once (store_flush), as before. */
+ * switch (start_module writes them before the new one sounds) or the list is left (OPTIONS: a menu, not playing).
+ * Deploys, deletes and BLE's trims write at once (store_flush), as before. */
 #define ST_QUIET_MS 1500u
 static int store_due(uint32_t held)
 {
@@ -4216,6 +4216,11 @@ static void app_main(void)
                         st.sel_key = mods[cur].key;
                         store_touch();
                     }
+                } else if (st_dirty) {          /* the list or OPTIONS left, the same module: what was changed there
+                                                 * (BLUETOOTH ON, MIDI CH, ...) is written now, not once the sound is
+                                                 * quiet, which a module that never goes quiet would never be; a menu,
+                                                 * not playing (audio_hold covers the erase) */
+                    store_flush();
                 }
             }
         } else if (panel) {                     /* every button and encoder is the module's */
