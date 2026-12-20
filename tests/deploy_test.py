@@ -77,6 +77,9 @@ def live(mode, ms, keys, flash, cut=None):
         return r.stdout, dock.read_log(ram.read_bytes()) if mode == "shot" else None
 
 
+SETTINGS_AT = 0x95000                           # dock.c, the FM-1's settings sector
+
+
 def ops(out):
     for ln in out.splitlines():
         if ln.startswith("flash: "):
@@ -169,6 +172,8 @@ def main():
 
         # a damaged transfer: refused before any erase / program
         f3 = wd / "f3.bin"
+        live("shot", 1000, [], f3)
+        before = f3.read_bytes()
         frames = hbdeploy.deploy_frames(v1)
         cmd, payload = frames[3]
         frames[3] = (cmd, payload[:20] + bytes([payload[20] ^ 1]) + payload[21:])   # (its own frame CRC made anew)
@@ -179,8 +184,12 @@ def main():
             keys.append(f"{int(t)}:m{f.hex()}")
             t += len(f) * hbdeploy.BYTE_MS + (400 if c == hbdeploy.BEGIN else 0)
         out, log = live("shot", int(t) + 2500, keys + [f"{int(t) + 2000}:{NOTE}"], f3)
-        check("bad_transfer", "deploy failed 00000001" in log and ops(out) == 0 and peak(out) > 1000,
-              f"a chunk changed on the way: BAD CRC at COMMIT, {ops(out)} erases / programs, the sine plays on")
+        after = f3.read_bytes()                 # (the settings may be: the module started again writes what is
+        same = before[:SETTINGS_AT] == after[:SETTINGS_AT] and \
+            before[SETTINGS_AT + 0x1000:] == after[SETTINGS_AT + 0x1000:]   # pending, as it starts: dock.c start_module)
+        check("bad_transfer", "deploy failed 00000001" in log and same and peak(out) > 1000,
+              f"a chunk changed on the way: BAD CRC at COMMIT, the flash {'as it was' if same else 'CHANGED'} but for the "
+              f"settings ({ops(out)} erases / programs), the sine plays on")
 
         # power cuts at every erase / program
         def cuts(name, base, blob, allowed):
