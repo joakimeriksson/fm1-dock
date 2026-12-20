@@ -992,7 +992,7 @@
  },
  "ble": {
   "file": "ble.dock",
-  "version": "1",
+  "version": "2",
   "source": "modules/ble: firmware/src/ble (Optimist's BLE stack, w0ts/optimist 2b559c1d, as HX), fm1-dock 1.1",
   "by": "w0ts (Optimist), Joakim Eriksson",
   "songs": "",

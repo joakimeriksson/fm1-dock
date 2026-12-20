@@ -4,7 +4,8 @@
 without a radio model. Every case but none runs on a flash with BLUETOOTH added over the DIN jack (as the page adds it):
   added     the add-on deployed: the unit restarts and finds it; BLUETOOTH OFF
   off       the default: HX found and checked, BLUETOOTH OFF, the radio never started; the sine plays
-  nocal     BLUETOOTH ON from the list, no stored trims: NO CAL, nothing started; ON kept after a reboot
+  nocal     BLUETOOTH ON from the list, no stored trims (no VM, no copy): the radio starts with the board's constants
+            for 106 / 107 / 108 (187 measured), advertises; after a reboot it advertises from boot (#210: was NO CAL)
   trims     stock's VM at 0xE8000 (Optimist's V15 extract): ON runs the radio's start-up program against
             the emulator's empty BT registers within its bounds, then advertises; the sine plays on; after a
             reboot it advertises from boot; 0xE7000-0xE9FFF is left as it was
@@ -82,6 +83,12 @@ def states(log, what):
     return [int(v, 16) for v in re.findall(rf"^\s*\d+ {what} ([0-9a-f]{{8}})\s*$", log, re.M)]
 
 
+def rf_from(log):
+    """where 106 / 107 / 108 came from (hx.c hx_diag d[3] bits 24-25: 1 the VM, 2 the copy, 3 the constants), else None"""
+    m = re.search(r"^\s*\d+ BLE rf cal: mode fail mid bank121 ms ([0-9a-f]{8})\s*$", log, re.M)
+    return int(m.group(1), 16) >> 24 & 3 if m else None
+
+
 def names(st):
     return [ST.get(x, x) for x in st]
 
@@ -109,11 +116,13 @@ def main():
     shutil.copy(BASE, fl)
     s, log = run("nocal", toggle(700) + "," + NOTE, 5000, fl)   # (the settings saved 2 s after the last note)
     st = states(log, "BLE set")
-    et.check("nocal", st == [1] and et.peak(s, 1.5, 2.0) > 1000,
-             f"ON with no trims: {names(st)}, the sine's peak {et.peak(s, 1.5, 2.0)}")
-    s, log = run("nocal_again", "", 1200, fl)
+    et.check("nocal", st == [3] and rf_from(log) == 3 and et.peak(s, 1.5, 2.0) > 1000,
+             f"ON with no trims: {names(st)}, trims from {rf_from(log)} (3: the constants), "
+             f"the sine's peak {et.peak(s, 1.5, 2.0)}")
+    s, log = run("nocal_again", NOTE, 2600, fl)
     st = states(log, "BLE")
-    et.check("nocal_kept", st == [1], f"after a reboot: {names(st)} (ON kept, still no trims)")
+    et.check("nocal_boot", st == [3] and et.peak(s, 1.5, 2.0) > 1000,
+             f"after a reboot: {names(st)} from boot, the sine's peak {et.peak(s, 1.5, 2.0)}")
 
     fl = OUT / "trims.flash"
     fl.unlink(missing_ok=True)
@@ -125,7 +134,7 @@ def main():
     vm_before = bytes(f[0xE7000:0xEA000])
     s, log = run("trims", toggle(700) + "," + NOTE, 5000, fl)
     st = states(log, "BLE set")
-    et.check("trims", st == [3] and et.peak(s, 1.5, 2.0) > 1000,
+    et.check("trims", st == [3] and rf_from(log) == 1 and et.peak(s, 1.5, 2.0) > 1000,
              f"ON with stock's trims: {names(st)} (the radio's start-up ran), the sine's peak {et.peak(s, 1.5, 2.0)}")
     et.check("trims_vm_kept", fl.read_bytes()[0xE7000:0xEA000] == vm_before, "0xE7000-0xE9FFF as it was")
     s, log = run("trims_again", NOTE, 2600, fl)

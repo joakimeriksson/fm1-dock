@@ -43,6 +43,14 @@ static uint8_t was_conn, on, up, rf_src, held_boot, kept_new;
 static uint8_t held[16][16];                    /* the notes a central has on: bit per note, per channel (TIMER5's) */
 static uint8_t kept[HX_KEPT];
 static struct ble_rf_trims use;
+/* rf_src past ble_vm.h's: no stored set (no VM, no copy), the radio started with the SDK board's constants for 106, 107
+ * and 108 (fm1-base 62b1ad5, its docs/bt/RF-CALIBRATION.md §3.1, §3.3, §3.4: crystal load 0B 0B, PA bias, Wi-Fi gains 0);
+ * 187 is measured anyway (HX_RF_CAL 2). Stock writes no 187 on some units, and firmwares that use the flash at 0xE5000
+ * (fm1-base's PLAT_XDATA1, fm1-base#14) erase its VM at 0x0E8000: those units had NO CAL (#210) */
+#define HX_RF_CONST 3u
+#if HX_RF_CAL == 2u
+static const struct ble_rf_trims HX_TRIMS = {{0x0B, 0x0B}, {1, 7, 4, 7, 11, 1, 7}, {0}, {0}};
+#endif
 #include "hx_dev.c"                             /* DEVICES: connecting out (BLE_CENTRAL) */
 _Static_assert(HX_DEVREC == BLE_DEV_STORE_SIZE, "the device record");
 
@@ -169,7 +177,8 @@ static int radio_start(void)
         kept_new = 1;
     }
     ble_init(a, rnd);
-    ble_rf_copy_get(kept + 8, &use);            /* (the VM's set: ble_rf_choose made the copy from it) */
+    if (rf_src != HX_RF_CONST)
+        ble_rf_copy_get(kept + 8, &use);        /* (the VM's set: ble_rf_choose made the copy from it) */
     fm1_rf_cal_mode = HX_RF_CAL;
     ble_hw_wl82_start(&use);
     up = 1;
@@ -225,10 +234,11 @@ static uint32_t sat(uint32_t v, uint32_t max) { return v > max ? max : v; }
 static void hx_diag(uint32_t d[HX_DIAG_N])      /* the main loop (reads only) */
 {
     /* d[3]: the radio's start (fm1_rf_cal.h): mode << 28 | scan failed << 27 | trim failed << 26 | the mid bank << 16
-     * | the bank at fbds 121 << 8 | the scan in ms (8 bits); d[4]: the trim in ms << 16 | the BT TX trims' 0x2FC10 [15:0]
+     * | where 106 / 107 / 108 came from << 24 (1 the VM, 2 the copy, 3 the board's constants) | the bank at fbds 121 << 8
+     * | the scan in ms (8 bits); d[4]: the trim in ms << 16 | the BT TX trims' 0x2FC10 [15:0]
      * as written (CMPUK2 << 8 | CMPUK1); d[5]: limit[0] << 24 | limit[23] << 16 | limit[46] << 8 | the top bank */
     d[3] = (uint32_t)fm1_rf_cal_mode << 28 | (uint32_t)(fm1_rfc_scan_rc != 0) << 27 | (uint32_t)(fm1_rfc_trim_rc != 0) << 26
-           | (uint32_t)fm1_rfc.mid << 16 | (uint32_t)fm1_rfc.bank121 << 8 | sat(fm1_rfc.us_scan / 1000u, 255u);
+           | (uint32_t)(rf_src & 3u) << 24 | (uint32_t)fm1_rfc.mid << 16 | (uint32_t)fm1_rfc.bank121 << 8 | sat(fm1_rfc.us_scan / 1000u, 255u);
     d[4] = sat(fm1_rfc.us_total / 1000u, 0xFFFFu) << 16 | (up ? FM1_BT_C10 & 0xFFFFu : 0u);
     d[5] = (uint32_t)fm1_rfc.limit[0] << 24 | (uint32_t)fm1_rfc.limit[23] << 16 | (uint32_t)fm1_rfc.limit[46] << 8
            | fm1_rfc.top;
@@ -269,6 +279,12 @@ static uint32_t hx_init(const hx_host_t *h, const uint8_t rec[HX_KEPT], uint32_t
     rf_src = (uint8_t)ble_rf_choose(complete, &vm, info.area, kept + 8, &use, &save);
     if (save)
         kept_new = 1;
+#if HX_RF_CAL == 2u
+    if (rf_src == BLE_RF_NONE) {                /* (nothing kept: the constants are the same at every start) */
+        ble_cpy((uint8_t *)&use, (const uint8_t *)&HX_TRIMS, BLE_RF_TRIMS_SIZE);   /* (no memcpy here) */
+        rf_src = HX_RF_CONST;
+    }
+#endif
     ble_hw_wl82_attach();                       /* the two vectors, masked: no BLE / RF register written */
     held_boot = (uint8_t)(want && rf_src != BLE_RF_NONE && !ble_boot_radio((int)want, failed, 1));
     on = 0;
