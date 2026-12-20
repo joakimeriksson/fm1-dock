@@ -1334,7 +1334,8 @@ static int bank_put(uint32_t key, const void *p, uint32_t n)   /* (p in RAM, n u
         return 0;
     }
     audio_hold();                               /* (the DMA plays one level while the flash is busy, not a loop) */
-    if ((rc = fl_erase4k(at, &took)) == 0 && (rc = fl_erase4k(at + 0x1000u, &took)) == 0 &&
+    if ((rc = fl_erase4k(at, &took)) == 0 && (audio_hold(), rc = fl_erase4k(at + 0x1000u, &took)) == 0 &&   /* (again:
+                                                 * the interrupt rendered a block between the two) */
         (rc = fl_write(at + 16u, (const uint8_t *)p, n)) == 0 &&
         (rc = fl_write(at, (const uint8_t *)h, sizeof h)) == 0)   /* the header last */
         rc = bank_check(at, h);                 /* (a chip that took the commands and kept nothing: read back) */
