@@ -84,8 +84,14 @@ void va_mfx_reset(va_mfx_t *m)
 void va_mfx_set(va_mfx_t *m, const int16_t *x)
 {
     int t = x[VX_MFX_TYPE] > 0 && x[VX_MFX_TYPE] < VA_MFX_N ? x[VX_MFX_TYPE] : 0, newt = t != m->type;
-    const int16_t *p = &x[VX_MFX_P1];
+    int16_t p[6];                               /* each in its range: a received or hand-made patch's are as they come
+                                                 * (BITS -128 would be NaN, a negative DELAY reads behind the line) */
     for (int i = 0; i < VX_N; i++) m->x[i] = x[i];
+    for (int i = 0; i < 6; i++) {
+        int v = x[VX_MFX_P1 + i], lo = va_mfx_prm[t][i].lo, hi = va_mfx_prm[t][i].hi;
+        p[i] = (int16_t)(v < lo ? lo : v > hi ? hi : v);
+        m->x[VX_MFX_P1 + i] = p[i];
+    }
     if (!ws_made) ws_make();
     m->type = t;
     m->sync = 0;
