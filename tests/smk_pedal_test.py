@@ -9,6 +9,7 @@ are taken out of dock.c as they are and run against simulated jack readings, onc
   - EXPRESSION, the pedal plugged in after power-on (the jack read the empty ~985 until then, and the plug's way in
     passes it): toe down still reaches 127 (it stopped at about 57 %), heel down 0;
   - the pedal pulled out and another one with a smaller range plugged in: that one reaches 0 and 127 too;
+  - a pedal resting at an end at power-on, and one whose toe end reads near the empty jack's: 0 to 127 too;
   - nothing plugged in: nothing sent."""
 import re
 import subprocess
@@ -50,7 +51,7 @@ int main(int argc, char **argv)
     int c = atoi(argv[1]), k;
     srand(1);
     MODE = c < 10 ? PEDAL_SUSTAIN : PEDAL_EXPR;
-    int rest = c == 1 || (c >= 10 && c != 10) ? 985 : c == 2 ? 60 : 300;
+    int rest = c == 16 ? 40 : c == 1 || (c >= 10 && c != 10) ? 985 : c == 2 ? 60 : 300;
     hold(rest, 320, 2);                         /* power-on: what the jack reads */
     switch (c) {
     case 1: case 2:                             /* a switch pedal: open 985 / closed 60 at rest */
@@ -77,6 +78,14 @@ int main(int argc, char **argv)
         lo11 = 999; hi11 = -1;
         for (k = 0; k < 3; k++) { sweep(300, 700, 300); hold(700, 60, 2); sweep(700, 300, 300); hold(300, 60, 2); }
         sweep(300, 700, 300); hold(700, 60, 2);
+        break;
+    case 16:                                    /* in at power-on, resting heel down (40): swept to 560 and back */
+        for (k = 0; k < 3; k++) { sweep(40, 560, 300); hold(560, 60, 2); sweep(560, 40, 300); hold(40, 60, 2); }
+        break;
+    case 15:                                    /* plugged in later, its toe end ~960 (near the empty jack's 985) */
+        plug(985, 40);
+        for (k = 0; k < 3; k++) { sweep(40, 960, 300); hold(960, 60, 2); sweep(960, 40, 300); hold(40, 60, 2); }
+        sweep(40, 960, 300); hold(960, 60, 2);
         break;
     case 14:                                    /* nothing plugged in */
         hold(985, 5000, 3);
@@ -128,6 +137,10 @@ def main():
             check(f"expression plugged in later, {what}", v["lo"] == 0 and v["hi"] == 127 and v["last"] in (0, 127), out)
         v, out = run(13)
         check("another pedal", v["lo"] == 0 and v["hi"] == 127, f"the first out, a smaller one in: {out}")
+        v, out = run(16)
+        check("expression at power-on, heel down", v["lo"] == 0 and v["hi"] == 127, f"resting at an end: {out}")
+        v, out = run(15)
+        check("expression plugged in later, toe end near the empty jack", v["lo"] == 0 and v["hi"] >= 125, out)
         v, out = run(14)
         check("nothing plugged in", v["cc11"] == 0 and v["on64"] == 0, out)
     if failures:

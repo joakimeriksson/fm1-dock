@@ -3682,15 +3682,14 @@ static void smk_pedal(const hb_module_t *m)
         moved = 0;
         return;
     }
-    if (!moved) {
-        d = r > rest ? r - rest : rest - r;
-        if (d <= MOVE)
-            return;
-    }
-    if (fr - t_steady >= HOLD) {
+    d = r > rest ? r - rest : rest - r;
+    if (fr - t_steady >= HOLD && (rest < OPEN || d > DEAD)) {   /* (an end near the power-on reading counts too, but
+                                                 * not the empty jack's own) */
         lo = r < lo ? r : lo;
         hi = r > hi ? r : hi;
     }
+    if (!moved && d <= MOVE)
+        return;
     if (hi - lo < SPAN)
         return;
     if (!moved) {
