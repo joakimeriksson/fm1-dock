@@ -338,12 +338,17 @@ def main():
 
         print("CS-1's velocity")
         pick = ["900:patch", "1000:patch^", "1400:e1:2", "1900:scale", "2000:scale^"]
-        soft = peak(live(2900, pick + ["2400:k12@15"], flash)[0])
-        hard = peak(live(2900, pick + ["2400:k12@127"], flash)[0])
+        fl = flash.with_name("vel.bin")         # (a pick is kept as the module starts: the runs after start as before)
+        fl.write_bytes(base)
+        soft = peak(live(2900, pick + ["2400:k12@15"], fl)[0])
+        fl.write_bytes(base)
+        hard = peak(live(2900, pick + ["2400:k12@127"], fl)[0])
         check("velocity", hard > soft * 1.3 > 0, f"a hard key louder than a soft one ({hard} > {soft})")
 
         print("Scintilla's SMK buttons")
-        scintilla(flash)
+        fl = flash.with_name("sc.bin")          # (its pick is kept: the deploys below start from the sine, as before)
+        fl.write_bytes(flash.read_bytes())
+        scintilla(fl)
 
         print("deploys over USB")
         f = bytearray(flash.read_bytes())

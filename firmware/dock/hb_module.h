@@ -120,7 +120,9 @@ typedef struct hb_host {
      * could be pressed; a host before the glow lights it) */
     void (*led)(uint32_t id, uint32_t on);
     uint32_t (*rand)(void);
-    /* this module's own settings record (up to 240 bytes), kept in flash when nothing plays */
+    /* this module's own settings record (up to 240 bytes), kept in flash when nothing plays (the host writes it once
+     * the sound has been quiet 1.5 s, 2 s after the change, and only if it differs from the flash's; save() itself
+     * only copies it: call it as often as it changes) */
     int (*load)(void *p, uint32_t n);           /* 0: loaded */
     void (*save)(const void *p, uint32_t n);
     void (*midi_send)(uint32_t st, uint32_t d1, uint32_t d2);
