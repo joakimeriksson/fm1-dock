@@ -8,6 +8,8 @@
     settings at boot, at its start (0x9D000) and in its last sector (0xBF000);
   - keys: the middle 27 play as the FM-1's, the outer ones (C3, C6) as notes beyond them, with their velocity;
     CS-1 (picked with PATCH, K2 and SCALE) plays a hard key louder than a soft one;
+  - the outer keys into a test module (tests/modules/keytap, built with tools/hbmod.py): a synth with no panel gets
+    them in note() as the middle keys, on channel 1 also with MIDI CH 2;
   - extras over USB-MIDI: the pads (notes 36..51, channel 10), a fader (CC 70), the mod wheel (CC 1), the pitch
     wheel (the bend, and back to the centre);
   - deploys over USB (the SMK-37 has no MIDI in jack): FM-1 SID into the first area (from 0x70000), AMB-1 into the
@@ -139,6 +141,21 @@ def planted(src, at):
     dst = src.with_name(f"vm{at:x}.bin")
     dst.write_bytes(bytes(f))
     return dst
+
+
+def built(d):
+    """a test module built with tools/hbmod.py: its .dock"""
+    env = dict(os.environ, JIELI_TOOLCHAIN=os.environ.get("JIELI_TOOLCHAIN", str(Path.home() / ".jieli" / "toolchain")))
+    r = subprocess.run([sys.executable, str(SRC / "tools" / "hbmod.py"), str(d)], capture_output=True, text=True, cwd=SRC,
+                       env=env)
+    if r.returncode:
+        raise SystemExit(f"hbmod {d}: {r.stdout}{r.stderr}")
+    return (SRC / "build" / "modules" / f"{Path(d).name}.dock").read_bytes()
+
+
+def logged(log, what):
+    """the values the host's log has for '<what> <hex>', in order"""
+    return [int(v, 16) for v in re.findall(rf"^\s*\d+ {what} ([0-9a-f]{{8}})\s*$", log, re.M)]
 
 
 def notes(usb_out):
@@ -281,6 +298,32 @@ def main():
                                 "3900:k0^", "4300:patch", "4350:patch^"], fl2, usb=[])
         ns = [n[:4] for n in notes(usb)]
         check("channel held", ns == ["9030", "8030"], f"C3 held while MIDI CH goes to 2: {ns}")
+
+        print("the outer keys into a synth's own entries (tests/modules/keytap)")
+        kt = flash.with_name("kt.bin")
+        sel = lambda name: [f"900:{hbdeploy.frame(hbdeploy.SELECT, 7, hbdeploy.name24(name)).hex()}"]   # (over USB)
+        docks = [built(SRC / "tests" / "modules" / d) for d in ("keytap",)]
+        ktbase = {}
+        for name, pre in (("", []), (" MIDI CH 2", ch)):   # (MIDI CH set from the sine's list, then the two deployed)
+            kt.write_bytes(base)
+            if pre:
+                live(5500, pre, kt)
+            for d, blob in zip(("keytap",), docks):
+                send, ms = usb_deploy(blob)
+                _, _, usb = live(ms, [], kt, usb=send)
+                check(f"deploy {d}{name}", committed(usb) == "done", f"COMMIT {committed(usb)}")
+            ktbase[name] = kt.read_bytes()
+        # a synth with no keys of its own: C3 as the middle keys, into its note() on channel 1, whatever MIDI CH (out
+        # on MIDI CH's)
+        for name, c in (("", "0"), (" MIDI CH 2", "1")):
+            kt.write_bytes(ktbase[name])
+            _, log, usb = live(3600, ["2000:k0@100", "2200:k0^", "2600:k12@100", "2800:k12^"], kt, usb=sel("KEYTAP"))
+            got = logged(log, "keytap note"), logged(log, "keytap midi")
+            out = [n[:4] for n in notes(usb) if n.startswith("9")]
+            check(f"outer note(){name}", "started 00000004" in log and got == ([0x30, 0x3C], [])
+                  and out == [f"9{c}30", f"9{c}3c"],
+                  f"C3 and F3 into KEYTAP's note() as ch << 8 | key: {[hex(x) for x in got[0]]}, into its midi(): "
+                  f"{[hex(x) for x in got[1]]}; out {out}")
 
         print("the pads (OPTIONS, PADS)")
         def pads(name, clicks, ev, ms=6200):
