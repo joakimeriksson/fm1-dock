@@ -802,11 +802,11 @@ export function installButton(el, id, opts = {}) {
         if (!await ask(q)) { say("Cancelled: nothing was removed or written."); return; }
         fix.hidden = true;
         bar.hidden = false; bar.value = 0;
+        removed = true;                               // (set first: a removal that fails part-way still refreshes the page)
         const left = await removeAddons(midi, removeFirst, (i, of, name) => {
           bar.value = Math.round((100 * i) / Math.max(1, of));
           if (name) say(`Removing ${name} (${i + 1} of ${of}) …`);
         });
-        removed = true;
         if (left.length) throw fail("remove", `${names(left)} ${left.length > 1 ? "are" : "is"} still on the unit.`);
         say("Removed. Starting the install …");
         bar.value = 0;
