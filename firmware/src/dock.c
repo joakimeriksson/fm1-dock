@@ -3596,16 +3596,20 @@ static void smk_expr(const hb_module_t *m, uint32_t v, uint32_t ch, uint32_t to_
  *               release goes out on the channel the 127 went out on (a MIDI CH change meanwhile leaves none held)
  *   EXPRESSION  an expression pedal as CC 11 (127: full), toe down = more (EXPR REV: heel down), as setBfree-fm1's
  *               smk_pedal (R-Jeb; its issue 57: an M-Audio EX-P on a real SMK-37 reads higher toe down). Nothing is
- *               sent until the pedal has moved 64 counts; the range is what it has reached, used once it spans 200
- *               (sweep it heel to toe once), with a dead band inside each end; a step of 2 or an end (no jitter).
+ *               sent until the pedal has moved 64 counts; the range is what it has reached and held (steady within 6
+ *               counts for 16 frames, ~26 ms: not the jump of a plug going in, which passes the empty jack's ~985 and
+ *               left a pedal plugged in after power-on at about 57 % toe down), used once it spans 200 (sweep it heel
+ *               to toe once), with a dead band inside each end; a step of 2 or an end (no jitter). The empty jack's
+ *               reading held for a second (the pedal out again) forgets the range: the next pedal learns its own.
  *               Out always; to the synth only if it asks (HB_F_EXPR: B3 ORGAN's swell), since CC 11 is not
  *               expression everywhere (FM-106: the resonance). A new synth that asks is sent the value as it is
  *   OFF         nothing */
 static void smk_pedal(const hb_module_t *m)
 {
-    enum { DOWN = 400, UP = 250, DEB = 8, SETTLE = 300, MOVE = 64, SPAN = 200, DEAD = 8 };
-    static uint32_t seen, t_flip;
-    static int32_t acc, rest, lo, hi;
+    enum { DOWN = 400, UP = 250, DEB = 8, SETTLE = 300, MOVE = 64, SPAN = 200, DEAD = 8, STEADY = 6, HOLD = 16,
+           OPEN = 900, OUT = 600 };
+    static uint32_t seen, t_flip, t_steady;
+    static int32_t acc, rest, lo, hi, s_ref;
     static uint8_t ready, mode, on, on_ch, moved, ex = 127, ex_ch;   /* on_ch / ex_ch: where CC 64 127 / CC 11 went */
     static const hb_module_t *sent_to;
     uint32_t fr = fm1_in.frames, md = opt_pedal(), ask = m && (m->flags & HB_F_EXPR);
@@ -3629,7 +3633,8 @@ static void smk_pedal(const hb_module_t *m)
         rest = r;
         lo = 1023;
         hi = 0;
-        t_flip = fr;
+        t_flip = t_steady = fr;
+        s_ref = r;
         sent_to = m;
         return;
     }
@@ -3666,13 +3671,26 @@ static void smk_pedal(const hb_module_t *m)
         if (ex != 127u)
             smk_expr(m, ex, ex_ch, 0);          /* (the synth hears it on channel 1 whatever MIDI CH: it has it) */
     }
+    if (r > s_ref + STEADY || r < s_ref - STEADY) {   /* (moving, or a plug going in: not a place it rests at) */
+        s_ref = r;
+        t_steady = fr;
+    }
+    if (rest >= OPEN && (r > rest ? r - rest : rest - r) <= DEAD && fr - t_steady >= OUT) {
+        lo = 1023;                              /* the empty jack's reading held (the jack was empty at power-on):
+                                                 * the pedal is out, the next one learns its own range */
+        hi = 0;
+        moved = 0;
+        return;
+    }
     if (!moved) {
         d = r > rest ? r - rest : rest - r;
         if (d <= MOVE)
             return;
     }
-    lo = r < lo ? r : lo;
-    hi = r > hi ? r : hi;
+    if (fr - t_steady >= HOLD) {
+        lo = r < lo ? r : lo;
+        hi = r > hi ? r : hi;
+    }
     if (hi - lo < SPAN)
         return;
     if (!moved) {
