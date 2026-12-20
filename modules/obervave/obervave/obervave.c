@@ -174,45 +174,14 @@ static const char *const CLICK_NAME[NCLICK] = {"OFF", "REC", "ON", "COUNT-IN"};
  * layer (the keys and knobs change job until it is let go; HOME tapped while it is held locks it open) */
 enum { L_NONE, L_SEQ, L_EDIT, L_GLO, L_SAVE, L_FX };
 static uint32_t layer, layer_lock, layer_used, layer_t, layer_btn, rec_from_arp;
-#if BOARD_SMK37
-/* the SMK-37's step pads (obv_smk.h): held pads, the velocity a new step gets; a pad held 250 ms shows its step */
+/* fm1-dock: one module for both boards (take.py): the SMK-37's step pads (obv_smk.h), held pads, the velocity a new
+ * step gets; a pad held 250 ms shows its step. The keys play with the host's velocity on an SMK-37 (its factory curves), 100
+ * on an FM-1. The button and knob names in the hints (NM_*, the SMK's printed ones there) are chosen where they are used */
 static uint32_t smk_pads_held, smk_pad_t0, smk_step_vel;
-#define SMK_PAD_HELD (smk_pads_held != 0u && fm1_ms - smk_pad_t0 >= 250u)
-#define KEY_VEL(k) fm1_in.key_vel[SMK_KEY_F3 + (k)]   /* the keys play with velocity (the unit's factory curves) */
+#define SMK_PAD_HELD (obv_smk && smk_pads_held != 0u && fm1_ms - smk_pad_t0 >= 250u)
+#define KEY_VEL(k) (obv_smk && obv_kvel[k] ? (uint32_t)obv_kvel[k] : 100u)
 #define STEP_NEW_VEL(st) do { if (smk_step_vel) (st)->vel = (uint8_t)smk_step_vel; } while (0)
-#define REC_TIE_VEL(t, s0) seq_step(t, s0)->vel   /* a recorded long note: its ties keep the played velocity */
-/* the button and knob names in the hints: the SMK's printed ones (PARA = EDIT, PATCH = HOME, SCALE = SEL; K2 SELECT,
- * K3 ALGORITHM, K8 = KNOB 4) */
-#define NM_EDIT "PARA"
-#define NM_HOME "PATCH"
-#define NM_SELBTN "SCALE"
-#define NM_SELECT "K2"
-#define NM_ALGO "K3"
-#define NM_KNOB4 "K8"
-#define NM_K1 "K5"                              /* (the short names in the sequencer's lines) */
-#define NM_K2 "K6"
-#define NM_K3 "K7"
-#define NM_K4 "K8"
-#define NM_PRESETS "K4"
-#define NM_SAVE "BT"
-#else
-#define SMK_PAD_HELD 0
-#define KEY_VEL(k) 100
-#define STEP_NEW_VEL(st) ((void)0)
-#define REC_TIE_VEL(t, s0) 100u
-#define NM_EDIT "EDIT"
-#define NM_HOME "HOME"
-#define NM_SELBTN "SELECT"
-#define NM_SELECT "SELECT"
-#define NM_ALGO "ALGORITHM"
-#define NM_KNOB4 "KNOB 4"
-#define NM_K1 "K1"
-#define NM_K2 "K2"
-#define NM_K3 "K3"
-#define NM_K4 "K4"
-#define NM_PRESETS "PRESETS"
-#define NM_SAVE "SAVE"
-#endif
+#define REC_TIE_VEL(t, s0) (obv_smk ? (uint32_t)seq_step(t, s0)->vel : 100u)   /* (SMK: a recorded long note's ties keep the played velocity) */
 static int steps_on(void) { return layer == L_SEQ && !rec; }
 static int seq_shown(void) { return is_seq_page(page) || layer == L_SEQ || layer == L_EDIT || SMK_PAD_HELD; }
 static uint8_t pen_chord[4];                    /* the last note or chord played: what an empty step gets */
@@ -311,7 +280,7 @@ static void sync_set(uint32_t m)
 static void setup_apply(void)
 {
     ctl_clk_out = set.clk_out != 0;
-#if !defined(OBV_HOST) && !BOARD_SMK37
+#if !defined(OBV_HOST)                         /* (fm1-dock: either board; take.py) */
     {
         static const uint16_t NS[NLIGHTS] = {0u, 1000u, 2000u, 4000u};   /* (a lit LED ~95 us a frame; 4000 = the glow's) */
         uint32_t c;
@@ -333,8 +302,6 @@ static int bat_poll(void)
     t = fm1_ms | 1u;
 #ifdef OBV_HOST
     { const char *e = getenv("OBV_BAT"); a = -1; if (e) for (a = 0; *e >= '0' && *e <= '9'; e++) a = a * 10 + (*e - '0'); }   /* (test: the ADC's reading) */
-#elif BOARD_SMK37
-    a = -1;
 #else
     a = fm1_adc_read(FM1_ADC_BATT);
 #endif
@@ -351,7 +318,7 @@ static const char *setup_title(void)            /* "V3.7 BAT 2/3" (the battery: 
 {
     static char b[24];
     b[0] = 0; scat(b, "V"); scat(b, APP_VER);
-#if !defined(OBV_HOST) && !BOARD_SMK37
+#if !defined(OBV_HOST)                         /* (fm1-dock: either board; take.py) */
     {
         int32_t a = fm1_adc_read(FM1_ADC_BATT);
         if (a >= 0 && slen(b) < 10u) { scat(b, " BAT "); fmt_u(b + slen(b), a >= 591 ? 3u : a >= 561 ? 2u : a >= 531 ? 1u : 0u); scat(b, "/3"); }
@@ -1177,14 +1144,10 @@ static void draw_steps(void)
 static uint32_t hints_key = 0xFFFFFFFFu;
 static void draw_hints(void)
 {
-    static const char *const ROT[3][2] = {
-#if BOARD_SMK37
-        {"PADS ARE STEPS  < >: PAGE", "HOLD " NM_EDIT ": KEYS ERASE"},
-#else
-        {"HOLD SEQ: KEYS ARE STEPS", "HOLD " NM_EDIT ": KEYS ERASE"},
-#endif
-        {NM_ALGO ": TRACK A-D", "HOLD GLO: START/STOP MUTE"},
-        {"PLAY: START  REC: RECORD LIVE", "REC HELD=CLEAR " NM_EDIT "+KEY=ERASE"}};
+    const char *const ROT[3][2] = {              /* (fm1-dock: by board, take.py) */
+        {obv_smk ? "PADS ARE STEPS  < >: PAGE" : "HOLD SEQ: KEYS ARE STEPS", (obv_smk ? "HOLD PARA: KEYS ERASE" : "HOLD EDIT: KEYS ERASE")},
+        {(obv_smk ? "K3: TRACK A-D" : "ALGORITHM: TRACK A-D"), "HOLD GLO: START/STOP MUTE"},
+        {"PLAY: START  REC: RECORD LIVE", (obv_smk ? "REC HELD=CLEAR PARA+KEY=ERASE" : "REC HELD=CLEAR EDIT+KEY=ERASE")}};
     static char ring[24];
     uint32_t r = (fm1_ms / 3500u) % 3u, key, held = rec_down ? fm1_ms - rec_down_t : 0u;
     int toasting = toast && fm1_ms - toast_t < 1500u;
@@ -1207,10 +1170,10 @@ static void draw_hints(void)
     else if (rec == REC_READY && ctl_seq_run) ui_hints("REC ARMED", "GLO + KEY 1-4: RECORD A TRACK", C_RED);
     else if (rec == REC_READY) ui_hints("REC READY", "YOUR FIRST NOTE STARTS IT", C_RED);
     else if (step_held >= 0) ui_hints("KNOB: EDIT  TAP LATER: LONG", "NOTE  LEVEL  RATCHET  GATE", C_AMBER);
-    else if (layer == L_SEQ) ui_hints("WHITE KEYS = STEPS  OCT: PAGE", "F#3-A#4: PAGE 1-8 " NM_HOME ": LOCK", C_AMBER);
+    else if (layer == L_SEQ) ui_hints("WHITE KEYS = STEPS  OCT: PAGE", (obv_smk ? "F#3-A#4: PAGE 1-8 PATCH: LOCK" : "F#3-A#4: PAGE 1-8 HOME: LOCK"), C_AMBER);
     else if (layer == L_EDIT) ui_hints("KEY: ERASE THAT NOTE", "OCT-: UNDO  OCT+: REDO", C_AMBER);
     else if (layer == L_GLO) ui_hints(rec ? "1-4: RECORD A-D  5-8: MUTE" : "1-4: START/STOP A-D 5-8: MUTE", "9-12: SOLO  G5: TAP TEMPO", C_AMBER);
-    else if (layer == L_SAVE) ui_hints(NM_SAVE " TAPPED: MEMORY", "+ " NM_SELBTN " PRESSED: NEW SOUND", C_AMBER);
+    else if (layer == L_SAVE) ui_hints((obv_smk ? "BT TAPPED: MEMORY" : "SAVE TAPPED: MEMORY"), (obv_smk ? "+ SCALE PRESSED: NEW SOUND" : "+ SELECT PRESSED: NEW SOUND"), C_AMBER);
     else if (layer == L_FX) ui_hints("KNOBS: CHORUS DELAY REVERB", "AND THE DELAY'S TIME", C_AMBER);
     else ui_hints(ROT[r][0], ROT[r][1], C_CREAM);
 }
@@ -1582,11 +1545,11 @@ static void mem_do(void)
     msg[0] = 0;
     switch (mem_act) {
     case MA_SAVE:
-        scat(msg, "OVERWRITE "); fmt_u(msg + slen(msg), n + 1u); scat(msg, "? " NM_SAVE " AGAIN");
+        scat(msg, "OVERWRITE "); fmt_u(msg + slen(msg), n + 1u); scat(msg, (obv_smk ? "? BT AGAIN" : "? SAVE AGAIN"));
         if (mem_ask(n != set.pat && used, msg)) pat_save_to(n);
         break;
     case MA_LOAD:
-        if (!mem_ask(work_dirty(), n == set.pat ? "BACK TO THE SAVED? " NM_SAVE " AGAIN" : "NOT SAVED! " NM_SAVE " AGAIN: LOAD")) break;
+        if (!mem_ask(work_dirty(), n == set.pat ? (obv_smk ? "BACK TO THE SAVED? BT AGAIN" : "BACK TO THE SAVED? SAVE AGAIN") : (obv_smk ? "NOT SAVED! BT AGAIN: LOAD" : "NOT SAVED! SAVE AGAIN: LOAD"))) break;
         pat_go_x(n, 1);
         if (n == set.pat && !ctl_seq_run) say("BACK TO THE SAVED ONE");
         break;
@@ -1606,13 +1569,13 @@ static void mem_do(void)
     case MA_PASTE:
         if (!clip_ok) { say("COPY ONE FIRST"); break; }
         if (pat_queue) { say("ONE MOMENT"); break; }
-        if (!mem_ask(work_dirty(), "REPLACES THE CHANGES? " NM_SAVE " AGAIN")) break;
+        if (!mem_ask(work_dirty(), (obv_smk ? "REPLACES THE CHANGES? BT AGAIN" : "REPLACES THE CHANGES? SAVE AGAIN"))) break;
         work_put(&clip_pat, &clip_snd);
         say("PASTED: SAVE KEEPS IT");
         break;
     case MA_INIT:
         if (pat_queue) { say("ONE MOMENT"); break; }
-        if (!mem_ask(1, "ALL EMPTY? " NM_SAVE " AGAIN")) break;
+        if (!mem_ask(1, (obv_smk ? "ALL EMPTY? BT AGAIN" : "ALL EMPTY? SAVE AGAIN"))) break;
         pat_init(&pat_q);
         { psnd_t s; snd_init(&s); work_put(&pat_q, &s); }
         say("NEW: SAVE KEEPS IT");
@@ -1888,7 +1851,7 @@ static void seq_info_line(char *s, uint16_t *c)
     *c = C_AMBER;
     if (layer == L_SEQ) { scat(s, step_held >= 0 ? "KNOBS EDIT THE HELD STEP" : "WHITE KEYS = 16 STEPS"); return; }
     if (layer == L_EDIT) { scat(s, "KEY: ERASE  OCT: UNDO/REDO"); return; }
-    if (layer == L_SAVE) { scat(s, "+ " NM_SELBTN ": NEW SOUND"); return; }
+    if (layer == L_SAVE) { scat(s, (obv_smk ? "+ SCALE: NEW SOUND" : "+ SELECT: NEW SOUND")); return; }
     if (layer == L_GLO) { scat(s, "1-4 START  5-8 MUTE  9-12 SOLO"); return; }
     if (layer) { scat(s, "LET GO: BACK"); return; }
     *c = C_CREAM;
@@ -1902,7 +1865,7 @@ static void seq_info_line(char *s, uint16_t *c)
         }
         return;
     }
-    if (!len) { *c = C_DIMT; { char l[2] = {TRK_L[t % NTRK], 0}; scat(s, l); } scat(s, " IS OFF: " NM_K1 " SWITCHES ON"); return; }
+    if (!len) { *c = C_DIMT; { char l[2] = {TRK_L[t % NTRK], 0}; scat(s, l); } scat(s, (obv_smk ? " IS OFF: K5 SWITCHES ON" : " IS OFF: K1 SWITCHES ON")); return; }
     {
         const step_t *st = seq_step(t, seq_cur[t] % len);
         fmt_u(s, seq_cur[t] % len + 1u);
@@ -2043,7 +2006,7 @@ static void draw_seq_slots(void)                /* MEMORY */
         if (clip_ok) scat(l1, "  CLIP");
         c = dirty ? C_RED : C_CREAM;
     }
-    scat(l3, mem_act == MA_SOUND ? NM_K1 " PROG  " NM_K2 " ACTION  " NM_SAVE ": DO" : NM_K1 " SLOT  " NM_K2 " ACTION  " NM_SAVE ": DO");
+    scat(l3, mem_act == MA_SOUND ? (obv_smk ? "K5 PROG  K6 ACTION  BT: DO" : "K1 PROG  K2 ACTION  SAVE: DO") : (obv_smk ? "K5 SLOT  K6 ACTION  BT: DO" : "K1 SLOT  K2 ACTION  SAVE: DO"));
     ui_mem_lines(l1, c, MA_NAME, NMA, mem_act, asking, l3);
 }
 
@@ -2097,9 +2060,7 @@ static void note_in1(uint32_t on, uint32_t note, uint32_t vel, uint32_t part)
     }
 }
 
-#if BOARD_SMK37
-#include "obv_smk.h"                            /* the SMK-37's pads, outer keys, faders, wheels, < >, FADER BANK */
-#endif
+#include "obv_smk.h"                            /* the SMK-37's pads, faders, < >, FADER BANK (fm1-dock: on an SMK-37 only; take.py) */
 
 static uint32_t cycle_page(uint32_t first, uint32_t count)   /* a button steps through its pages */
 {
@@ -2265,7 +2226,7 @@ static void trk_select(uint32_t t)
     t %= NTRK;
     if (t != seq_trk) { seq_trk = t; step_held = -1; audition_off(); entry_reset(); }
     msg[0] = 0; scat(msg, "TRACK "); msg[6] = TRK_L[t]; msg[7] = 0;
-    if (!pat.trk[t].len) scat(msg, is_seq_page(page) && seq_view == SV_TRACKS ? " OFF: " NM_K3 " = ON" : " OFF: " NM_K1 " = ON");
+    if (!pat.trk[t].len) scat(msg, is_seq_page(page) && seq_view == SV_TRACKS ? (obv_smk ? " OFF: K7 = ON" : " OFF: K3 = ON") : (obv_smk ? " OFF: K5 = ON" : " OFF: K1 = ON"));
     say(msg);
     dirty_page = dirty_steps = dirty_tags = dirty_hdr = 1;
 }
@@ -2347,9 +2308,6 @@ static uint32_t swap_seen = 0, leds_prev = 0xFFFFFFFFu, glow = 0, glow_prev = 0x
 static void app_init(void)                      /* fm1-dock: app_main up to its loop */
 {
     rnd = 0xC0FFEE42u;
-#if BOARD_SMK37
-    smk_pad_events = 1;                         /* the pads are OberVave's step pads (obv_smk.h), not notes */
-#endif
     engine_init();
     cc_map_init();
     {
@@ -2451,10 +2409,10 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         if (set.link == 2u) { link_control(); continue; }   /* (3.4) VIBE LINK CONTROL: the panel is the VIBE's */
 
         keys_in(0);
-#if BOARD_SMK37
-        smk_pads(base, &dirty_steps);           /* the step pads, the outer keys */
-        if (dirty_steps) dirty_page = 1;
-#endif
+        if (obv_smk) {                          /* the step pads (fm1-dock: the outer keys are the host's notes; take.py) */
+            smk_pads(base, &dirty_steps);
+            if (dirty_steps) dirty_page = 1;
+        }
         take_check();
         while (arp_qr != arp_qw) {              /* REC with the arp on: what it plays is recorded, where it played it */
             arpev_t ev;
@@ -2507,7 +2465,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
                     if (layer != LL[k] || layer_lock) continue;
                     if (!layer_used && fm1_ms - layer_t < 600u) {   /* a tap: the button's pages */
                         if (LL[k] == L_SEQ) {   /* SEQ: the full-screen sequencer; there, its next view (as SLOOP) */
-                            static const char *const HINT[NSV] = {NM_ALGO ": TRACK A-D", "KEYS WRITE  " NM_SELBTN " HELD: MORE", "MORE PER STEP", "THE TRACK: LENGTH ..", "SAVE LOAD COPY PASTE INIT"};
+                            const char *const HINT[NSV] = {(obv_smk ? "K3: TRACK A-D" : "ALGORITHM: TRACK A-D"), (obv_smk ? "KEYS WRITE  SCALE HELD: MORE" : "KEYS WRITE  SELECT HELD: MORE"), "MORE PER STEP", "THE TRACK: LENGTH ..", "SAVE LOAD COPY PASTE INIT"};
                             if (is_seq_page(page)) { seq_view = (seq_view + 1u) % NSV; if (seq_view == SV_MORE) seq_view = SV_TRACK; }   /* (STEP+ = SELECT held in STEPS) */
                             else { seq_back = page; np = PG_SEQ; seq_view = SV_TRACKS; }
                             if (seq_view == SV_SLOTS) mem_open();
@@ -2533,9 +2491,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
                 }
             }
         }
-#if BOARD_SMK37
-        smk_buttons(b, &dirty_steps);           /* FADER BANK, < > */
-#endif
+        if (obv_smk) smk_buttons(b, &dirty_steps);   /* FADER BANK, < > (fm1-dock: SMK-37; take.py) */
         ctl_click = set.click % NCLICK == CLICK_ON || (rec == REC_ON && set.click % NCLICK != CLICK_OFF);
         if (b & (3u << BTN_OCT_DOWN)) {
             if (layer == L_EDIT) {              /* EDIT + OCT- / OCT+: undo / redo (one level: a swap) */
@@ -2733,10 +2689,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             dirty_page = 1;
         }
 
-#if BOARD_SMK37
-        smk_faders(&dirty_page, &dirty_hdr, &dirty_tags);
-        smk_wheels();
-#endif
+        if (obv_smk) smk_faders(&dirty_page, &dirty_hdr, &dirty_tags);   /* (fm1-dock: the wheels come as MIDI; take.py) */
         midi_in(0);
         if (ctl_ext_quarter && fm1_ms - clk_last > 1000u) { ctl_ext_quarter = 0; ctl_ext_lock = 0; clk_n = 0; }   /* (the clock stopped: our own tempo) */
 
@@ -2804,21 +2757,9 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         fm1_led_key(BTN_FX, page >= PG_CHORUS && page <= PG_DRIVE);
         fm1_led_key(BTN_GLO, page >= PG_OUTPUT && page <= PG_NET);
         fm1_led_key(BTN_SAVE, (is_seq_page(page) && seq_view == SV_SLOTS) || pend_slot);
-#if BOARD_SMK37
-        smk_leds();                             /* the step pads, FADER BANK, < > */
-#endif
+        if (obv_smk) smk_leds();                /* the step pads, FADER BANK, < > (fm1-dock: SMK-37; take.py) */
 
-#if BOARD_SMK37
-        {   /* KNOB BANK held: the panel check owns the screen; let go, everything is drawn again */
-            uint32_t redraw = 0;
-            if (smk_check(&redraw)) continue;
-            if (redraw) {
-                lcd_fill(0, 0, 240, 240, C_PANEL);   /* (the strips leave gaps between them) */
-                dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
-                smk_ov_dirty = 1;
-            }
-        }
-#endif
+        /* (fm1-dock: no panel check, KNOB BANK held: take.py) */
         {
         /* the screen: only what changed */
         idle_ok = 1;
@@ -2884,10 +2825,8 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             uint32_t q = 0;
             t_led = fm1_ms;
             for (k = 0; k < NV; k++) q = q * 9u + ((uint32_t)ui_vlevel[k] >> 12);   /* 8 steps a LED: redraw on a change */
-#if BOARD_SMK37
-            if (smk_overlay_draw(&leds_q)) ;    /* a fader's bar, a bank, a step page */
+            if (obv_smk && smk_overlay_draw(&leds_q)) ;   /* a fader's bar, a bank, a step page (fm1-dock: SMK-37; take.py) */
             else
-#endif
             if (seq_shown() || rec || rec_down || layer) draw_hints();   /* the sequencer's hints instead of the voice LEDs */
             else if (page == PG_NET) leds_q = 0xFFFFFFFFu;   /* (4.0: its lines there; the LEDs anew after it) */
             else if (q != leds_q) { leds_q = q; draw_leds(); }

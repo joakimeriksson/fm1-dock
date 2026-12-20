@@ -78,9 +78,7 @@ static void note_event(uint32_t on, uint32_t note, uint32_t vel) { note_event_p(
 /* the controllers (main loop writes) */
 static volatile int32_t ctl_bend;               /* -8192..8191 */
 static volatile uint32_t ctl_sustain, ctl_hold, ctl_cc7 = 127;   /* ctl_hold: bit p = sound p's HOLD */
-#if BOARD_SMK37
 static volatile int32_t ctl_vib;                /* the SMK-37's mod wheel 0..127: a vibrato from the LFO, up to +-1/2 semitone */
-#endif
 static volatile int32_t ctl_tune8;              /* global tune, Q8 semitones */
 static int32_t tun16[128];                      /* (3.6) TUNING: each key's offset from 12-TET, Q16 semitones (obv_scale.h fills it) */
 #define NOTE16(n) (((int32_t)(n) << 16) + tun16[(n) & 127u])
@@ -680,9 +678,7 @@ static void voice_block(voice_t *v, uint32_t card)
     /* pitch, Q8 semitones */
     p8 = (v->pitch16 >> 8) + g->bend8 + ctl_tune8 + v->det8 + ((VINT_TUNE8[card % NCARD] * vint) >> 7) + ((v->drift * vint) >> 10);
     p8 += (lfo * g->wheel_q * 4) >> 15;         /* the wheel's vibrato */
-#if BOARD_SMK37
-    p8 += (lfo * ctl_vib) >> 15;                /* the SMK-37's mod wheel: pitch only, gentle */
-#endif
+    p8 += (lfo * ctl_vib) >> 15;                /* the SMK-37's mod wheel: pitch only, gentle (0 on an FM-1) */
     lfo_to = (lfo * g->lfo_pd * 24) >> 15;
     p1 = p8 + (pv[P_LFO_PITCH_TO] != TO_O2 ? lfo_to : 0);
     p2 = p8 + (pv[P_LFO_PITCH_TO] != TO_O1 ? lfo_to : 0) + ((int32_t)pv[P_O2_SEMI] - 24) * 256 + g->det_fine8

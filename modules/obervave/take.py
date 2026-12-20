@@ -18,6 +18,10 @@ The second core (3.8) is the host's (hb_host_t c1_run / c1_wait, obv_platform.in
 the job for (core 1 still screened, or held) runs on one core; it takes the reverb at the half rate module.cfg sets
 (REV_DIV 2: core 1's rev_chunk as fx_process makes it). And: fm1-dock's OBERVAVE 3 (OberVave 3.0.1) settings are
 read (SET_SIZE_30), 1.4's settings are converted in the clipboard's pattern instead of 2.5 KB of RAM of their own.
+One module for the FM-1 and the SMK-37 (#127, as B3 ORGAN): OberVave's #if BOARD_SMK37 becomes a run-time test of obv_smk
+(init() reads the host's board), so on an SMK-37 its own SMK-37 interface runs (obv_smk.h: the pads as steps, FADER BANK,
+< >, the faders, the keys' velocity, the SMK's button names in the hints), without what reads the SMK's hardware itself
+(the wheels' calibration, the panel check: the host's).
 
 Run it again on a new OberVave:
     modules/obervave/take.py ~/src/obervave        (OberVave 4.0, f90e541)"""
@@ -111,12 +115,52 @@ static void c1_half_start(uint32_t n)           /* after fx_block, before the vo
     if (!vj_out) { rvj_mode = 0; vj_rev = 0; rev_pre_n = obv_pre0; return; }   /* fm1-dock: not taken: one core (take.py) */
 ''')])
 
+# --- one module for both boards (#127): OberVave's own SMK-37 interface (obv_smk.h: the pads as steps, FADER BANK, < >,
+# the faders, the keys' velocity, the button names) chosen at run time by obv_smk (obv_platform.inc; init() reads the
+# host's board), as B3 ORGAN does. What the host does itself on an SMK-37 stays the host's: the wheels (the bend and CC 1
+# come as MIDI: obervave_module.c), the outer keys (notes from the host, on from hb_key0), K1 MASTER. obv_smk.h without
+# what reads the SMK's hardware: the wheels' calibration (smk_wheel.h), the panel check (KNOB BANK held: the flash, the ADC,
+# the pads' raw readings), the host test's dump
+shutil.copy(src / "src/obv_smk.h", out / "obv_smk.h")
+t = (out / "obv_smk.h").read_text()
+a, b = t.index("/* ---- the wheels (also between frames"), t.index("/* ---- the pads' and the extra buttons' lights */")
+t = t[:a] + t[b:]
+a = t.index("/* ---- KNOB BANK held: the panel check")
+t = t[:a] + "/* fm1-dock: no panel check (KNOB BANK held): the hardware it reads is the host's (take.py) */\n"
+edit_pairs = [
+    ('#include "smk_wheel.h"\n', '/* fm1-dock: one module for both boards, this file only on an SMK-37 (obv_smk; modules/obervave/take.py) */\n'),
+    ("        uint32_t v = fm1_in.fader[i];", "        uint32_t v = obv_fader[i];            /* (fm1-dock: CC 70..73 from the host; take.py) */"),
+    ("        if (smk_fad_last[i] == 0xFF || fm1_in.frames < 200u) {   /* (the first readings settle) */",
+     "        if (smk_fad_last[i] == 0xFF) {          /* (fm1-dock: the host sends a fader once it moves; take.py) */"),
+    ('{"CHORUS", "DELAY", "REVERB", "MASTER"}', '{"CHORUS", "DELAY", "REVERB", "VOLUME"}'),
+    ('"CHORUS DELAY REVERB MASTER"', '"CHORUS DELAY REVERB VOLUME"'),
+    ("            smk_master = (int32_t)(v * 1023u / 127u);   /* MASTER: the level K1 turns (hal/smk_input.h) */",
+     "            ctl_cc7 = v;                        /* fm1-dock: the synth's volume, as CC 7 (K1 MASTER is the host's; take.py) */"),
+    ("    fm1_led_key(BTN_FADER_BANK, smk_bank != 0u);\n"
+     "    fm1_led_key(BTN_KNOB_BANK, fm1_in.buttons >> BTN_KNOB_BANK & 1u);   /* (lit while the panel check is up) */\n"
+     "    fm1_led_key(BTN_LEFT, seq_pg[t] > 0u);\n"
+     "    fm1_led_key(BTN_RIGHT, seq_pg[t] + 1u < seq_pages(t));\n",
+     "    obv_xled(BTN_FADER_BANK, smk_bank != 0u);   /* (fm1-dock: the host's HB_LED_XBTN; take.py) */\n"
+     "    obv_xled(BTN_LEFT, seq_pg[t] > 0u);\n"
+     "    obv_xled(BTN_RIGHT, seq_pg[t] + 1u < seq_pages(t));\n"),
+]
+for old, new in edit_pairs:
+    assert t.count(old) == 1, ("obv_smk.h", old[:70], t.count(old))
+    t = t.replace(old, new)
+(out / "obv_smk.h").write_text("/* fm1-dock: OberVave's firmware/src/obv_smk.h, edited by modules/obervave/take.py: do not edit */\n" + t)
+# the mod wheel's vibrato (ctl_vib): in every build, 0 on an FM-1
+edit("obv_engine.h", [("#if BOARD_SMK37\nstatic volatile int32_t ctl_vib;", "static volatile int32_t ctl_vib;"),
+                      ("                /* the SMK-37's mod wheel 0..127: a vibrato from the LFO, up to +-1/2 semitone */\n#endif\n",
+                       "                /* the SMK-37's mod wheel 0..127: a vibrato from the LFO, up to +-1/2 semitone */\n"),
+                      ("#if BOARD_SMK37\n    p8 += (lfo * ctl_vib) >> 15;                /* the SMK-37's mod wheel: pitch only, gentle */\n#endif\n",
+                       "    p8 += (lfo * ctl_vib) >> 15;                /* the SMK-37's mod wheel: pitch only, gentle (0 on an FM-1) */\n")])
+
 s = (src / "src/obervave.c").read_text()
 
 
-def sub(old, new):
+def sub(old, new, n=1):
     global s
-    assert s.count(old) == 1, (old[:70], s.count(old))
+    assert s.count(old) == n, (old[:70], s.count(old))
     s = s.replace(old, new)
 
 
@@ -214,6 +258,100 @@ sub('''                set_dirty = 1;                  /* (the programs are writ
         }
     }
 ''')
+
+# --- one module for both boards (#127): what OberVave's #if BOARD_SMK37 chose at build time, a run-time test of obv_smk
+# (obv_platform.inc; init() sets it from the host's board). The pads, FADER BANK, < >, the faders, the keys' velocity and
+# the SMK's printed button names on an SMK-37; on an FM-1 all as before
+a = s.index("#if BOARD_SMK37\n/* the SMK-37's step pads (obv_smk.h)")
+b = s.index("#endif\n", s.index("#define NM_SAVE \"SAVE\""))
+blk = s[a:b]
+mid = blk.index("#else\n")
+NM = [dict(re.findall(r'#define (NM_[A-Z0-9_]+) ("[^"]*")', part)) for part in (blk[:mid], blk[mid:])]   # SMK, FM-1
+assert len(NM[0]) == len(NM[1]) == 12 and NM[0].keys() == NM[1].keys(), NM
+s = s[:a] + '''/* fm1-dock: one module for both boards (take.py): the SMK-37's step pads (obv_smk.h), held pads, the velocity a new
+ * step gets; a pad held 250 ms shows its step. The keys play with the host's velocity on an SMK-37 (its factory curves), 100
+ * on an FM-1. The button and knob names in the hints (NM_*, the SMK's printed ones there) are chosen where they are used */
+static uint32_t smk_pads_held, smk_pad_t0, smk_step_vel;
+#define SMK_PAD_HELD (obv_smk && smk_pads_held != 0u && fm1_ms - smk_pad_t0 >= 250u)
+#define KEY_VEL(k) (obv_smk && obv_kvel[k] ? (uint32_t)obv_kvel[k] : 100u)
+#define STEP_NEW_VEL(st) do { if (smk_step_vel) (st)->vel = (uint8_t)smk_step_vel; } while (0)
+#define REC_TIE_VEL(t, s0) (obv_smk ? (uint32_t)seq_step(t, s0)->vel : 100u)   /* (SMK: a recorded long note's ties keep the played velocity) */
+''' + s[b + len("#endif\n"):]
+# the hints' rotation and the sequencer's view hints: built where they are shown (a name differs by board)
+sub('''    static const char *const ROT[3][2] = {
+#if BOARD_SMK37
+        {"PADS ARE STEPS  < >: PAGE", "HOLD " NM_EDIT ": KEYS ERASE"},
+#else
+        {"HOLD SEQ: KEYS ARE STEPS", "HOLD " NM_EDIT ": KEYS ERASE"},
+#endif
+''', '''    const char *const ROT[3][2] = {              /* (fm1-dock: by board, take.py) */
+        {obv_smk ? "PADS ARE STEPS  < >: PAGE" : "HOLD SEQ: KEYS ARE STEPS", "HOLD " NM_EDIT ": KEYS ERASE"},
+''')
+sub("static const char *const HINT[NSV] = {NM_ALGO", "const char *const HINT[NSV] = {NM_ALGO")
+# every run of string literals with an NM_ name in it: (obv_smk ? the SMK's : the FM-1's)
+LIT = r'"(?:[^"\\\n]|\\.)*"|NM_[A-Z0-9_]+\b'
+n_nm = 0
+
+
+def nm_run(m):
+    global n_nm
+    run = m.group(0)
+    if "NM_" not in re.sub(r'"(?:[^"\\\n]|\\.)*"', "", run):
+        return run
+    n_nm += 1
+    parts = re.findall(LIT, run)
+    one = ['"' + "".join((NM[w][p] if p.startswith("NM_") else p)[1:-1] for p in parts) + '"' for w in (0, 1)]
+    return "(obv_smk ? " + one[0] + " : " + one[1] + ")"
+
+
+s = re.sub(r'(?:%s)(?:[ \t]*(?:%s))*' % (LIT, LIT), nm_run, s)
+assert n_nm == 19 and not re.search(r'\bNM_[A-Z]', s), (n_nm, re.findall(r'.*\bNM_[A-Z].*', s))
+# the battery: the host does not read it (fm1_adc_read: -1), on either board; the backlight's LEDs: none (setup_apply)
+sub("#if !defined(OBV_HOST) && !BOARD_SMK37\n", "#if !defined(OBV_HOST)                         /* (fm1-dock: either board; take.py) */\n", 2)
+sub("#elif BOARD_SMK37\n    a = -1;\n", "")
+sub('#if BOARD_SMK37\n#include "obv_smk.h"                            /* the SMK-37\'s pads, outer keys, faders, wheels, < >, FADER BANK */\n#endif\n',
+    '#include "obv_smk.h"                            /* the SMK-37\'s pads, faders, < >, FADER BANK (fm1-dock: on an SMK-37 only; take.py) */\n')
+sub("#if BOARD_SMK37\n    smk_pad_events = 1;                         /* the pads are OberVave's step pads (obv_smk.h), not notes */\n#endif\n", "")
+sub('''#if BOARD_SMK37
+        smk_pads(base, &dirty_steps);           /* the step pads, the outer keys */
+        if (dirty_steps) dirty_page = 1;
+#endif
+''', '''        if (obv_smk) {                          /* the step pads (fm1-dock: the outer keys are the host's notes; take.py) */
+            smk_pads(base, &dirty_steps);
+            if (dirty_steps) dirty_page = 1;
+        }
+''')
+sub('''#if BOARD_SMK37
+        smk_buttons(b, &dirty_steps);           /* FADER BANK, < > */
+#endif
+''', '''        if (obv_smk) smk_buttons(b, &dirty_steps);   /* FADER BANK, < > (fm1-dock: SMK-37; take.py) */
+''')
+sub('''#if BOARD_SMK37
+        smk_faders(&dirty_page, &dirty_hdr, &dirty_tags);
+        smk_wheels();
+#endif
+''', '''        if (obv_smk) smk_faders(&dirty_page, &dirty_hdr, &dirty_tags);   /* (fm1-dock: the wheels come as MIDI; take.py) */
+''')
+sub('''#if BOARD_SMK37
+        smk_leds();                             /* the step pads, FADER BANK, < > */
+#endif
+''', '''        if (obv_smk) smk_leds();                /* the step pads, FADER BANK, < > (fm1-dock: SMK-37; take.py) */
+''')
+a = s.index("#if BOARD_SMK37\n        {   /* KNOB BANK held: the panel check owns the screen")
+b = s.index("#endif\n", a) + len("#endif\n")
+s = s[:a] + "        /* (fm1-dock: no panel check, KNOB BANK held: take.py) */\n" + s[b:]
+sub('''#if BOARD_SMK37
+            if (smk_overlay_draw(&leds_q)) ;    /* a fader's bar, a bank, a step page */
+            else
+#endif
+''', '''            if (obv_smk && smk_overlay_draw(&leds_q)) ;   /* a fader's bar, a bank, a step page (fm1-dock: SMK-37; take.py) */
+            else
+''')
+# obv_platform.inc defines no BOARD_SMK37: any use of it left would quietly read as 0, the FM-1's branch on an SMK-37
+for f in [out / "obv_engine.h", out / "obv_smk.h"]:
+    assert "BOARD_SMK37" not in re.sub(r"/\*.*?\*/", "", f.read_text(), flags=re.S), f
+assert "BOARD_SMK37" not in re.sub(r"/\*.*?\*/", "", s, flags=re.S), [l for l in s.splitlines() if "BOARD_SMK37" in l]
+
 s = s.replace(POOL, "")
 (out / "obervave.c").write_text("/* fm1-dock: OberVave's firmware/src/obervave.c, split by modules/obervave/take.py: do not edit */\n" + s)
 shutil.copy(Path(__file__).resolve().parent / "obv_platform.inc", out / "platform.c")
