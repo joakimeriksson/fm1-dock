@@ -8,8 +8,9 @@
     settings at boot, at its start (0x9D000) and in its last sector (0xBF000);
   - keys: the middle 27 play as the FM-1's, the outer ones (C3, C6) as notes beyond them, with their velocity;
     CS-1 (picked with PATCH, K2 and SCALE) plays a hard key louder than a soft one;
-  - the outer keys into a test module (tests/modules/keytap, built with tools/hbmod.py): a synth with no panel gets
-    them in note() as the middle keys, on channel 1 also with MIDI CH 2;
+  - the outer keys into test modules (tests/modules/keytap, built with tools/hbmod.py): a synth with no panel gets
+    them in note() as the middle keys, on channel 1 also with MIDI CH 2; one with its own OCTAVE that asks for its
+    keys' notes but does not tell its octave gets them in that octave;
   - extras over USB-MIDI: the pads (notes 36..51, channel 10), a fader (CC 70), the mod wheel (CC 1), the pitch
     wheel (the bend, and back to the centre);
   - deploys over USB (the SMK-37 has no MIDI in jack): FM-1 SID into the first area (from 0x70000), AMB-1 into the
@@ -302,13 +303,13 @@ def main():
         print("the outer keys into a synth's own entries (tests/modules/keytap)")
         kt = flash.with_name("kt.bin")
         sel = lambda name: [f"900:{hbdeploy.frame(hbdeploy.SELECT, 7, hbdeploy.name24(name)).hex()}"]   # (over USB)
-        docks = [built(SRC / "tests" / "modules" / d) for d in ("keytap",)]
+        docks = [built(SRC / "tests" / "modules" / d) for d in ("keytap", "keytapask")]
         ktbase = {}
         for name, pre in (("", []), (" MIDI CH 2", ch)):   # (MIDI CH set from the sine's list, then the two deployed)
             kt.write_bytes(base)
             if pre:
                 live(5500, pre, kt)
-            for d, blob in zip(("keytap",), docks):
+            for d, blob in zip(("keytap", "keytapask"), docks):
                 send, ms = usb_deploy(blob)
                 _, _, usb = live(ms, [], kt, usb=send)
                 check(f"deploy {d}{name}", committed(usb) == "done", f"COMMIT {committed(usb)}")
@@ -324,6 +325,15 @@ def main():
                   and out == [f"9{c}30", f"9{c}3c"],
                   f"C3 and F3 into KEYTAP's note() as ch << 8 | key: {[hex(x) for x in got[0]]}, into its midi(): "
                   f"{[hex(x) for x in got[1]]}; out {out}")
+        # a synth that plays its own keys and asks for their notes, and does not tell its octave: C3 goes on from the
+        # note its key asked for (OCTAVE+ in it: F3 asks for 65, C3 plays 60)
+        kt.write_bytes(ktbase[""])
+        _, log, usb = live(4000, ["1800:octave+", "1900:octave+^", "2300:k12@100", "2500:k12^", "2900:k0@100", "3100:k0^"], kt,
+                           usb=sel("KEYTAP2"))
+        got = logged(log, "keytap key"), logged(log, "keytap midi")
+        check("outer asked octave", "started 00000005" in log and got == ([0x48], [0x903C]),
+              f"OCTAVE+ in KEYTAP2: F3 asked {[hex(x) for x in got[0]]}, C3 into its midi() {[hex(x) for x in got[1]]} "
+              "(0x903c: note 60)")
 
         print("the pads (OPTIONS, PADS)")
         def pads(name, clicks, ev, ms=6200):

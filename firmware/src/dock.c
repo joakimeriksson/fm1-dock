@@ -1367,7 +1367,8 @@ static uint8_t cpu1_said;                       /* the second core's state as la
 static int h_c1_run(void (*fn)(uint32_t), uint32_t arg) { return in_render && cpu1_run(fn, arg); }
 static int h_c1_wait(void) { return in_render ? cpu1_wait() : 0; }
 static uint32_t mod_key0;                       /* the note a panel module's key 0 plays (key_base), 0: the host's */
-static void h_key_base(uint32_t n) { mod_key0 = n < 128u ? n : 0u; }
+static uint8_t mod_key0_told;                   /* the module tells it (key_base): not taken from its key_note */
+static void h_key_base(uint32_t n) { mod_key0 = n < 128u ? n : 0u; mod_key0_told = 1; }
 #if BOARD_SMK37
 /* A panel module sends its keys' notes itself, on a channel of its own (MIDI CH is the host's keys'): the outer keys
  * go out on that one too. It is the channel of the note the module sends for a middle key it was just given, which it
@@ -1504,6 +1505,7 @@ static int start_module(uint32_t i)
     hb_over = 0;
     sense_defaults();                           /* (what the module before set is gone) */
     mod_key0 = 0;
+    mod_key0_told = 0;
     in_module_start();                          /* (ASK's held keys, the play entry: the last module's are gone) */
 #if BOARD_SMK37
     mod_ch = 0;
