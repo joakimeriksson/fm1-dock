@@ -39,7 +39,10 @@ static int smk_midi(uint32_t st, uint32_t d1, uint32_t d2)
     }
     if (ch) return 0;
     if (cmd == 0xB0u && d1 >= 70u && d1 <= 73u) { obv_fader[d1 - 70u] = (uint8_t)(d2 & 0x7Fu); return 1; }
-    if (cmd == 0xB0u && d1 == 1u && set.wheel % NWHEEL == 0u) { ctl_vib = (int32_t)(d2 & 0x7Fu); return 1; }
+    if (cmd == 0xB0u && d1 == 1u) {
+        if (set.wheel % NWHEEL == 0u) { ctl_vib = (int32_t)(d2 & 0x7Fu); return 1; }
+        ctl_vib = 0;                            /* (WHEEL changed away from LFO: no vibrato left behind) */
+    }
     if (cmd == 0xE0u) { ctl_bend = (int32_t)(d1 | d2 << 7) - 8192; return 1; }
     return 0;
 }
