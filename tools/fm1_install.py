@@ -317,7 +317,9 @@ class Updater:
                                                  "goes. Nothing was written. Finish the install with the package you "
                                                  "started it with (it keeps them), then remove them first.")
                 raise InstallError("addons", "the FM-1 refused the package: fm1-dock has add-ons where it goes. "
-                                             "Nothing was written. " + REMOVE_FIRST)
+                                             "Nothing was written. " + REMOVE_FIRST + " (In the USB rescue, OCT- "
+                                             "held at power-on, fm1-dock cannot list or remove them: start it "
+                                             "normally, or with OCT+ held, first.)")
             if addr in (FINISH_CHECK, FINISH_WRITE):
                 link.send(response(addr, b"success\0"))
                 if addr == finish:
@@ -407,7 +409,11 @@ class Updater:
 # (app_area_head's block, then the cfg dir), 4 KiB up (ota.c ota_area_end); above it are fm1-dock's add-ons.
 REFUSED_AT = 0xF2000000                 # ota.c OTA_REFUSED_AT: the device's read that says it refused
 REMOVE_FIRST = ("Remove those add-ons first (Remove on the page, or tools/dock.py delete NAME) and add them again "
-                "after the install if they fit, or install a package with fewer built-in synths.")
+                "after the install if they fit, or install a package with fewer built-in synths. fm1-dock refuses "
+                "any other firmware over them too (M-VAVE's: over any add-on in the image's room): to leave fm1-dock, "
+                "remove them all first (step 4 on the page).")
+ADDED = (2, 4, 6, 8, 10, 12)            # LIST's added kinds (docs/dock.js KIND): synth, effect, data pack, BLUETOOTH,
+                                        # BIG SCREEN, an input stage; each in the deployed table ota.c checks
 DOCK_MAN = bytes([0x7D, 0x48, 0x42])    # fm1-dock's SysEx (tools/hbdeploy.py)
 
 
@@ -471,7 +477,7 @@ def addons_in_the_way(link, image):
     mods = dock_list(link) or []
     end = image_end(image)
     link.drain()
-    return [name for name, kind, at in mods if kind in (2, 4) and 0x4000 <= at - 0x02000000 + 0x4000 < end]
+    return [name for name, kind, at in mods if kind in ADDED and 0x4000 <= at - 0x02000000 + 0x4000 < end]
 
 
 # ------------------------------------------------------------------- CLI ---

@@ -98,7 +98,7 @@
         <div class="dev-row"><button type="button" class="btn" id="dev-connect">Connect over USB</button></div>
         <div class="dev-info" id="dev-info" aria-live="polite"></div>
         <p class="hint">Chrome or Edge on a computer or an Android phone. iPhone and iPad have no WebMIDI. A charge-only cable
-          shows no device; close other tabs and programs that use the FM-1's MIDI.</p>
+          shows no device; close other tabs and programs that use the FM-1's MIDI. Not found? <a href="#help">What to try</a>.</p>
       </li>
       <li class="step">
         <h3><span class="n">2</span> Install fm1-dock <span class="pill acc" id="rel-ver" hidden></span></h3>
@@ -116,8 +116,42 @@
         <p class="hint more-help">Bluetooth or TRS MIDI not working? <a href="midi.html">Test MIDI</a> plays the FM-1 over USB or Bluetooth,
           shows what it sends and checks its TRS jack.</p>
       </li>
+      <li class="step" id="leave">
+        <h3><span class="n">4</span> Back to the official firmware</h3>
+        <p class="dim">M-VAVE's firmware, or any other from the Firmware Hub, goes on with the
+          <a href="https://thefirmwarehub.com">Hub</a> or M-Upgrade. fm1-dock refuses every install over its add-ons, to keep
+          them safe, so take them out here first; the official firmware does not keep them anyway.</p>
+        <div class="leave-act" id="leave-act" aria-live="polite"></div>
+        <p class="hint">The Hub says <i>bad request f2000000</i>, M-Upgrade <i>Firmware request out of bounds</i>, the FM-1
+          <i>ADD-ONS WHERE IT GOES</i>? That is this refusal: nothing was written. Remove the add-ons, then install again.</p>
+      </li>
     </ol>
   </aside>
+</section>
+
+<section id="help" aria-labelledby="help-h">
+  <h2 id="help-h">When the page cannot reach the device</h2>
+  <p class="sub">Nothing here writes to the FM-1 or SMK-37 until you press a button and say yes. Try these in order.</p>
+  <div class="features help-grid">
+    <div class="feat"><h3>1 · The cable</h3><p>A USB data cable, straight into the computer: no hub, no charge-only cable (it
+      powers the unit but carries no data). Switch the unit on, try another USB port, then reload this page.</p></div>
+    <div class="feat"><h3>2 · The browser</h3><p>Chrome or Edge on a computer, or Chrome on Android. Safari and every browser on
+      an iPhone or iPad have no WebMIDI. Other browsers may lack it or block it: use Chrome or Edge.</p></div>
+    <div class="feat"><h3>3 · MIDI permission</h3><p>The page asks to use MIDI devices, with SysEx. Blocked it once? Click the icon
+      left of the address bar, Site settings, MIDI devices: Allow. Reload the page and press Connect again.</p></div>
+    <div class="feat"><h3>4 · One program at a time</h3><p>Close the Firmware Hub's tab, M-Upgrade, M-Flasher, a DAW or any
+      other MIDI app: on Windows only one can have the unit's port. Unplugged and back? Reload the page.</p></div>
+    <div class="feat"><h3>5 · Safe start: OCT+</h3><p>Hold OCT+ (SMK-37: OCTAVE+) while you switch on: only the sine plays,
+      no Bluetooth, EQ or effect. If an add-on keeps fm1-dock from answering, Connect now and remove it.</p></div>
+    <div class="feat"><h3>6 · USB rescue: OCT−</h3><p>Hold OCT− while you switch on: the screen says USB RESCUE, only the
+      updater runs. Installs work there, but add-ons cannot be listed or removed: for that, start normally.</p></div>
+    <div class="feat"><h3>7 · Add-ons in the way</h3><p>fm1-dock never installs over an add-on, not even another firmware
+      that replaces it. The Install box offers to remove those in the way; step 4 above removes them all.</p></div>
+    <div class="feat"><h3>8 · Last resort: M-Flasher</h3><p>M-VAVE's M-Flasher writes the whole flash through the chip's own
+      boot loader, around fm1-dock: it, its add-ons and presets are gone. One owner's Mac saw the unit where Windows did not.</p></div>
+  </div>
+  <p class="hint">Still stuck? <a href="midi.html">Test MIDI</a> lists the MIDI ports this browser sees; open an
+    <a href="https://github.com/joakimeriksson/fm1-dock/issues">issue</a> with what the page and the unit's screen say.</p>
 </section>
 
 <section id="new" aria-labelledby="new-h">
@@ -258,7 +292,7 @@
     <div class="feat"><h3>CC7</h3><p>CC 7 sets the level of any module on top of MASTER; MASTER can send CC 7 itself.</p></div>
     <div class="feat"><h3>BLE-MIDI</h3><p>Off by default. On, a computer, phone or controller connects to <code>FM1-DOCK xxxx</code> without pairing; notes go both ways. The radio calibrates itself when it starts (the sound pauses for a moment). <a href="midi.html">Test it from the browser</a>.</p></div>
     <div class="feat"><h3>Second core</h3><p>A module can run part of its sound on the chip's second CPU, Bluetooth on or off: CS-1 plays half its voices there, FM-106 three of its six.</p></div>
-    <div class="feat"><h3>Safety nets</h3><p>OCT+ at power-on: the sine only. OCT−: the USB rescue. A module that crashes twice, or runs too slow, is set aside and the sine plays.</p></div>
+    <div class="feat"><h3>Safety nets</h3><p>OCT+ at power-on: the sine only. OCT−: the USB rescue. A module that crashes twice, or runs too slow, is set aside and the sine plays. <a href="#help">Stuck?</a></p></div>
     <div class="feat"><h3>SMK-37</h3><p>The same fm1-dock and modules on the M-Vave SMK-37 Pro, Elite, MKE-P37 and Starrykey 37 Play: <a href="https://github.com/joakimeriksson/fm1-dock/blob/main/SMK37.md">read this first</a>.</p></div>
   </div>
 </section>
@@ -271,7 +305,8 @@
       <dt>SELECT / PRESETS</dt><dd>move in the picker; <b>PLAY</b>, <b>SEL</b> or <b>HOME</b> load the module.</dd>
       <dt>OPTIONS</dt><dd>past the picker's last module: <b>SEL</b> changes the option, <b>HOME</b> goes back.</dd>
       <dt>OCT+ at power-on</dt><dd>safe start: fm1-dock plays the sine only.</dd>
-      <dt>OCT− at power-on</dt><dd>the USB rescue: no sound, only the updater, for any install.</dd>
+      <dt>OCT− at power-on</dt><dd>the USB rescue: no sound, only the updater, for any install that does not reach an add-on
+        (fm1-dock refuses those there too; <a href="#help">what to do</a>).</dd>
     </dl>
     <p>fm1-dock starts whatever played last. A module that crashes, or hangs into the watchdog, twice in a row is skipped at
       boot until you pick it again. One that renders slower than real time for 64 blocks (0.4 s) is stopped and the sine
