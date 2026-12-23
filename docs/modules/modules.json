@@ -181,8 +181,8 @@
  "fimba": {
   "hub": "fimba",
   "file": "fimba.dock",
-  "version": "0.6.1",
-  "source": "modules/fimba: jadamsowers/fm1-fimba 0485ed0 (FiMba-1 0.6.1; modules/fimba/take.py), fm1-dock 1c795c6",
+  "version": "0.7.0",
+  "source": "modules/fimba: jadamsowers/fm1-fimba 838aa1d (FiMba-1 0.7.0; modules/fimba/take.py), fm1-dock 2358f4f",
   "by": "Adam Sowers",
   "songs": "",
   "title": "FiMba-1",

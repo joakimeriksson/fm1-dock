@@ -9,7 +9,7 @@ and the canvas is a strip of FIMBA_CV_ROWS rows (fimba_platform.inc draws each b
 240 x 144. One more for the dock's keys: a key's sensed velocity scales its pluck (key_pluck). And for its keys'
 notes (fm1-dock 1.1): the Keyboard layout's keys ask the host for them (key_ask). The platform under it
 is fm1-dock's: fimba_platform.inc. Run it again on a new FiMba-1 (and set its VERSION as OM_VERSION there):
-    modules/fimba/take.py ~/src/fm1-fimba        (FiMba-1 0485ed0, 0.6.1)"""
+    modules/fimba/take.py ~/src/fm1-fimba        (FiMba-1 838aa1d, 0.7.0)"""
 import shutil
 import sys
 from pathlib import Path

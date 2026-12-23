@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* FIMBA: jadamsowers' FiMba-1 (github.com/jadamsowers/fm1-fimba, 0485ed0; its files in fimba/ unchanged but for
+/* FIMBA: jadamsowers' FiMba-1 (github.com/jadamsowers/fm1-fimba, 838aa1d, 0.7.0; its files in fimba/ unchanged but for
  * take.py's), a kalimba by modal synthesis, as a fm1-dock module: tines on the white keys, chords, sharps or
  * performance moves on the black ones, bodies, buzzers and the sound hole's wah, grains, a ping-pong delay, a plate,
  * tape and lo-fi, mbira patterns. Its app on fm1-dock's host (fimba_platform.inc: its platform calls); its engine
@@ -116,7 +116,7 @@ static int fimba_init(const hb_host_t *h)
     ui_init();
     hb_play_entry(H, fimba_key_play);
     om_lights(1);
-    H->log("fimba: FiMba-1 (jadamsowers/fm1-fimba 0485ed0)");
+    H->log("fimba: FiMba-1 0.7.0 (jadamsowers/fm1-fimba 838aa1d)");
     return 0;
 }
 
