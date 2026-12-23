@@ -40,7 +40,7 @@ in its SMK-37 list too and points here to install it.
 | KNOB BANK, FADER BANK | vibrato / chorus of the upper, the lower manual on / off (lit: on), whatever manual the screen shows |
 | ARP, NOTE REPEAT, SCALE, CHORD | percussion (the upper manual's, set from any screen): on / off, soft, fast, 3rd (lit: on, soft, fast, 3rd) |
 | BT | Leslie: stop, slow, fast (its light: on, blinking slowly, blinking fast) |
-| GLOBE | free |
+| GLOBE | a menu on the bottom line (GLOBE blinks): **VOICE** Default / Vintage B3 (the crosstalk follows the type, 100 % / 0 %), **EXP PEDAL** heel down at -20 dB as a B3 / silent. GLOBE again goes to the next row and closes after the last; K6 or `<` `>` sets the row (right: Vintage B3 / silent); any other button, or 5 s, closes it |
 | PATCH | the bank of pads and faders: 1 the upper manual, 2 the lower manual and the pedal; the screen follows, PATCH lights in bank 2 |
 | PARA | the keys' manual: upper, lower, pedal (lit: lower; blinking: pedal) |
 | FX | overdrive on / off (lit: on) |
@@ -56,7 +56,7 @@ in its SMK-37 list too and points here to install it.
 | K8 | volume (the SMK has no MASTER pot) |
 | < > | the presets |
 | OCTAVE- / OCTAVE+ | octave |
-| Pedal jack | swell from an expression pedal (toe down is louder), once the pedal has moved; the range adapts to the pedal: move it through its whole travel once |
+| Pedal jack | swell from an expression pedal (toe down is louder), once the pedal has moved; the range adapts to the pedal: move it through its whole travel once. Heel down is -20 dB by default, as a B3; GLOBE, EXP PEDAL; the web editor (Manuals, Level: Heel down) or NRPN 3/4 makes it silent |
 
 A drawbar's fader works like a drawbar: up is in (0), down is out (8). The equalizer's faders: up is more, the middle
 0 dB. A fader takes over only when it reaches or passes the value it sets, so nothing jumps after a bank change, a

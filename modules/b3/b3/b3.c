@@ -16,7 +16,7 @@
  *   KNOB1       screen: upper, lower, pedal, test values    KNOB2   vibrato V1 C1 V2 C2 V3 C3    KNOB3   overdrive drive 0..20    KNOB4   reverb
  *   FX          vibrato on/off (upper on screen 1, lower on screen 2)    LFO    Leslie stop/slow/fast    SEL    overdrive on/off
  *   ENV         percussion on/off   ARP  2nd/3rd   SEQ  fast/slow   PLAY  soft/normal   (screen 1)     REC   keys: upper/lower/pedal
- *   EDIT, SAVE  free
+ *   GLO         a menu: VOICE Default / Vintage B3, EXP PEDAL -20 dB / silent (ALGORITHM sets)    EDIT  free
  *   USB-MIDI    and the TRS MIDI IN jack: channel 1 plays the upper manual, 2 the lower one, 3 the pedal (drawbars 70..78 follow the
  *               channel; the pedal has 16' = 70 and 8' = 72), program change (setBfree's default.pgm), and setBfree's controllers
  *               (CC 1, 7, 11, 30, 31, 64..66, 70..78, 80..83, 91..93, 95)
@@ -344,6 +344,19 @@ static uint32_t up_pend, up_dirty, up_gen;     /* slots waiting for the flash (b
 #define SV_SHOW_MS 1500u
 static uint8_t sv_on, sv_slot;
 static uint32_t sv_t, sv_done_t;
+/* ---- the GLO menu (GLO on the FM-1, GLOBE on the SMK-37): what the web editor sets, on the keyboard alone (and for B3 as an fm1-dock
+ * module, which gets no SysEx). GLO opens it on VOICE and blinks; GLO again goes to EXP PEDAL, and once more closes it. ALGORITHM
+ * (the SMK: K6, or < >) sets the row: right Vintage B3 / silent, left Default / -20 dB. Any other button or SV_IDLE_MS closes it.
+ *   VOICE      the organ type: Default, Vintage B3 (its crosstalk the type's own, 100 % or 0 %, as the editor sets it)
+ *   EXP PEDAL  the swell's floor, heel down: -20 dB as a B3's, or silent as setBfree's */
+static uint8_t gm_on, gm_row;
+static uint32_t gm_t;
+static void gm_set(int32_t up)                  /* up > 0: Vintage B3 / silent; else Default / -20 dB */
+{
+    if (gm_row == 0u) { org_type = up > 0 ? 1u : 0u; leak_q = org_type ? 0u : 128u; }
+    else swell_min = up > 0 ? 0u : SWELL_MIN;
+    gm_t = fm1_ms;
+}
 static uint32_t sv_first(void)                  /* where SAVE starts */
 {
     uint32_t k;
@@ -365,6 +378,16 @@ static void sv_store(void)
 static void band_preset(void)
 {
     char s[40], *p = s;
+    if (gm_on) {                                /* the GLO menu, as the save window */
+        p = sp(p, gm_row == 0u ? "VOICE: " : "EXP PEDAL: ");
+        p = sp(p, gm_row == 0u ? (org_type ? "VINTAGE B3" : "DEFAULT") : (swell_min ? "-20 dB" : "SILENT"));
+        p = sp(p, gm_row == 0u ? "  (1/2)" : "  (2/2)");
+        *p = 0;
+        cv_begin(208, 16, C_ACC);
+        cv_text(3, 0, &FONT_S, s, C_BLACK);
+        cv_blit(0, 222);
+        return;
+    }
     if (sv_on || sv_done_t) {                   /* the save window: dark on tungsten */
         if (sv_on) {
             p = su(sp(p, "SAVE TO "), sv_slot); p = sp(p, " ");
@@ -395,6 +418,7 @@ static uint32_t state_key(int32_t oct, uint32_t *status)   /* what is worth savi
     for (i = 0; i < LES_NP; i++) dbk = dbk * 31u + les_p[i];
     for (i = 0; i < TON_NP; i++) dbk = dbk * 31u + ton_p[i];
     for (i = 0; i < EQ_NP; i++) dbk = dbk * 31u + eq_p[i];
+    dbk = ((dbk * 3u + org_type) * 257u + leak_q) * 128u + swell_min;
     *status = k;
     return (k ^ dbk * 2654435761u) + (uint32_t)(oct + 2);
 }
@@ -469,6 +493,17 @@ static void ed_sysex(const uint8_t *p, uint32_t n)   /* p: the bytes between F0 
     slot = n > 4u ? p[4] : 0;
     switch (p[3]) {
     case 0x01: ed_state(); break;                                       /* 01: send the state */
+    case 0x08: {                                                        /* 08 [type]: the organ type (0 Default, 1 "Vintage B3"); answered as 48 type */
+        uint8_t d8[3];
+        if (n >= 5u && p[4] < ORG_TYPES) org_type = p[4];
+        if (n >= 6u && p[5] <= 100u) leak_q = (uint16_t)(p[5] * 2u * 41u + 16u) >> 5;   /* [leakage / 2 in %, 0..100 = 0..200 %] */
+        if (n >= 7u && p[6] <= 127u) swell_min = p[6];                  /* [the swell's floor, 0..127: 13 B3, 0 silence] */
+        d8[0] = org_type;
+        d8[1] = (uint8_t)(((uint32_t)leak_q * 25u + 16u) >> 5) ;   /* back to % / 2 */
+        d8[2] = swell_min;
+        ed_send(0x48, d8, 3);
+        break;
+    }
     case 0x02: for (k = UP_FIRST; k < UP_FIRST + UP_N; k++) ed_slot(k); break;   /* 02: send the user's programs */
     case 0x05:                                                          /* 05 slot: send all of it (a backup): 45 slot used + UP_BYTES */
         if (slot >= UP_FIRST && slot < UP_FIRST + UP_N) {
@@ -700,7 +735,8 @@ static void smk_pedal(void)                     /* an expression pedal on the ja
  * KNOB BANK, FADER BANK the vibrato / chorus of the upper, the lower manual (lit: on); ARP, NOTE REPEAT, SCALE, CHORD the percussion
  * (the upper manual's): on, soft, fast, 3rd (lit: so); BT the Leslie: stop, slow, fast (its LED: on, blinking slowly, fast);
  * PATCH the bank of pads and faders: upper, lower (lit: lower); PARA the keys' manual: upper, lower, pedal (lit: lower, blinking:
- * pedal); FX the overdrive (lit: on); < > the presets; SEQ REC saves (app_main: SV_BTN). GLOBE, SEQ, SEQ PLAY: free. */
+ * pedal); FX the overdrive (lit: on); < > the presets; SEQ REC saves (app_main: SV_BTN); GLOBE the GLO menu (app_main: GM_BTN).
+ * SEQ, SEQ PLAY: free. */
 static void smk_buttons(uint32_t b, uint32_t rel)
 {
     uint32_t slow = fm1_ms / 600u & 1u, fast = fm1_ms / 100u & 1u;
@@ -734,12 +770,14 @@ static void smk_buttons(uint32_t b, uint32_t rel)
     fm1_led_key(SMK_B_PATCH, pad_bank != 0);
     fm1_led_key(SMK_B_PARA, P.keys == 1u ? 1 : P.keys == 2u ? (int)slow : 0);
     fm1_led_key(SMK_B_FX, P.od != 0);
-    fm1_led_key(SMK_B_GLOBE, 0);
-    fm1_led_key(SMK_B_SEQ, 0);
     fm1_led_key(SMK_B_PLAY, 0);
 }
 
 #define SV_BTN (b3_smk ? BTN_REC : BTN_SAVE)    /* SEQ REC on the SMK (it has no SAVE), SAVE on the FM-1 */
+#define GM_BTN BTN_GLO                          /* the GLO menu: GLO, the SMK's GLOBE (SMK_B_GLOBE is BTN_GLO); < > set its row too (SMK-37) */
+typedef char b3_gm_globe[SMK_B_GLOBE == BTN_GLO ? 1 : -1];
+#define GM_LR (b3_smk ? 1u << BTN_LEFT | 1u << BTN_RIGHT : 0u)
+#define GM_R (1u << BTN_RIGHT)
 /* fm1-dock: app_main's variables, for app_init and app_loop (modules/b3/take.py) */
 static struct { uint8_t magic, db[NB], vtype, vup, perc, perc3, fast, soft, les, od, drv, pgm, rev; int8_t oct;
                 uint8_t dbl[NB], dbp[2], vlo, keys, chr, lesp[2 * LES_NP], tonp[2 * TON_NP],
@@ -782,6 +820,10 @@ static void app_init(void)                      /* fm1-dock: app_main up to its 
         P.pgm = set.pgm; P.rev = set.rev; P.keys = set.keys; P.chr = set.chr; oct = set.oct;
         for (i = 0; i < LES_NP; i++) les_set(i, set.lesp[2 * i] | (uint32_t)set.lesp[2 * i + 1] << 8);
         for (i = 0; i < TON_NP; i++) ton_set(i, set.tonp[2 * i] | (uint32_t)set.tonp[2 * i + 1] << 8);
+        if ((set.eqc[59] & 0xF0u) == 0xA0u && (set.eqc[59] & 15u) < ORG_TYPES) org_type = set.eqc[59] & 15u;   /* the organ type: eqc's last byte, 0xA0 | type */
+        if (set.eqc[57] == 0xA5u && set.eqc[58] <= 100u) leak_q = (uint16_t)(set.eqc[58] * 2u * 41u + 16u) >> 5;   /* the leakage: eqc[58] = % / 2, valid with the 0xA5 mark; without, the type's own (a build before it had type 1 without leakage) */
+        else leak_q = org_type ? 0u : 128u;
+        if (set.eqc[55] == 0xA6u && set.eqc[56] <= 127u) swell_min = set.eqc[56];   /* the swell's floor: eqc[56], valid with the 0xA6 mark; without, SWELL_MIN */
         if (set.eqp[0] | set.eqp[1]) {          /* an equalizer saved (gain index 0 with frequency 0 is never one) */
             uint16_t ep[EQ_NP];
             for (i = 0; i < EQ_NP; i++) ep[i] = (uint16_t)(set.eqp[2 * i] | set.eqp[2 * i + 1] << 8);
@@ -834,6 +876,13 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             if (any) { logo_on = 0; logo_drawn = 0; screen = 0; drawn_screen = 99; t_input = fm1_ms; b = 0; }
         } else if (fm1_ms - t_input > LOGO_IDLE_MS) { logo_on = 1; logo_drawn = 0; }
         if (sv_done_t && fm1_ms - sv_done_t > SV_SHOW_MS) sv_done_t = 0;
+        if (gm_on) {                            /* the GLO menu takes the buttons: GLO the next row (after the last: closed), < > set, any other closes */
+            uint32_t lr = b & GM_LR;
+            if (lr) gm_set(lr & GM_R ? 1 : -1);
+            if (b & 1u << GM_BTN) { gm_t = fm1_ms; if (++gm_row > 1u) gm_on = 0; }
+            else if ((b & ~lr) || fm1_ms - gm_t > SV_IDLE_MS) gm_on = 0;
+            b = 0;
+        } else if (!sv_on && b & 1u << GM_BTN) { gm_on = 1; gm_row = 0; gm_t = fm1_ms; b &= ~(1u << GM_BTN); }
         if (sv_on) {                            /* the save window takes the buttons: SAVE stores, < > (the SMK) pick, any other closes */
             if (b3_smk) {
                 uint32_t pick = b & (1u << BTN_LEFT | 1u << BTN_RIGHT);
@@ -860,6 +909,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         }
 
 #define enc_in(id) (t_enc = fm1_enc_take(id), t_enc ? (t_input = fm1_ms, t_enc) : 0)
+        if (gm_on && (e = enc_in(ENC_ALGORITHM)) != 0) gm_set(e);   /* the GLO menu: ALGORITHM sets its row */
         if ((e = enc_in(ENC_KNOB1)) != 0) screen = clampu((int32_t)screen + e, 3);
         if ((e = enc_in(ENC_SELECT)) != 0) if (screen < 3u) sel[screen] = clampu((int32_t)sel[screen] + e, screen == 2 ? 4 : 8);
         if ((e = enc_in(ENC_ALGORITHM)) != 0 && screen == 2u && sel[2] >= 2u) {   /* the equalizer: 0.5 dB a step */
@@ -932,6 +982,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         fm1_led_key(SV_BTN, sv_on && (fm1_ms / 250u & 1u));   /* blinks while the save window is open */
         fm1_led_key(BTN_OCT_DOWN, oct < 0);
         fm1_led_key(BTN_OCT_UP, oct > 0);
+        fm1_led_key(GM_BTN, gm_on && (fm1_ms / 250u & 1u));   /* blinks while the GLO menu is open */
         if (!b3_smk) {
         fm1_led_key(BTN_FX, screen == 0 ? P.vup != 0 : screen == 1 ? P.vlo != 0 : 0);
         fm1_led_key(BTN_LFO, P.les != 0);
@@ -990,6 +1041,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
                     if (h != hash[4 + r]) { hash[4 + r] = h; band_ctrl(screen, r); }
                 }
                 h = hmix(hmix(hmix(hmix(hmix(3, P.pgm), up_gen), sv_on), sv_slot), sv_done_t != 0);
+                h = hmix(hmix(hmix(hmix(h, gm_on), gm_row), org_type), swell_min);
                 if (h != hash[8]) { hash[8] = h; band_preset(); }
             }
         }
@@ -1009,6 +1061,9 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             for (i = 0; i < LES_NP; i++) { set.lesp[2 * i] = (uint8_t)les_p[i]; set.lesp[2 * i + 1] = (uint8_t)(les_p[i] >> 8); }
             for (i = 0; i < TON_NP; i++) { set.tonp[2 * i] = (uint8_t)ton_p[i]; set.tonp[2 * i + 1] = (uint8_t)(ton_p[i] >> 8); }
             for (i = 0; i < EQ_NP; i++) { set.eqp[2 * i] = (uint8_t)eq_p[i]; set.eqp[2 * i + 1] = (uint8_t)(eq_p[i] >> 8); }
+            set.eqc[59] = (uint8_t)(0xA0u | org_type);
+            set.eqc[57] = 0xA5u; set.eqc[58] = (uint8_t)(((uint32_t)leak_q * 25u + 16u) >> 5);
+            set.eqc[55] = 0xA6u; set.eqc[56] = swell_min;
             settings_save(&set, sizeof set);
             saved_key = last_key;
             dirty = 0;
