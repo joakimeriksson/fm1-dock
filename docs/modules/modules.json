@@ -270,8 +270,8 @@
  },
  "fm6": {
   "file": "fm6.dock",
-  "version": "165d177",
-  "source": "modules/fm6: keremimo/melodee 165d177 (branch main; modules/fm6/take.py), fm1-dock",
+  "version": "73b54d4",
+  "source": "modules/fm6: keremimo/melodee 73b54d4 (branch main; modules/fm6/take.py), fm1-dock",
   "by": "Kerem Kilic (Melodee)",
   "songs": "",
   "title": "FM6",
@@ -343,8 +343,8 @@
  "artihive": {
   "hub": "artihive",
   "file": "artihive.dock",
-  "version": "2.0.3",
-  "source": "modules/artihive: KHAVld/ARTIHIVE ed53f4b (ARTIHIVE 2.0.3; modules/artihive/take.py), fm1-dock",
+  "version": "2.0.7",
+  "source": "modules/artihive: KHAVld/ARTIHIVE c9e3b48 (ARTIHIVE 2.0.7; modules/artihive/take.py), fm1-dock",
   "by": "KHAV",
   "songs": "",
   "title": "ARTIHIVE",
