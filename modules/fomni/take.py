@@ -6,7 +6,7 @@ the plate) and its drawing (gfx.c) unchanged, and its fonts (felucca_font.h, mad
 Pillow with libraqm). One change for a module's RAM: the .pool section (the firmware's second RAM region) is gone,
 a module's RAM is one region the host clears. The platform under it is fm1-dock's: fomni_platform.inc. Run it again on
 a new FoMni:
-    modules/fomni/take.py ~/src/fm1-fomni [FONT_H]        (FoMni 7e7547f)
+    modules/fomni/take.py ~/src/fm1-fomni [FONT_H]        (FoMni 0.5.1 ba47976)
 FONT_H: gen_font.py's output made elsewhere when this Python's Pillow has no libraqm (see modules/amb/take.py)."""
 import shutil
 import subprocess

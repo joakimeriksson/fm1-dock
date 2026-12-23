@@ -8,18 +8,18 @@
  *   REC            SYNC START          ARP   CHORD HOLD          OCT- / OCT+   the plate's octave
  *   HOME SEQ FX SEL GLO   the pages: PLAY, RHYTHM, SOUND, CHORDS, SETUP (EDIT steps through them)
  *   SELECT tempo   ALGORITHM rhythm   PRESETS transpose   KNOB 1-4 the page's four values
- *   SAVE           saves (it also saves by itself, a few seconds after a change, when quiet) */
+ *   SAVE           saves (nothing else does: a dot in the header shows unsaved changes) */
 
 enum { V_PLAY, V_RHYTHM, V_SOUND, V_PADS, V_SETUP, NVIEWS };
 static const char *const VIEW_NAME[NVIEWS] = {"Play", "Rhythm", "Sound", "Chords", "Setup"};
 /* the four knobs of each page: a parameter, or one of these */
-enum { K_PADROOT = 100, K_PADTYPE, K_LEDS, K_NONE };
+enum { K_PADROOT = 100, K_PADTYPE, K_LEDS, K_STRINGS, K_NONE };
 static const uint8_t VIEW_KNOB[NVIEWS][4] = {
     {P_VOICE1, P_VOICE2, P_SUSTAIN, P_CHORD},
     {P_RHYTHM, P_TEMPO, P_RHYVOL, P_ABC},
     {P_REVERB, P_SPACE, P_WIDTH, P_CREV},
     {K_PADROOT, K_PADTYPE, P_TRANSPOSE, P_OCTAVE},
-    {P_TUNE, P_MIDI, K_LEDS, K_NONE},
+    {P_TUNE, P_MIDI, K_LEDS, K_STRINGS},
 };
 
 static const uint8_t WHITE_K[OM_NSTR] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
@@ -50,7 +50,6 @@ static struct {
     uint8_t root, type;                /* the chord (before transpose) */
     uint8_t armed;                     /* SYNC START waiting for a chord */
     uint8_t dirty;                     /* the project changed since the last save */
-    uint32_t act_t, saved_t;
     char msg[2][24];
     uint32_t msg_until;
     int8_t touched;                    /* the knob turned last (0..3), shown bright for a moment */
@@ -143,6 +142,8 @@ static int knob_get(int k)
         return proj.pad_type[ui.pad_sel];
     if (k == K_LEDS)
         return proj.leds;
+    if (k == K_STRINGS)
+        return proj.strings;
     return 0;
 }
 static void knob_range(int k, int *lo, int *hi)
@@ -152,14 +153,14 @@ static void knob_range(int k, int *lo, int *hi)
         *hi = om_param_info(k)->hi;
     } else {
         *lo = 0;
-        *hi = k == K_PADROOT ? 11 : k == K_PADTYPE ? CH_NTYPES - 1 : k == K_LEDS ? 2 : 0;
+        *hi = k == K_PADROOT ? 11 : k == K_PADTYPE ? CH_NTYPES - 1 : k == K_LEDS ? 2 : k == K_STRINGS ? 1 : 0;
     }
 }
 static const char *knob_name(int k)
 {
     if (k < P_NPARAMS)
         return om_param_info(k)->name;
-    return k == K_PADROOT ? "Root" : k == K_PADTYPE ? "Type" : k == K_LEDS ? "Lights" : "";
+    return k == K_PADROOT ? "Root" : k == K_PADTYPE ? "Type" : k == K_LEDS ? "Lights" : k == K_STRINGS ? "Strings" : "";
 }
 static void knob_text(int k, char *b)
 {
@@ -176,6 +177,10 @@ static void knob_text(int k, char *b)
             ;
     } else if (k == K_LEDS) {                    /* On: the keys, and the unlit buttons glow; Keys: no glow */
         const char *n = v == 2 ? "Keys" : v ? "On" : "Off";
+        while ((*b++ = *n++))
+            ;
+    } else if (k == K_STRINGS) {                 /* on a chord change, ringing strings keep their notes or follow */
+        const char *n = v ? "Follow" : "Ring";
         while ((*b++ = *n++))
             ;
     } else {
@@ -206,6 +211,9 @@ static void knob_set(int k, int v)
         }
     } else if (k == K_LEDS) {
         proj.leds = (uint8_t)v;
+    } else if (k == K_STRINGS) {
+        proj.strings = (uint8_t)v;
+        om_strings(v);
     }
     mark_dirty();
 }
@@ -404,14 +412,44 @@ static void kb_update(void)
     }
 }
 
+/* channel 3: the FM-1's own keys, F3..G5 (key 0 is F3): a white key's note plucks its string, a black
+ * key's note presses its chord button until its note off (a foot controller changes the chords) */
+#define MIDI_KEY0 53
+static uint32_t midi_keys;                       /* the keys channel 3 holds down */
+static void midi_key(uint32_t n, int down)
+{
+    int k = (int)n - MIDI_KEY0, i;
+    uint32_t m;
+    if (k < 0 || k >= NKEYS)
+        return;
+    m = 1u << k;
+    if (down == !!(midi_keys & m))
+        return;                                  /* a second note on, or an off for a key not held */
+    midi_keys ^= m;
+    for (i = 0; i < OM_NSTR; i++)
+        if (WHITE_K[i] == k && down)
+            om_strum(i);
+    for (i = 0; i < NPADS; i++)
+        if (BLACK_K[i] == k) {
+            if (down)
+                pad_down(i);
+            else
+                pad_up(i);
+        }
+}
+
 /* MIDI in (USB and the TRS jack): channel 1 notes pluck the nearest string, channel 2 notes pick the
- * chord, clock and start / stop drive the rhythm */
+ * chord, channel 3 notes are the FM-1's keys, clock and start / stop drive the rhythm */
 static void midi_in(void)
 {
     uint32_t pkt;
     int chords = 0;
     while (plat_midi_in(&pkt)) {
         uint32_t st = (pkt >> 8) & 0xFFu, n = (pkt >> 16) & 0x7Fu, v = pkt >> 24;
+        if (st == 0x92u || st == 0x82u) {
+            midi_key(n, st == 0x92u && v);
+            continue;
+        }
         if (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu) {
             om_clock(st == 0xF8u ? OM_CLK_TICK : st == 0xFAu ? OM_CLK_START : st == 0xFBu ? OM_CLK_CONTINUE : OM_CLK_STOP);
             if (st == 0xFAu)
@@ -469,8 +507,6 @@ static void input(void)
             else
                 pad_up((int)i);
         }
-    if (btn || keys || ch)
-        ui.act_t = plat_ms();
     midi_in();
     if ((e = plat_enc(EN_SELECT)) != 0)
         turn(EN_SELECT, P_TEMPO, e);
@@ -483,7 +519,6 @@ static void input(void)
             turn(EN_K1 + (int)i, VIEW_KNOB[ui.view][i], e);
             ui.touched = (int8_t)i;
             ui.touch_until = plat_ms() + 1200u;
-            ui.act_t = plat_ms();
         }
 }
 
@@ -766,30 +801,13 @@ static void leds(void)
     plat_leds(b, k);
 }
 
-/* AUTOSAVE: a few seconds after a change, when nothing sounds and nothing is touched (a flash erase
- * silences the audio for a moment) */
-#define AUTOSAVE_QUIET 4000u
-static void autosave(void)
-{
-    uint32_t now = plat_ms(), i;
-    if (!ui.dirty || om_playing || ui.btn || ui.keys || now - ui.act_t < AUTOSAVE_QUIET || om_chord_level > 0.0f ||
-        om_bass_level > 0.0f)
-        return;
-    for (i = 0; i < OM_NSTR; i++)
-        if (om_str_level[i] > 0.0f)
-            return;
-    if (project_save() == 0) {
-        ui.dirty = 0;
-        ui.saved_t = now;
-    }
-}
-
 /* ------------------------------------------------------ screen reader --- */
 /* The screen as text for a screen reader on the computer (announce.c; fm1-reader): a page once it settles,
  * with its knobs; a knob's value as it turns; the chord a button (or MIDI) plays; play and stop; what a
  * button did (say). WHERE (the reader asks, or it has just started listening) is everything on the screen.
  * Nothing is built while no reader listens. */
-#define SP_NV (P_NPARAMS + 3)                  /* the values watched: the parameters, the button's root and type, lights */
+#define SP_NV (P_NPARAMS + 4)                  /* the values watched: the parameters, the button's root and type, lights,
+                                                * strings */
 static struct {
     uint32_t ctx;                              /* the page, hashed: a change is said */
     int32_t chord;                             /* the chord said last: button | root | type, -1 none */
@@ -970,8 +988,10 @@ static void speak_dump(void)
                         proj.pad_root[0] = (uint8_t)x;
                     else if (k == K_PADTYPE)
                         proj.pad_type[0] = (uint8_t)x;
-                    else
+                    else if (k == K_LEDS)
                         proj.leds = (uint8_t)x;
+                    else
+                        proj.strings = (uint8_t)x;
                     sp_n = 0;
                     sp_knob(k);
                     sp_print("KNOB", sp_buf);
@@ -1021,7 +1041,6 @@ void ui_init(void)
 void ui_frame(void)
 {
     input();
-    autosave();
     draw_header();
     draw_main();
     draw_knobs();
