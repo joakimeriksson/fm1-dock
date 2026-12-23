@@ -159,7 +159,7 @@
   "hub": "monk",
   "file": "monk.dock",
   "version": "0.9.1+",
-  "source": "modules/monk: charlesvestal/fm1-monk a9d368a (MONK-1 0.9.1 and four commits; modules/monk/take.py), fm1-dock 5c44a92",
+  "source": "modules/monk: charlesvestal/fm1-monk 0.10.1 dfb4daa (the files taken unchanged since a9d368a; modules/monk/take.py), fm1-dock 5c44a92",
   "by": "Charles Vestal",
   "songs": "",
   "title": "MONK-1",
