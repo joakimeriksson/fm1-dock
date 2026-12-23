@@ -6,7 +6,7 @@ one region, cleared by the host), and no app_main (the host calls fm106_app_init
 split FM-106 has for its web build); and for fm1-dock's PLAY (hb_module.h "Keys and notes"), a key asks the
 host for its note (hb_key_note). Its `#include "platform.c"` finds fm106/platform.c: fm1-dock's
 (fm106_platform.inc copied in, see there). Run it again on a new FM-106:
-    modules/fm106/take.py ~/src/fm-106        (FM-106 db59d58)"""
+    modules/fm106/take.py ~/src/fm-106        (FM-106 1.02 and three commits, a17aeb5)"""
 import shutil
 import sys
 from pathlib import Path
@@ -14,9 +14,9 @@ from pathlib import Path
 src = Path(sys.argv[1]) / "firmware"
 out = Path(__file__).resolve().parent / "fm106"
 out.mkdir(exist_ok=True)
-for f in ["src/fm106_adsr.h", "src/fm106_chorus.h", "src/fm106_engine.h", "src/fm106_fx.h", "src/fm106_fx_tables.h",
-          "src/fm106_osc.h", "src/fm106_presets.h", "src/fm106_seq.h", "src/fm106_sysex.h", "src/fm106_tables.h",
-          "src/fm106_vcf.h", "src/gfx.c", "gen/felucca_font.h"]:
+for f in ["src/fm106_adsr.h", "src/fm106_chorus.h", "src/fm106_dimension.h", "src/fm106_engine.h", "src/fm106_fx.h", "src/fm106_fx_tables.h", "src/fm106_hann_table.h",
+          "src/fm106_osc.h", "src/fm106_presets.h", "src/fm106_reverb.h", "src/fm106_seq.h", "src/fm106_sysex.h", "src/fm106_tables.h",
+          "src/fm106_vcf.h", "src/gfx.c", "src/splash_data.h", "gen/felucca_font.h"]:
     shutil.copy(src / f, out / Path(f).name)
 for f in ["LICENSE", "LICENSING.md", "README.md"]:
     shutil.copy(src.parent / f, out / f)
@@ -26,12 +26,13 @@ for f in ["fm106_fx.h", "gfx.c"]:
     assert POOL in t, f
     (out / f).write_text(t.replace(POOL, ""))
 
-s = (src / "src/fm106.c").read_text()
+s = (src / "src/fm106.c").read_text().rstrip() + "\n"   # (1.02 ends in a blank line)
 main = '''#ifndef FM106_WEB
 static void app_main(void)
 {
     fm106_app_init();
     for (;;) {
+        g_where = 0x29;
         fm106_app_frame();
     }
 }

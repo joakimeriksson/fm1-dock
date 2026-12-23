@@ -4,7 +4,7 @@
  * The panel, the time and MIDI (modules/lib/hb_fm1.h); the LEDs, lit and the dim backlight of the buttons
  * (hb_host_t.led 1 / 2); the screen: FM-106's own gfx.c (Dinghy's canvas and font) onto the host's fill and
  * blit; the storage on the host's: the settings in the module's settings record (240 B) or its first bank,
- * the user presets in banks 1.. (bank_load_n / bank_save_n). The second core: FM-106's audio worker
+ * the user presets in banks 1..3 and the sequencer's pattern in bank 4 (bank_load_n / bank_save_n). The second core: FM-106's audio worker
  * (audio_worker.h) on the host's c1_run / c1_wait, the same one job in each render (voices 3..5 on core 1);
  * where the host has none to lend (not started, being screened, a unit that misreads) the engine renders
  * those voices on core 0 itself, as FM-106 does when its worker is not online.
@@ -21,7 +21,7 @@
 #define APP_NAME "FM-106"
 #endif
 #ifndef APP_VER
-#define APP_VER "db59d58"
+#define APP_VER "1.02"
 #endif
 #define FS 44100u
 #define HALF_FRAMES 256u
@@ -153,7 +153,21 @@ static int settings_save(const void *p, uint32_t n)
 #define FM106_PRESETS_FLASH_SIZE 0x4000u
 static int presets_flash_read(void *dst, uint32_t n) { return n <= FM106_PRESETS_FLASH_SIZE ? fm106_get(1, dst, n) : -1; }
 static int presets_flash_save(const void *p, uint32_t n) { return n <= FM106_PRESETS_FLASH_SIZE ? fm106_put(1, p, n) : -1; }
+/* the sequencer's pattern (FM-106 1.02: a 4 KiB sector of its own flash, saved once it stops): bank 4 */
+static int seq_flash_read(void *dst, uint32_t n) { return n <= 0x1000u ? fm106_get(4, dst, n) : -1; }
+static int seq_flash_save(const void *p, uint32_t n) { return n <= 0x1000u ? fm106_put(4, p, n) : -1; }
 static int fm106_sysex_send(const uint8_t *p, uint32_t n) { (void)p; (void)n; return -1; }   /* (no SysEx out) */
+
+/* ---- FM-106 1.02's diagnostics, for its SysEx crash query and its timing CCs (Dinghy's hal/fm1_irq.h, fm1_sys.h
+ * and its platform.c): the host has its own (its crash screen, its load), so these stay 0 */
+static volatile uint32_t g_where;               /* (the main loop's step) */
+static uint32_t g_where_boot;
+#define FM1_CRASH_MAGIC 0x43525348u
+#define FM1_CRASH_CTX_N 1u
+static struct { uint32_t magic, count, w[14]; } fm1_crash;
+static struct { uint32_t w[20]; } fm1_crash_ctx[FM1_CRASH_CTX_N];
+static struct { uint8_t p3_rst; } fm1_boot;
+static volatile uint32_t audio_isr_ticks, audio_isr_peak, audio_post_peak;
 
 static void platform_poll(void) {}              /* (the host polls USB, the keys, MIDI, the MASTER knob) */
 

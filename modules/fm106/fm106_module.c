@@ -51,6 +51,27 @@ static int init(const hb_host_t *h)
     return 0;
 }
 
-static void release(void) { fm106_all_notes_off(&g_synth); }   /* (the host has stopped its render) */
+/* the host has stopped its render: every note let go (FM-106 Beta 6's fm106_all_notes_off, gone from its engine
+ * since: the voices' gates, the held keys, the pedal and the sequencer's sounding notes) */
+static void release(void)
+{
+    fm106_engine_t *e = &g_synth;
+    e->mono_stack_len = 0;
+    e->mono_note = -1;
+    for (uint32_t i = 0; i < FM106_NUM_VOICES; i++) {
+        e->voice[i].gate = 0;
+        fm106_adsr_gate_off(&e->voice[i].adsr);
+    }
+    e->hold_pedal = 0;
+    e->keys_down[0] = e->keys_down[1] = e->keys_down[2] = e->keys_down[3] = 0;
+    e->arp_pool[0] = e->arp_pool[1] = e->arp_pool[2] = e->arp_pool[3] = 0;
+    if (e->seq.seq_n) {
+        for (uint8_t i = 0; i < e->seq.seq_n; i++)
+            fm106_seq_msg_push(&e->seq, 0, e->seq.seq_notes[i], 0);
+        e->seq.seq_n = 0;
+        e->seq.seq_hold = 0;
+        e->seq.seq_off = 0;
+    }
+}
 
 HB_DESC = {HB_ABI, "FM-106", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
