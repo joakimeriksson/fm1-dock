@@ -97,12 +97,42 @@ typedef struct engine {
     uint32_t (*cap)(const struct track *t);
     void (*legato)(struct track *t, voice_t *v);
     void (*post)(struct track *t, int32_t *out, uint32_t n, uint32_t nr);
+    uint32_t (*state)(const struct track *t);   /* (Melodee 2's engine_t: what this module reads of it, bend_range) */
+    uint8_t wclass;
+    int32_t (*menv)(struct track *t, voice_t *v);
+    uint32_t caps;
+    int32_t (*bend_range)(const struct track *t);
 } engine_t;
+#define MOD3_CAP_WHEEL 1u
 
 static voice_t vo[NVOICE];
 static track_t trk[NTRK] = {{.v = vo}};
 static uint8_t voice_was;                       /* what the voice a note starts did before: 0 free, 1 released, 2 held */
 static uint8_t midi_verb[NTRK];                 /* (Melodee's MIDI release override: none) */
+#define trk_ix(t) ((uint32_t)((t) - trk))       /* (Melodee 2's part and voice views) */
+#define voice_ix(t, v) ((uint32_t)((v) - (t)->v))
+#define trk_voice(t, i) (&(t)->v[i])
+static void *mod_patch(const track_t *t); /* (patch.c's: the part's patch, p5_patch_of) */
+
+/* dsp.c's TPDF dither of a voice's cut to whole samples (dith_cutf): two uniforms from one LCG step, a new row each
+ * block (dither_block, from part_block); twice, so a voice's row never wraps */
+#define DITH_N 64u
+static float dith_f[2u * DITH_N];
+static uint32_t dith_r = 1u;
+static void dither_block(void)
+{
+    uint32_t r = dith_r;
+    for (uint32_t k = 0; k < DITH_N; k++) {
+        r = r * 1664525u + 1013904223u;
+        dith_f[k] = dith_f[k + DITH_N] = (float)((int32_t)(r >> 17) - (int32_t)((r >> 2) & 32767u)) * (1.0f / 32768.0f);
+    }
+    dith_r = r;
+}
+static inline __attribute__((always_inline)) int32_t dith_cutf(float x, uint32_t k)
+{
+    float d = dith_f[k & (DITH_N - 1u)];
+    return x != 0.0f ? (int32_t)(x + d + 12582912.0f) - 12582912 : 0;
+}
 
 static inline __attribute__((always_inline)) int32_t clamp(int32_t v, int32_t lo, int32_t hi)
 {
@@ -190,17 +220,25 @@ static void c1_probe(void)
 
 
 /* ---- Melodee's engine (take.py) */
-static void p5_update_bend(track_t *t);
 #include "eng_prophet_test.c"
 #define ENG ENG_P5_TEST
 
-static p5_part_t p5_state;                      /* (engines.c's p5_part: the part's state in its arena) */
-static p5_part_t *p5_part(uint32_t part) { (void)part; return &p5_state; }
+static p5_part_t p5_st;                         /* (engines.c's p5_part: the part's state in its arena) */
+static p5_part_t *p5_part(uint32_t part) { (void)part; return &p5_st; }
+static p5_patch_t p5_patch[NPART];              /* (patch.c's: the part's program) */
+static uint8_t p5_ready[NPART];
+static void *mod_patch(const track_t *t)
+{
+    uint32_t k = trk_ix(t) % NPART;
+    if (!p5_ready[k]) { p5_patch_init(&p5_patch[k]); p5_ready[k] = 1; }
+    return &p5_patch[k];
+}
+#define p5_track_accept(t) p5_track_accept_raw((t), p5_patch_of(t)->raw)   /* (p5_patch.h: the program's voice settings) */
 
 static int32_t bend_q8, bend_target;            /* the bend, Q8 semitones: smoothed as voice.c does */
 static void p5_update_bend(track_t *t)          /* (voice.c's: the patch's own range, 1..12 semitones) */
 {
-    int32_t range = (clamp(p5_patch_of(t)->raw[P5_BEND], 0, 11) + 1) * 256;
+    int32_t range = ENG.bend_range(t);
     bend_target = t->bend_raw * range / (t->bend_raw < 0 ? 8192 : 8191);
 }
 
@@ -428,7 +466,10 @@ static void part_block(int32_t *out, uint32_t n)
 {
     track_t *t = &trk[0];
     uint32_t i, nr = 0, live = 0;
-    int32_t d = bend_target - bend_q8, bend16, bend_fine;
+    int32_t d, bend16, bend_fine;
+    p5_update_bend(t);                          /* (voice.c's trk_bend_own: the wheel's target, before p5_block) */
+    d = bend_target - bend_q8;
+    dither_block();
     bend_q8 += d > 0 ? (d < 4 ? d : (d + 3) / 4) : (d > -4 ? d : (d - 3) / 4);
     for (i = 0; i < n; i++)
         mono_buf[i] = 0;

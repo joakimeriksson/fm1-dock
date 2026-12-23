@@ -248,8 +248,8 @@
  },
  "prophet": {
   "file": "prophet.dock",
-  "version": "e9b07b4",
-  "source": "modules/prophet: keremimo/melodee e9b07b4 (branch next; modules/prophet/take.py), fm1-dock",
+  "version": "adca3a3",
+  "source": "modules/prophet: keremimo/melodee adca3a3 (branch next, 2.0.0-beta.1; modules/prophet/take.py), fm1-dock",
   "by": "Kerem Kilic (Melodee)",
   "songs": "",
   "title": "PROPHET",

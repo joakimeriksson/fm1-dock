@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """modules/prophet/melodee/ from Melodee's own tree (github.com/keremimo/melodee, Kerem Kilic / Ellic Studio): its
-PROPHET engine (firmware/src/eng_prophet_test.c, despite the name the playable Prophet-5 Rev 4 prototype), its native
-patch format (prophet_patch.c), its float maths (x0x/fastmath.h) and its performance switches unchanged, but for what a
-module's memory needs: the patch array's .pool section (Melodee's second RAM region) is gone, a module's RAM is one
-region the host clears; the sample kernels' .dsp_text (Melodee's RAM code) is the module's .ram_text; the wheel
-kernel's dispatcher (.audio_text) stays in flash. The engine's lookup tables are made here, by the formulas of
+PROPHET engine (firmware/modules/prophet/eng_prophet_test.c, despite the name the playable Prophet-5 Rev 4 prototype),
+its native patch format (prophet_patch.c, p5_patch.h: the voice count, the program's voice settings), its float maths
+(firmware/src/x0x/fastmath.h) and its performance switches unchanged, but for what a module's memory needs: the sample
+kernels' .dsp_text (Melodee's RAM code) is the module's .ram_text; the wheel kernel's dispatcher (.audio_text) stays in
+flash. And what Melodee's own module host has and fm1-dock has not: its panel (p5_ui.c, the schema's pages: the
+module's UI is prophet_module.c's), its SysEx (p5_sysex.c: the dock sends a module its banks as HB_F_DATA), the check
+of the tables it asks its host for (MOD_SIDE). The engine's lookup tables are made here, by the formulas of
 Melodee's tools/gen_tables.py (P5_* and what they use: the pitch table, ENV_LIN), as p5_tables.h: the per-sample
 ones (the filter's coefficients, tanh, 2^x) in RAM (.data), the rest in flash.
 
-Sequential's factory programs (Melodee's assets/prophet5-factory, its melodee_prophet_factory.h) are NOT taken: Melodee
-carries them as "Sequential's (no licence granted)". The engine's factory hook sees none (melodee_prophet_factory.h
-here: no programs); a player sends their own copy of a bank to the module instead (prophet_module.c, HB_F_DATA).
+Sequential's factory programs (Melodee's assets/prophet5-factory, its p5_presets.c and melodee_prophet_factory.h) are
+NOT taken: Melodee carries them as "Sequential's (no licence granted)". P5_FACTORY_N is 0 here; a player sends their
+own copy of a bank to the module instead (prophet_module.c, HB_F_DATA).
 
-The adapter under it (Melodee's track / voice / allocator, the second core) is prophet_module.c. Run it again on a
-new Melodee:
-    modules/prophet/take.py ~/src/melodee        (Melodee e9b07b4, branch next)"""
+The adapter under it (Melodee's track / voice / allocator, patch.c's mod_patch, dsp.c's dither, the second core) is
+prophet_module.c. Run it again on a new Melodee:
+    modules/prophet/take.py ~/src/melodee        (Melodee adca3a3, branch next, 2.0.0-beta.1+19)"""
 import math
 import shutil
 import sys
@@ -23,9 +25,12 @@ from pathlib import Path
 
 src = Path(sys.argv[1])
 fw = src / "firmware/src"
+mod = src / "firmware/modules/prophet"          # (Melodee 2: the engine in its module's directory)
 out = Path(__file__).resolve().parent / "melodee"
 (out / "x0x").mkdir(parents=True, exist_ok=True)
-for f in ["eng_prophet_test.c", "prophet_patch.c", "x0x/fastmath.h", "performance_options.h"]:
+for f in ["eng_prophet_test.c", "prophet_patch.c", "p5_patch.h"]:
+    shutil.copy(mod / f, out / f)
+for f in ["x0x/fastmath.h", "performance_options.h"]:
     shutil.copy(fw / f, out / f)
 shutil.copy(src / "LICENSE", out / "LICENSE")
 
@@ -37,13 +42,23 @@ def sub(name, old, new, count=1):
 
 
 E = "eng_prophet_test.c"
-sub(E, 'static p5_patch_t p5_patch[NPART] __attribute__((section(".pool")));',
-    "static p5_patch_t p5_patch[NPART];   /* fm1-dock: one RAM region (take.py) */")
+# no factory programs (see above), no Melodee panel (p5_ui.c: its schema's pages) and no SysEx (p5_sysex.c): the
+# module's own UI and HB_F_DATA are prophet_module.c's; MOD_SIDE's table check is Melodee's module host's
+sub(E, '#if !MOD_SIDE\n#include "p5_presets.c"   /* Sequential\'s programs (host builds: the module\'s file has them) */\n#endif\n',
+    "/* fm1-dock: no p5_presets.c (Sequential's programs, take.py) */\n")
+sub(E, '#if MOD_SIDE                                     /* (P5_TANH: the module asks the host for it, mod_engine.h) */\n'
+    '_Static_assert(MOD3_ENGINE_TABLES & MOD3_ENGINE_T(MOD3_T_P5_TANH), "eng_prophet_test.c reads P5_TANH: MOD3_ENGINE_TABLES");\n#endif\n', "")
+sub(E, '#include "p5_ui.c"   /* its panel: the schema\'s values, hints, the program\'s voice settings */\n'
+    '#include "p5_sysex.c"   /* Sequential\'s program dumps */\n', "/* fm1-dock: no p5_ui.c, p5_sysex.c (take.py) */\n")
+sub(E, '#if !MOD_SIDE\n    .preset_make=p5_preset_make,       /* (host builds; a synth module\'s presets are in its file) */\n#endif\n', "")
+sub(E, '    .desc=p5_desc,\n    .patch_changed=p5_patch_changed, .pget=p5_pget, .pput=p5_pput, .pactive=p5_pactive,\n'
+    '    .sysex = p5_sysex, .sysex_dump = p5_sysex_dump,\n', "")
+sub("p5_patch.h", "#define P5_FACTORY_N 200u ", "#define P5_FACTORY_N 0u /* fm1-dock (take.py): none, 200 */ ")
 sub(E, 'section(".dsp_text")', 'section(".ram_text.p5")', count=4)
 sub(E, '__attribute__((noinline,section(".audio_text")))', "__attribute__((noinline))")
 for f in out.rglob("*.[ch]"):
     t = f.read_text()
-    assert ".pool" not in t and ".dsp_text" not in t and ".audio_text" not in t, f
+    assert ".pool" not in t and ".dsp_text" not in t and ".audio_text" not in t and "MOD_SIDE" not in t, f
 
 # ---- the tables (Melodee's tools/gen_tables.py, FS 44100, CTL 32, P5_OVERSAMPLE 1)
 FS, CTL = 44100, 32
