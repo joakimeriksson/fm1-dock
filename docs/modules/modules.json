@@ -366,8 +366,8 @@
  "fmini": {
   "hub": "fmini",
   "file": "fmini.dock",
-  "version": "2.5.13",
-  "source": "modules/fmini: ruppert/fmini-1 74375d3 (FMini-1 2.5.13: its FMINI engine, factory patches and effects) and hugelton/Felucca-Engines c46e008 (dsp.c; modules/fmini/take.py), fm1-dock",
+  "version": "2.6.0",
+  "source": "modules/fmini: ruppert/fmini-1 02f5c53 (FMini-1 2.6.0: its FMINI engine, factory patches and effects) and hugelton/Felucca-Engines c46e008 (dsp.c; modules/fmini/take.py), fm1-dock",
   "by": "Ruppert",
   "songs": "",
   "title": "FMINI-1",

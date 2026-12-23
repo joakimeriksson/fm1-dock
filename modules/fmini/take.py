@@ -18,7 +18,7 @@ The tables the engine and dsp.c read are made here, by the formulas of Felucca-E
 (SINE, PITCH_OCT / pitch_inc, SVF_G, TANH_Q15) and FMini-1's tools/gen_tables.py (ENV_LIN, ENV_EXP, LFO_INC,
 LEVEL_Q12, TIME_MS_X10): FS 44100, CTL 32, as both build them; the per-sample ones (SINE, TANH_Q15) in RAM.
 Run it again on a new FMini-1:
-    modules/fmini/take.py ~/src/fmini-1 ~/src/Felucca-Engines     (FMini-1 74375d3, v2.5.13; Felucca-Engines c46e008)"""
+    modules/fmini/take.py ~/src/fmini-1 ~/src/Felucca-Engines     (FMini-1 02f5c53, v2.6.0; Felucca-Engines c46e008)"""
 import math
 import shutil
 import sys
@@ -58,13 +58,13 @@ def run(first, last, a, b):
     return fx[first - 1:last]
 
 
-body = (run(1, 183, "/* SPDX-License-Identifier: GPL-3.0-only", "}")
-        + ["", "/* (fm1-dock, take.py: fx.c's master, lines 185 .. 285, not taken) */", ""]
-        + run(286, 297, "static const uint8_t DIV_DEN[6]", "}")
+body = (run(1, 194, "/* SPDX-License-Identifier: GPL-3.0-only", "}")
+        + ["", "/* (fm1-dock, take.py: fx.c's master, lines 196 .. 296, not taken) */", ""]
+        + run(297, 308, "static const uint8_t DIV_DEN[6]", "}")
         + ["", "/* (fm1-dock, take.py: fx.c's #include of perform.c and click.c not taken) */", ""]
-        + run(302, 1292, "/* the delay's TIME (params.c N_DTIME)", "}"))
-assert fx[184].startswith("/* master: peak limiter") and fx[298].startswith('#include "perform.c"')
-assert fx[1293].startswith("/* INSERT (1.5")
+        + run(313, 1353, "/* the delay's TIME (params.c N_DTIME)", "}"))
+assert fx[195].startswith("/* master: peak limiter") and fx[309].startswith('#include "perform.c"')
+assert fx[1354].startswith("/* INSERT (1.5")
 t = "\n".join(body) + "\n"
 assert t.count(' __attribute__((section(".pool")))') == 7, t.count(' __attribute__((section(".pool")))')
 t = t.replace(' __attribute__((section(".pool")))', "")
