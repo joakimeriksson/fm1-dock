@@ -375,6 +375,8 @@ static void env_mod_scaler(at_voice_t *v)          /* calculateEnvModScalerAndOf
     const float c0 = 313.8152786059267f, c1 = 2394.411986817546f;
     float e = v->env_mod * 0.01f;
     float c = fm_logf(v->cutoff / c0) / fm_logf(c1 / c0);
+    if (c < -1.0f)                                 /* below the 303's range (CUTOFF MIN 60 Hz): held where it stays sane */
+        c = -1.0f;
     float s_lo = 3.773996325111173f * e + 0.736965594166206f;
     float s_hi = 4.194548788411135f * e + 0.864344900642434f;
     v->env_scaler = (1.0f - c) * s_lo + c * s_hi;
@@ -473,7 +475,7 @@ static void update_params(at_voice_t *v)           /* Atek303::updateParams, eve
 {
     float cut_hz, x, e, dt, bend;
     v->tuning = 400.0f + 80.0f * v->param[AT_TUNING];
-    cut_hz = 314.0f * fm_powf(2394.0f / 314.0f, v->param[AT_CUTOFF]);
+    cut_hz = v->cut_lo * fm_powf(2394.0f / v->cut_lo, v->param[AT_CUTOFF]);   /* (314 Hz: as it always was) */
     if (v->drift)
         cut_hz *= 1.0f + v->drift_cut * CUT_DRIFT[v->drift];
     v->cutoff = cut_hz;
@@ -543,6 +545,7 @@ void at_init(at_voice_t *v, float sr)
     v->osc_freq = 440.0f;
     v->tuning = 440.0f;
     v->f_drive = FILTER_DRIVE;
+    v->cut_lo = 314.0f;                        /* the 303's bottom (AT_OPT_CUT_MIN) */
     v->fb_hp_c = fm_expf(-FM_TWO_PI * FB_HIGHPASS_HZ / (OS * sr));
     v->slew_coeff = fm_expf(-1.0f / (sr * 0.001f * SLIDE_TAU_MS));
     v->rc2_coeff = fm_expf(-1.0f / (sr * 0.001f * 15.0f));
@@ -574,8 +577,9 @@ void at_init(at_voice_t *v, float sr)
 }
 
 /* the module's fine tuning (Atek303.cpp: its menu's tables) */
-const uint8_t AT_OPT_N[AT_NOPTS] = {5, 5, 4, 4, 3, 3, 2, 3, 3, 4, 4};
-const uint8_t AT_OPT_DEFAULT[AT_NOPTS] = {0, 4, 3, 3, 1, 1, 1, 1, 1, 1, 0};
+const float AT_CUT_MIN_HZ[3] = {314.0f, 60.0f, 30.0f};
+const uint8_t AT_OPT_N[AT_NOPTS] = {5, 5, 4, 4, 3, 3, 2, 3, 3, 4, 4, 3};
+const uint8_t AT_OPT_DEFAULT[AT_NOPTS] = {0, 4, 3, 3, 1, 1, 1, 1, 1, 1, 0, 0};
 void at_option(at_voice_t *v, int opt, int idx)
 {
     static const float PW[5] = {0.44f, 0.47f, 0.50f, 0.53f, 0.56f};
@@ -602,6 +606,7 @@ void at_option(at_voice_t *v, int opt, int idx)
     case AT_OPT_SAT: v->sat = SATS[idx]; break;
     case AT_OPT_DRIFT: v->drift = idx; break;
     case AT_OPT_UNIT: v->unit_seed = (uint32_t)idx; break;
+    case AT_OPT_CUT_MIN: v->cut_lo = AT_CUT_MIN_HZ[idx]; break;
     }
 }
 

@@ -4,10 +4,11 @@
  * in place of fm1-base's lib/touch.c), the lights (lit, the glow of the unlit buttons, and the keys' middle level as
  * the glow), the screen (fm1-base's gfx.c onto the host's fill and blit) and the store (its five objects in the
  * module's banks 1..5). What a module has not: the screen reader over USB (its ann_* calls do nothing), the battery's
- * reading (the gauge hidden), the backup over USB (fm1-dock's own banks are the module's), the splash. */
+ * reading (the gauge hidden), the web editor's SysEx (ATEK303 1.6's), the backup over USB (fm1-dock's own banks are the module's), the splash. */
 #include <stdint.h>
 #include "hb_fm1.h"
 #include "app.h"                                /* (plat.h, and the store objects: OBJ_SETTINGS ...) */
+#define APP_VERSION "1.6.1"                   /* (fm1-base's build gives it ATEK303's version: its web editor's INFO) */
 
 void *memcpy(void *d, const void *s, unsigned n);   /* (modules/lib/hb_lib.c) */
 void *memset(void *d, int c, unsigned n);
@@ -147,3 +148,11 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 static int ann_on(void) { return 0; }
 static void ann_say(const char *a, const char *b, uint32_t flags) { (void)a; (void)b; (void)flags; }
 static void ann_tick(uint32_t now) { (void)now; }
+static void ann_later(const char *s, uint32_t flags, uint32_t quiet_ms, uint32_t now) { (void)s; (void)flags; (void)quiet_ms; (void)now; }
+static int ann_where(void) { return 0; }
+
+/* ---- the web editor's SysEx (ATEK303 1.6): a module hears channel messages only (the host keeps SysEx for its
+ * deploys), so no computer is ever there for it: app_sysex is never called, what it would send is not sent */
+int plat_sysex_send(const uint8_t *frame, uint32_t n) { (void)frame; (void)n; return -1; }
+uint32_t plat_sysex_room(void) { return 0; }
+uint32_t plat_usb_session(void) { return 0; }

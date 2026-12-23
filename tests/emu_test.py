@@ -392,7 +392,7 @@ def atek_cases():
     """ATEK303: Animatek's acid machine (modules/atek303): its effects on the second core, on core 0 without it"""
     s, log = run("atek303", pick("ATEK303") + ",2000:12,2050:12^", 5000)
     worst = float(log.split("worst ")[1].split("(")[1].split(" %")[0])
-    check("atek303", "atek303: ATEK303 1.2" in log and peak(s, 0.0, 1.8) == 0 and peak(s, 2.5, 5.0) > 1000 and
+    check("atek303", "atek303: ATEK303 1.6.1" in log and peak(s, 0.0, 1.8) == 0 and peak(s, 2.5, 5.0) > 1000 and
           " 0 overruns" in log and worst < 85, f"ATEK303: PLAY starts its pattern; worst {worst} % of a block")
     s, log = run("atek303_key", pick("ATEK303") + ",2000:21,3500:21^", 4000)
     check("atek303_key", peak(s, 0.0, 1.8) == 0 and peak(s, 2.1, 3.4) > 1000 and " 0 overruns" in log,
