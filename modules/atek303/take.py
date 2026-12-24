@@ -48,6 +48,16 @@ def sub(name, old, new, count=1):
 
 
 POOL = '__attribute__((section(".pool")))'
+# OPTIONS saved by fm1-dock's ATEK303 1.2 are OPT1 records (no CLK OFFSET): moved over as OPT2 with the offset at 0 ms,
+# as 1.2 played (upstream reads only OPT2 and OPT3, older ones going back to the defaults)
+sub("app.c", "    if (n > 0 && opt.magic == OPT2_MAGIC) {",
+    "    if (n > 0 && opt.magic == 0x4F505431u) {   /* fm1-dock: an OPT1 record (its 1.2): CLK OFFSET in, at 0 ms (take.py) */\n"
+    "        for (i = OP_N - 3; i > OP_CLK_OFS; i--)\n"
+    "            opt.v[i] = opt.v[i - 1];\n"
+    "        opt.v[OP_CLK_OFS] = CLK_OFS_MAX;\n"
+    "        opt.magic = OPT2_MAGIC;\n"
+    "    }\n"
+    "    if (n > 0 && opt.magic == OPT2_MAGIC) {")
 sub("plat.h", "#define PLAT_POOL " + POOL, "#define PLAT_POOL                      /* fm1-dock: one RAM region (take.py) */")
 sub("dsp/fx.c", "#define FX_POOL " + POOL, "#define FX_POOL                        /* fm1-dock: one RAM region (take.py) */")
 sub("gfx.c", "static uint16_t cv_px[CV_MAX] " + POOL + ";", "static uint16_t cv_px[CV_MAX];   /* fm1-dock: one RAM region (take.py) */")

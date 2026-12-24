@@ -400,7 +400,7 @@
   "license": "GPL-3.0-or-later (Open303: MIT)",
   "voices": "1 (mono), with its sequencer",
   "description": "A TB-303 style acid machine with its own pattern generator: press PLAY and a line plays. Generate, mutate and edit up to 64 steps.",
-  "more": "14 oscillators, drive, chorus, a synced delay and a plate reverb, 15 factory presets, CLK OFFSET for a MIDI clock.",
+  "more": "14 oscillators, drive, chorus, a synced delay and a plate reverb, 15 factory presets, CLK OFFSET for a MIDI clock. Not in the module: the web editor (it needs the unit's own USB).",
   "save": "Press SAVE, turn PRESETS to pick a slot (1 to 32), press SAVE. Over a used slot it asks OVERWRITE?: turn any knob to YES and press SAVE again. The pattern is saved with the sound.",
   "tags": ["synth", "mono", "acid", "sequencer"],
   "kind": "analog",

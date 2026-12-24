@@ -185,6 +185,12 @@ static int opt_count(int i)                    /* how many choices item i has */
 static void options_load(void)
 {
     int i, n = plat_store_load(OBJ_OPTIONS, &opt, sizeof opt), ok = n == (int)sizeof opt && opt.magic == OPT_MAGIC;
+    if (n > 0 && opt.magic == 0x4F505431u) {   /* fm1-dock: an OPT1 record (its 1.2): CLK OFFSET in, at 0 ms (take.py) */
+        for (i = OP_N - 3; i > OP_CLK_OFS; i--)
+            opt.v[i] = opt.v[i - 1];
+        opt.v[OP_CLK_OFS] = CLK_OFS_MAX;
+        opt.magic = OPT2_MAGIC;
+    }
     if (n > 0 && opt.magic == OPT2_MAGIC) {    /* an OPT2 record: KNOB CC OUT goes in before the fine tuning, the rest stays */
         for (i = OP_N - 2; i > OP_KNOB_CC; i--)
             opt.v[i] = opt.v[i - 1];
