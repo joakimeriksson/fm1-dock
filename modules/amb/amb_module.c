@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* AMB-1: Charles Vestal's generative ambient machine (github.com/charlesvestal/fm1-amb, 7797f4e; MPL-2.0, its files
+/* AMB-1: Charles Vestal's generative ambient machine (github.com/charlesvestal/fm1-amb, 1.3.3 b552bd0; MPL-2.0, its files
  * in amb/ unchanged, see take.py) as a fm1-dock module: breathing pads, bells on tape loops, a gliding bass and soft
  * percussion that play themselves, through a tape echo, a tape loop and a plate reverb. Its app on fm1-dock's host
  * (amb_platform.inc: fm1-base's platform calls); its engine renders in the host's audio interrupt, as on fm1-base (one
@@ -47,7 +47,7 @@ static int amb_init(const hb_host_t *h)
     app_init();
     app_ui_init();
     amb_lights(1);
-    H->log("amb: AMB-1 (charlesvestal/fm1-amb 7797f4e)");
+    H->log("amb: AMB-1 (charlesvestal/fm1-amb 1.3.3)");
     return 0;
 }
 
