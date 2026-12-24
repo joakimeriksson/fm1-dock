@@ -45,7 +45,7 @@ KK_IN int32_t kk_tanh(int32_t x_q20)
     x2 = (int32_t)(((int64_t)x * x) >> 15);
     num = (int64_t)x * ((27 << 15) + x2);
     den = (27 << 15) + 9 * x2;
-    return (int32_t)((num >> 8) / (den >> 8)) * 32;
+    return ((int32_t)(num >> 8) / (den >> 8)) * 32;
 }
 /* a one-pole's coefficient for a time constant of ms_q16 milliseconds: 1 - e^(-1 / (t fs)), Q30 */
 KK_IN int32_t kk_k_of_ms(int32_t ms_q16)
