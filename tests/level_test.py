@@ -35,7 +35,7 @@ PROGRAMS = {
     "FMINI-1": [0, 1, 2, 71, 3],                # ... PIPE ORGAN
     "KEYS": [0, 4, 5, 6, 7],                    # a clavinet, the electric pianos, a piano (PRESETS: 0..3, 4..6, 7..9)
     "PROPHET": [0, 1, 2, 3, 4],
-    "S1VAVE": [0, 3, 4, 6, 11, 12],              # POLY SAW, PWM PAD, BRASS, CHORD STAB, STRINGS, SYNTH KEYS
+    "S1VAVE": [0, 3, 4, 6, 11, 12, 15],          # POLY SAW, PWM PAD, BRASS, CHORD STAB, STRINGS, SYNTH KEYS, LOFI PLUCK
 }
 # patches picked with the PRESETS encoder (a module that takes no program change): their places in its list
 ENC_PRESETS = {
