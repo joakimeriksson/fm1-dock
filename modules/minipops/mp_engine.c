@@ -31,7 +31,7 @@ MP_IN int32_t mp_tanh(int32_t x_q20)
     x2 = (int32_t)(((int64_t)x * x) >> 15);
     num = (int64_t)x * ((27 << 15) + x2);                               /* Q30 */
     den = (27 << 15) + 9 * x2;                                          /* Q15, >= 27 << 15 */
-    return (int32_t)((num >> 8) / (den >> 8)) * 32;                     /* (both >> 8: the quotient Q15 fits) */
+    return ((int32_t)(num >> 8) / (den >> 8)) * 32;                     /* (both >> 8: the quotient Q15 fits) */
 }
 
 MP_IN int32_t res_run(int32_t *y1, int32_t *y2, int32_t x, int32_t a1, int32_t a2, int32_t gain)

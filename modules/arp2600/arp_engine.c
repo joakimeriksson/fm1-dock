@@ -47,7 +47,7 @@ ARP_IN int32_t tanh_q20(int32_t x_q20)
     x2 = (int32_t)(((int64_t)x * x) >> 15);
     num = (int64_t)x * ((27 << 15) + x2);
     den = (27 << 15) + 9 * x2;
-    return (int32_t)((num >> 8) / (den >> 8)) * 32; /* bounded Q15 quotient; signed shift would be undefined */
+    return ((int32_t)(num >> 8) / (den >> 8)) * 32; /* bounded Q15 quotient; signed shift would be undefined */
 }
 /* a one-pole's coefficient for a time constant of t milliseconds (Q16 ms): 1 - e^(-1 / (t fs)), Q30 */
 static int32_t k_of_ms(int32_t ms_q16)
