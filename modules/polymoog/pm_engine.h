@@ -12,15 +12,17 @@
 #ifndef PM_ENGINE_H
 #define PM_ENGINE_H
 #include <stdint.h>
-#include "kk_dsp.h"
+#include "../lib/kk_dsp.h"
 
 #define PM_VOICES 6
 #define PM_DELAY 1024                           /* the ensemble's line: 23 ms */
 #define PM_ECHO 4096u                           /* the echo's line, a quarter of the rate (11 kHz): up to 371 ms */
-enum { PM_SAW, PM_PULSE, PM_OFF };
+/* WAVE 2 ring modes use a sine. PM_RING adds the product to oscillator 1. PM_RING_FIXED outputs just the product. */
+enum { PM_SAW, PM_PULSE, PM_OFF, PM_RING, PM_RING_FIXED };
 
 typedef struct {                                /* 0..100 unless said; four a page */
-    uint8_t wave1, wave2, detune, pw;           /* waves PM_*, detune 0..100 (= 0 .. 25 cents), pw 5..50 */
+    uint8_t wave1, wave2, detune, pw;           /* tune: 0..25 cents normally, 0..25 semitones in RING, fixed carrier
+                                                 * MIDI note in PM_RING_FIXED (the key sets the sine's pitch), pw 5..50 */
     uint8_t cutoff, reso, env_amt, kbd;         /* the voices' filter */
     uint8_t a, d, s, r;                         /* the loudness contour */
     uint8_t fa, fd, fs, fr;                     /* the filter contour */

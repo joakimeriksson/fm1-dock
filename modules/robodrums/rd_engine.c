@@ -83,6 +83,7 @@ KK_IN void strike(rd_t *d, uint32_t i, uint32_t vel)
     v->amp = s->kind == K_TONE || s->kind == K_SNARE ? a : 0;
     v->k_amp = Q30 - kk_k_of_ms((s->kind == K_SNARE ? ms * 3 / 5 : ms) * Q16 / 3);   /* (to -26 dB in the time) */
     v->namp = 0;
+    v->sweep = 0;
     if (s->noise) {
         int32_t mix = s->kind == K_SNARE ? 20 + (int32_t)p->tone * 7 / 10 : s->noise;   /* the snare's TONE: its noise */
         v->namp = v->nlev = KK_MUL(a, mix * 655, 16);
@@ -111,6 +112,28 @@ KK_IN void strike(rd_t *d, uint32_t i, uint32_t vel)
         int32_t nf = expo(s->nf_lo, s->nf_hi, 50);
         v->ff = (int32_t)(((int64_t)(nf * Q16) * 76491) >> 16);
         v->fd = Q16 * 6 / 5;
+    }
+    /* CC 85 selects the swept kit articulation without changing the saved kit.
+     * The kick and snare share a short falling body. The snare adds a
+     * moving band of noise, and the closed hat sits behind the attack. */
+    if (d->sweep_mode && (i == RD_KICK || i == RD_SNARE)) {
+        v->inc0 = kk_inc(84 * Q16);
+        v->bend = (int32_t)kk_inc(225 * Q16);
+        v->k_bend = Q30 - kk_k_of_ms(22 * Q16);
+        v->k_amp = Q30 - kk_k_of_ms(35 * Q16);
+        v->amp = KK_MUL(a, i == RD_KICK ? 40500 : 41600, 16);
+        v->click = 0;
+        if (i == RD_SNARE) {
+            v->ff = 1120 * 76491;
+            v->sweep = 5350 * 76491;
+            v->sweep_k = Q30 - kk_k_of_ms(26 * Q16);
+            v->fd = Q16 * 2 / 5;
+            v->namp = a;
+            v->k_namp = Q30 - kk_k_of_ms(49 * Q16);
+        }
+    } else if (d->sweep_mode && i == RD_HATC) {
+        v->namp >>= 1;
+        v->k_namp = Q30 - kk_k_of_ms(9 * Q16);
     }
     v->active = 1;
 }
@@ -165,7 +188,8 @@ RD_HOT void rd_render(rd_t *d, int32_t *out, uint32_t n)
             }
             if (v->namp) {
                 int32_t x = KK_MUL(nz, v->namp, 30), y;
-                kk_svf_run(&v->f, x, v->ff, v->fd);
+                if (v->sweep) v->sweep = KK_MUL(v->sweep, v->sweep_k, 30);
+                kk_svf_run(&v->f, x, v->ff + v->sweep, v->fd);
                 y = SPEC[k].kind == K_HAT ? x - v->f.lp - KK_MUL(v->f.bp, v->fd, 16)   /* the highpass */
                   : KK_MUL(v->f.bp, v->fd, 16) * 2;
                 if (SPEC[k].kind == K_TONE) y = KK_MUL(y, Q16 / 4, 16);

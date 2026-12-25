@@ -14,7 +14,7 @@
 #ifndef VC_ENGINE_H
 #define VC_ENGINE_H
 #include <stdint.h>
-#include "kk_dsp.h"
+#include "../lib/kk_dsp.h"
 #include "vc_tables.h"
 
 #define VC_VOICES 4
@@ -104,6 +104,9 @@ void vc_set_patch(vc_t *v, const vc_patch_t *p);
  * speaker; '~' and vc_tts.h's codes to the English speaker (its frames, then said as a recording is) */
 uint32_t vc_load_phrase(vc_t *v, const char *text);
 /* a recorded phrase by its name (vc_lpc.h) as the voice, or 0: the speaker's phonemes; main loop. 1: found */
+#ifdef KK_SONG_LPC
+void vc_song_frames(vc_t *v, const uint8_t *data, uint32_t count);
+#endif
 uint32_t vc_load_lpc(vc_t *v, const char *name);
 /* the LPC voice's shape now, for the screen (main loop): each band's amplitude, log2 in eighths (0: 1.0) */
 void vc_lpc_levels(const vc_t *v, int32_t *lv);

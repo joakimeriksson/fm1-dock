@@ -13,12 +13,13 @@
 #ifndef MM_ENGINE_H
 #define MM_ENGINE_H
 #include <stdint.h>
-#include "kk_dsp.h"
+#include "../lib/kk_dsp.h"
 #include "kk_seq.h"
 
 enum { MM_LO, MM_32, MM_16, MM_8, MM_4, MM_2 };                            /* a range */
 enum { MM_TRI, MM_SHARK, MM_SAW, MM_SQUARE, MM_WIDE, MM_NARROW };          /* a wave (OSC 3: MM_SHARK is the reversed saw) */
 enum { MM_PLAY_ACCENT = 1, MM_PLAY_LEGATO = 2 };
+#define MM_ECHO 4096u                           /* the echo's line, a quarter of the rate (11 kHz): up to 371 ms */
 
 typedef struct {                                /* every value 0..100 unless said; four a page */
     uint8_t o1_range, o1_wave, o1_lvl, glide;
@@ -43,6 +44,7 @@ typedef struct {
     int32_t bend_q16;                           /* the pitch wheel, semitones Q16 */
     kk_ladder_t vcf;
     int32_t k_res;
+    int32_t cutoff_offset, cutoff_step;  /* transient filter slide in Q16 semitones */
     kk_env_t fenv, lenv;
     int32_t accent_q16;
     int32_t gate;
@@ -52,6 +54,10 @@ typedef struct {
     kk_dc_t dc;
     volatile int32_t wheel_live;                /* CC 1 over the patch's wheel, -1 none */
     int32_t ch_vol;                             /* MIDI CC 7 (a song's balance), Q16: 100 the patch's own level */
+    int16_t echo[MM_ECHO];                      /* the echo: a tape's, as the POLYMOOG's, each repeat darker (a song's:
+                                                 * CC 91 / 92 / 95, off until one sets it) */
+    uint32_t epos, e_d, esub;
+    int32_t e_mix, e_fb, e_lp, e_acc, e_t, e_o;  /* Q16 the mix and the repeats */
 } mm_t;
 
 void mm_init(mm_t *m);
@@ -63,5 +69,6 @@ void mm_all_off(mm_t *m);
 void mm_bend(mm_t *m, int32_t v14);                /* the pitch wheel, 0..16383 */
 void mm_run(mm_t *m, uint32_t on);
 void mm_render(mm_t *m, int32_t *out, uint32_t n);
+void mm_set_echo(mm_t *m, uint32_t mix, uint32_t fb, uint32_t ms);   /* mix, fb 0..100; ms up to 371 */
 
 #endif

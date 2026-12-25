@@ -9,7 +9,7 @@
 #ifndef RD_ENGINE_H
 #define RD_ENGINE_H
 #include <stdint.h>
-#include "kk_dsp.h"
+#include "../lib/kk_dsp.h"
 #include "kk_seq.h"
 
 #define RD_VOICES 9
@@ -34,13 +34,14 @@ typedef struct {
     int32_t bend, k_bend;                       /* the increment above its own, falling away */
     int32_t namp, k_namp, nlev;                 /* the noise: its level now, its decay, where it starts */
     kk_svf_t f;
-    int32_t ff, fd;                             /* its filter */
+    int32_t ff, fd, sweep, sweep_k;                             /* its filter */
     int32_t click;
     uint32_t bursts;                            /* the tschak's three bursts: samples to the next */
     uint8_t nb, active;
 } rd_voice_t;
 
 typedef struct {
+    uint32_t sweep_mode;  /* transient performance switch, not saved in the kit */
     rd_kit_t kit;
     rd_pat_t pat;
     rd_voice_t vo[RD_VOICES];

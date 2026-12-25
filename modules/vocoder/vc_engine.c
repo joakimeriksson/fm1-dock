@@ -169,6 +169,25 @@ static void unpack(const uint8_t *f, const int16_t *const *kt, int32_t *k, int32
         k[i] = kt[i][(uint32_t)(bits >> sh) & ((1u << VC_LPC_KBITS[i]) - 1u)];
     }
 }
+#ifdef KK_SONG_LPC
+/* Shared English quantizers, recorded-voice hop. The tracker supplies pitch. */
+void vc_song_frames(vc_t *v, const uint8_t *data, uint32_t count)
+{
+    v->speaking = 0;
+    v->lpc = 0;
+    if (!data || count > VC_FR_MAX) return;
+    for (unsigned j = 0; j < count; j++) {
+        int32_t k[VC_LPC_K], e, vo;
+        unpack(data + 7u * j, VC_TTS_KT, k, &e, &vo);
+        for (unsigned q = 0; q < VC_LPC_K; q++) v->fr[j].k[q] = (int16_t)k[q];
+        v->fr[j].g = VC_LPC_GAIN[e];
+        v->fr[j].vo = (uint8_t)vo;
+    }
+    v->lpc_hop = VC_LPC_FRAME;
+    v->lpc = count;
+}
+#endif
+
 uint32_t vc_load_lpc(vc_t *v, const char *name)
 {
     uint32_t i, j, n;
