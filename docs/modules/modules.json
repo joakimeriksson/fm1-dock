@@ -1272,5 +1272,47 @@
   "screenshot": "media/screen_robotique.png",
   "accent": "#ecba48",
   "alt": "ROBOTIQUE's screen: the gold helmet, its LED visor, the disco floor and the filter page"
+ },
+ "barkep": {
+  "file": "barkep.dock",
+  "version": "20261206.0",
+  "source": "modules/barkep: areichow/bark-ep v20261206.0 89acc7d (dock/, modules/barkep/take.py), unchanged: the release's .dock byte for byte",
+  "by": "Aaron Reichow (areichow)",
+  "songs": "",
+  "title": "BARK-EP",
+  "module": "BARK-EP",
+  "author_url": "https://github.com/areichow",
+  "original": "https://github.com/areichow/bark-ep",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/areichow/bark-ep"
+   },
+   {
+    "label": "manual",
+    "url": "https://github.com/areichow/bark-ep/blob/main/docs/MANUAL.md"
+   },
+   {
+    "label": "Frodhes",
+    "url": "https://github.com/leonardoMirabal/frodhes"
+   }
+  ],
+  "license": "GPL-3.0-only (fonts: SIL OFL 1.1)",
+  "voices": "9",
+  "description": "Physically modelled electric pianos, no samples: four Rhodes (Stage 77, Suitcase, Early Felt, Bell Dyno) and two Wurlitzers (140B, 200A) with full stereo effects.",
+  "more": "A fork of Leonardo Mirabal's Frodhes. Compressor, 3-band EQ, five drive models, a resonant filter, tremolo and touch wah, phaser, chorus, a digital, analog or tape delay and room, plate, hall or infinite reverb; an arpeggiator and a looping pattern recorder. Velocity from the FM-1's keys, 14-bit MIDI velocity (CC 88). It needs 260 KiB of flash in one piece.",
+  "save": "Press SAVE, pick U01-U16 with PRESETS or K1, press SAVE again: it saves once the sound has died away. Hold SAVE to undo the last preset load.",
+  "tags": [
+   "keys",
+   "poly",
+   "physical model",
+   "piano",
+   "arpeggiator"
+  ],
+  "kind": "keys",
+  "untested": false,
+  "screenshot": "media/screen_barkep.png",
+  "accent": "#f6384a",
+  "alt": "BARK-EP's PERFORM page: the sound F01 STAGE 77, its tempo, and the knobs DRIVE, FILTER, DELAY and REVERB"
  }
 }
