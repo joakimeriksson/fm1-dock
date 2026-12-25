@@ -271,6 +271,23 @@ static uint32_t master_k10 = 0xFFFFu;           /* the pot as read, 0..1023 (0xF
 static volatile int32_t app_vol_q12 = 4096;     /* the app's level on the knob's, Q12 (4096: as the knob alone) */
 static void app_audio(int32_t *out, uint32_t n);
 static void app_main(void);
+/* Quiet: a flash erase holds the interrupts off for tens of milliseconds (fm1_flash.h), so no block is rendered and
+ * the DMA plays its two halves over and over (an 11.6 ms loop: a buzz, a crackle). The app erases only once the sound
+ * has been quiet a while: audio_loud_ms is the last block that moved more than AUDIO_QUIET (16-bit steps, peak to
+ * peak on a channel, counted from the block before's last frame, at the speaker's level), and audio_hold() fills both
+ * halves with the last frame just before the erase, so the DMA plays that one level while the flash is busy. */
+#define AUDIO_QUIET 32
+static volatile uint32_t audio_loud_ms;
+static int32_t audio_last[2];
+static __attribute__((unused)) void audio_hold(void)   /* (the main loop, right before an erase) */
+{
+    uint32_t i;
+    int32_t l = audio_last[0] << 7, r = audio_last[1] << 7;
+    for (i = 0; i < 2u * HALF_WORDS; i += 2u) {
+        abuf[i] = l;
+        abuf[i + 1u] = r;
+    }
+}
 
 #if HALF_FRAMES != 256u
 #error "the gain's ramp steps 1/256 of the change a frame"
@@ -286,6 +303,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
         int32_t *o = &abuf[fm1_audio_free_half() * HALF_WORDS];
         int32_t gain = (master_q12 * app_vol_q12) >> 12, gq = gain_was << 8, dg = gain - gain_was;   /* gq: Q20 */
         uint32_t i, b;
+        int32_t lo0 = audio_last[0], hi0 = lo0, lo1 = audio_last[1], hi1 = lo1;   /* (Quiet, above) */
         for (i = 0; i < HALF_WORDS; i++)
             o[i] = 0;
         uac_render_start();
@@ -295,11 +313,19 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             gq += dg;
             g = gq >> 8;
             v = (o[i] * g) >> 12;
-            o[i] = v > 32767 ? 32767 : v < -32767 ? -32767 : v;
+            o[i] = v = v > 32767 ? 32767 : v < -32767 ? -32767 : v;
+            lo0 = v < lo0 ? v : lo0;
+            hi0 = v > hi0 ? v : hi0;
             v = (o[i + 1u] * g) >> 12;
-            o[i + 1u] = v > 32767 ? 32767 : v < -32767 ? -32767 : v;
+            o[i + 1u] = v = v > 32767 ? 32767 : v < -32767 ? -32767 : v;
+            lo1 = v < lo1 ? v : lo1;
+            hi1 = v > hi1 ? v : hi1;
         }
         gain_was = gain;
+        audio_last[0] = o[HALF_WORDS - 2u];
+        audio_last[1] = o[HALF_WORDS - 1u];
+        if (hi0 - lo0 > AUDIO_QUIET || hi1 - lo1 > AUDIO_QUIET)
+            audio_loud_ms = fm1_ms;
         for (b = 0; b < HALF_FRAMES; b += 32u)
             uac_tap(o + 2u * b, 32u);           /* the computer records what the speaker plays */
         for (i = 0; i < HALF_WORDS; i++)

@@ -638,6 +638,20 @@ static void store_load(void)
     }
     memset(&st, 0, sizeof st);
 }
+static int st_same(uint32_t at, const void *p, uint32_t n)   /* flash [at, at + n) holds p's bytes: 1 */
+{
+    static uint8_t b[256];
+    const uint8_t *q = p;
+    while (n) {
+        uint32_t k = n > sizeof b ? sizeof b : n;
+        if (st_read(at, b, k) || memcmp(b, q, k))
+            return 0;
+        at += k;
+        q += k;
+        n -= k;
+    }
+    return 1;
+}
 static void store_flush(void)
 {
     uint32_t took, i, x[2];
@@ -652,13 +666,21 @@ static void store_flush(void)
     x[0] = ST_EXT_MAGIC;
     x[1] = crc_upd(0, (const uint8_t *)&st.rec[ST_RECS_OLD], sizeof st - ST_OLD);
     st_dirty = 0;
-    if (!flash_ok || fl_erase4k(SETTINGS_AT, &took))
+    if (!flash_ok)
+        return;
+    if (st_same(SETTINGS_AT, &st, ST_OLD) && st_same(SETTINGS_AT + ST_OLD, x, sizeof x) &&
+        st_same(SETTINGS_AT + ST_OLD + 8u, &st.rec[ST_RECS_OLD], sizeof st - ST_OLD)) {
+        hb_log("settings as kept: not written");   /* (changed and changed back: no erase, no stall) */
+        return;
+    }
+    audio_hold();                               /* (the sound is quiet: the DMA plays its last level meanwhile) */
+    if (fl_erase4k(SETTINGS_AT, &took))
         return;
     if (!fl_write(SETTINGS_AT + ST_OLD + 8u, (const uint8_t *)&st.rec[ST_RECS_OLD], sizeof st - ST_OLD) &&
         !fl_write(SETTINGS_AT + ST_OLD, (const uint8_t *)x, sizeof x) &&
         !fl_write(SETTINGS_AT + 12u, (const uint8_t *)&st + 12, ST_OLD - 12u))
         fl_write(SETTINGS_AT, (const uint8_t *)&st, 12u);   /* the header last: a cut save stays invalid */
-    hb_log("settings saved");
+    hb_log_u32("settings saved, the erase took (us)", took);
 }
 static void store_touch(void) { st_dirty = 1; st_changed = fm1_ms; }
 
@@ -1307,7 +1329,13 @@ static int bank_put(uint32_t key, const void *p, uint32_t n)   /* (p in RAM, n u
         return -1;
     }
     h[3] = crc_upd(0, (const uint8_t *)p, n);
-    if ((rc = fl_erase4k(at, &took)) == 0 && (rc = fl_erase4k(at + 0x1000u, &took)) == 0 &&
+    if (st_same(at, h, sizeof h) && st_same(at + 16u, p, n)) {
+        hb_log_u32("bank as kept: not written", key);   /* (the same bytes again: no erase, no stall) */
+        return 0;
+    }
+    audio_hold();                               /* (the DMA plays one level while the flash is busy, not a loop) */
+    if ((rc = fl_erase4k(at, &took)) == 0 && (audio_hold(), rc = fl_erase4k(at + 0x1000u, &took)) == 0 &&   /* (again:
+                                                 * the interrupt rendered a block between the two) */
         (rc = fl_write(at + 16u, (const uint8_t *)p, n)) == 0 &&
         (rc = fl_write(at, (const uint8_t *)h, sizeof h)) == 0)   /* the header last */
         rc = bank_check(at, h);                 /* (a chip that took the commands and kept nothing: read back) */
@@ -1522,6 +1550,8 @@ static int start_module(uint32_t i)
     }
     hb_log_u32("started", i);
     hb_log(e->name);
+    if (st_dirty && st.sel_key == e->key)       /* (what is pending, before the module sounds: no stall heard; a */
+        store_flush();                          /* module that never goes quiet, DUB-1's machine, is kept so too) */
     hb_active = e->desc;
     return 0;
 }
@@ -2773,6 +2803,10 @@ static void d_restart(uint32_t key)
     scan_slots();
     fx_start();
     k = find_key(key);
+    if (mods[k].key != st.sel_key) {            /* (written as it starts: start_module) */
+        st.sel_key = mods[k].key;
+        store_touch();
+    }
     if (start_module(k))
         start_module(0);
     if (mods[cur].key != st.sel_key) {
@@ -3278,8 +3312,9 @@ static uint32_t deploy_frame(void)
             hb_nv.strikes[k] = 0;
             mods[k].state = M_OK;
         }
+        if (cmd == D_SELECT) { st.sel_key = mods[k].key; store_touch(); }   /* (written as it starts: start_module) */
         if (start_module(k)) start_module(0);
-        if (cmd == D_SELECT) { st.sel_key = mods[cur].key; store_touch(); }
+        if (cmd == D_SELECT && st.sel_key != mods[cur].key) { st.sel_key = mods[cur].key; store_touch(); }
         r[1] = (uint8_t)cur;
         rn = 2;
         ch = 1;
@@ -3447,6 +3482,18 @@ static void play_note(uint32_t ch, uint32_t key, uint32_t vel)
 }
 
 #include "input.c"                              /* the input path: the stages and the sinks */
+/* When the settings are written (the main loop; issue #71): an erase stops the sound for tens of milliseconds, so
+ * only when nothing plays: no key held, 2 s after the last change and the last MIDI note on / off, and the sound
+ * itself quiet for ST_QUIET_MS (platform.c audio_loud_ms: a held MIDI note, the sustain pedal, a release, an echo, a
+ * sequence all count). A module that never goes quiet keeps its changes in RAM until it does, or until the next module
+ * switch (start_module writes them before the new one sounds) or the list is left (OPTIONS: a menu, not playing).
+ * Deploys, deletes and BLE's trims write at once (store_flush), as before. */
+#define ST_QUIET_MS 1500u
+static int store_due(uint32_t held)
+{
+    return st_dirty && !held && fm1_ms - st_changed > 2000u && fm1_ms - in_t_notes > 2000u &&
+           fm1_ms - audio_loud_ms > ST_QUIET_MS;
+}
 
 #if BOARD_SMK37
 /* ---- the SMK-37's extras, as MIDI to the module and out over USB (as the keys' notes): the 10 outer keys extend
@@ -4181,10 +4228,19 @@ static void app_main(void)
                         hb_nv.strikes[sel] = 0;
                         mods[sel].state = M_OK;
                     }
+                    st.sel_key = mods[sel].key; /* (written as it starts: start_module) */
+                    store_touch();
                     if (start_module(sel))
                         start_module(0);
-                    st.sel_key = mods[cur].key;
-                    store_touch();
+                    if (st.sel_key != mods[cur].key) {
+                        st.sel_key = mods[cur].key;
+                        store_touch();
+                    }
+                } else if (st_dirty) {          /* the list or OPTIONS left, the same module: what was changed there
+                                                 * (BLUETOOTH ON, MIDI CH, ...) is written now, not once the sound is
+                                                 * quiet, which a module that never goes quiet would never be; a menu,
+                                                 * not playing (audio_hold covers the erase) */
+                    store_flush();
                 }
             }
         } else if (panel) {                     /* every button and encoder is the module's */
@@ -4298,7 +4354,7 @@ static void app_main(void)
         }
         ble_main();
         ble_watch();
-        if (st_dirty && !held_any && fm1_ms - st_changed > 2000u && fm1_ms - in_t_notes > 2000u)
+        if (store_due(held_any))
             store_flush();                      /* (interrupts are off while the flash is busy: no module code runs) */
     }
 }

@@ -1018,7 +1018,7 @@ def main():
             d = fx_run("fx_delay", "", 6000, mod("fxdelay"), 4200)
             c = fx_run("fx_chorus", "", 6000, mod("fxchorus"), 4200)
             keys, t = options([(O_FX, 2)])                # (its page; SEL: after CHORUS, the last, OFF)
-            o = fx_run("fx_off", keys + f",{t + 150}:8,{t + 200}:8^", t + 2200, note=t + 500)
+            o = fx_run("fx_off", keys + f",{t + 150}:8,{t + 200}:8^", t + 3700, note=t + 500)   # (kept once quiet 1.5 s)
             keys, t = options([(O_FX, 2)])                # (SEL again: the first of them, DELAY)
             fx_run("fx_next", keys + f",{t + 150}:8,{t + 200}:8^", t + 4200)   # (and time for the settings to be kept)
             r = fx_run("fx_kept", "", 3200, note=1300)
