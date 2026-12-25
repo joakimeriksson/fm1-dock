@@ -60,17 +60,28 @@ static void key_play(uint32_t n, uint32_t vel)
  *   the top row says WHICH drawbar a column is, always: the organ's own colours with the two the host has, 16' and 5 1/3'
  *       brown (amber), 8' and 4' and 2' white (teal), 2 2/3' and 1 3/5' and 1 1/3' black (unlit): amber amber teal teal . teal . .
  *   the bottom row says HOW FAR it is out: dark 0; teal 1 .. 4; amber 5 .. 8.
- * It follows the pads' bank (PATCH): the upper manual, then the lower. (The 1' is the fader's, not a pad's.) */
+ * It follows the pads' bank (PATCH): the upper manual, then the lower. (The 1' is the fader's, not a pad's.)
+ * A host that takes any colour (HB_PAD_RGB, fm1-dock after 1.1.3) gets B3's own colours after that, as its firmware lights them
+ * (b3_pad_rgb, from its padled_set): the top row dim in its drawbar's colour, the bottom row as bright as the drawbar is out. Each
+ * change sends dark / amber / teal first, then the colour: an older host ignores the colour and keeps the first; a newer one
+ * shows the colour, which the first does not undo, as it is sent after it. */
 static const uint8_t PAD_ID[8] = {1, 1, 2, 2, 0, 2, 0, 0};   /* the top row, by column: 0 dark, 1 amber, 2 teal */
-static uint8_t pad_lit[16];                     /* what the host was last told */
+static uint8_t pad_lit[16];                     /* what the host was last told: dark / amber / teal, */
+static uint32_t pad_rgb_sent[16];               /* and the colour */
+static void pad_light(uint32_t p, uint8_t v, uint32_t again)
+{
+    uint32_t first = again || pad_lit[p] != v;
+    if (first) { pad_lit[p] = v; H->led(HB_LED_PAD(p), v); }
+    if (first || pad_rgb_sent[p] != b3_pad_rgb[p]) { pad_rgb_sent[p] = b3_pad_rgb[p]; if (b3_pad_rgb[p]) H->led(HB_LED_PAD(p), b3_pad_rgb[p]); }
+}
 static void pad_lights(uint32_t again)
 {
     volatile uint8_t *db = smk_bars(pad_bank);
     uint32_t c;
     for (c = 0; c < 8u; c++) {
         uint8_t v = db[c], lo = v == 0u ? 0u : v <= 4u ? 2u : 1u;   /* the bottom pad (pad 8 + c) */
-        if (again || pad_lit[8u + c] != lo) { pad_lit[8u + c] = lo; H->led(HB_LED_PAD(8u + c), lo); }
-        if (again || pad_lit[c] != PAD_ID[c]) { pad_lit[c] = PAD_ID[c]; H->led(HB_LED_PAD(c), PAD_ID[c]); }
+        pad_light(8u + c, lo, again);
+        pad_light(c, PAD_ID[c], again);
     }
 }
 #endif
