@@ -25,7 +25,7 @@
 </p>
 
 fm1-dock is installed once. The synths are modules in its flash: hold HOME, pick another one, play. No reinstall.
-Thirty synths to pick from, each its author's own code, and eight effects to put under them: they go in from the page
+Thirty synths to pick from, each its author's own code, and nine effects to put under them: they go in from the page
 with one click, and out again (the Standard package comes with CS-1, Scintilla and OberVave in). Every one can be tried first, without an FM-1: its card's **Try it** runs it in the emulator on the page. Your own module deploys the same way, over USB in seconds, and when something goes wrong, the log, the
 crash record and the render load are one click away in the browser. It also runs on the M-Vave SMK-37 keyboards.
 
@@ -282,8 +282,8 @@ synth is refused (the page and the FM-1 name the ones to remove first). FM-1 SID
 smaller ones fit beside it. The new modules of 0.8 have been played on an FM-1, both cores running: at their worst ARTIHIVE took 64 % of a block, PROPHET 53 %, Niagara Drift 33 %, Scintilla 46 % (its second core 35 %), with no overruns. Niagara Drift (156 KiB) leaves too little room in one piece for B3 ORGAN beside it and PROPHET: the free room can be split, and the page's meter shows the largest piece.
 
 **Effects** are add-ons of their own kind: one runs under whatever synth plays, before the EQ, and is picked in
-OPTIONS > EFFECT. Each takes one 4 KiB sector of the add-on room and 24 KiB of RAM of its own. All are by Joakim
-Eriksson, GPL-3.0-only, in `modules/fx*/`. [The Effects page](https://joakimeriksson.github.io/fm1-dock/effects.html)
+OPTIONS > EFFECT. Each takes one 4 KiB sector of the add-on room and 24 KiB of RAM of its own. All are GPL-3.0-only:
+FREEVERB by Jeremy-MW (`modules/freeverb/`), the others by Joakim Eriksson (`modules/fx*/`). [The Effects page](https://joakimeriksson.github.io/fm1-dock/effects.html)
 has clips of each, how to add one and how to write one.
 
 | | knobs | what it does |
@@ -296,6 +296,7 @@ has clips of each, how to add one and how to write one.
 | **TREMOLO** | RATE, DEPTH | The level moved by a slow triangle; the developer guide's example |
 | **DRIVE** | DRIVE, TONE, LEVEL, MIX | An overdrive that goes to a distortion: a lift of 1 to 20 times into a smooth shaper, then a low-pass |
 | **CRUSH** | BITS, RATE, MIX | A bit crusher and sample-rate reducer; silence stays silent |
+| **FREEVERB** | ROOM, DAMP, WIDTH, MIX | Jeremy-MW's [Freeverb](https://github.com/Jeremy-MW/freeverb-fm1-dock), a stereo reverb; ROOM past 100 is FREEZE, the tail held. About 9 % of a block |
 
 ## Play it
 
