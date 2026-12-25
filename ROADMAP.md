@@ -31,7 +31,7 @@ play it on an FM-1, publish it with the page.
    recently. Each rebuilt with its `take.py`, played on a real FM-1 and checked for the room and the CPU.
 2. **The page shows what is stale**: a card says "on your unit: 0.2, in the catalog: 0.6.1", with an Update
    button, so nobody finds out by reading an issue. It needs the installed module's version from the unit.
-3. **Say which commit a module is built from** for every entry (CS-1 and OberVave do not yet), so the next check
+3. **Say which commit a module is built from** for every entry (CS-1 does not yet; OberVave does from 4.0, f90e541), so the next check
    is a script and not a search.
 
 ## Later

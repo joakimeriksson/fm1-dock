@@ -22,8 +22,10 @@ typedef struct {
     osc_t o1, o2;
     uint32_t noise;
     env_t fe, ae;
-    svf_state_t f1, f2;
-    svf_coef_t c1, c2;
+    svf_state_t f1;
+    svf_coef_t c1;
+    lad_state_t lad;                            /* the 24 dB ladder */
+    lad_coef_t lc;
     uint32_t inc1, inc2, pw1, pw2;              /* this block's oscillator settings */
     int32_t amp0, amp1;                         /* Q15 at the block's start and end */
     int32_t pitch16, target16;                  /* Q16 semitones: the glide */
@@ -76,11 +78,17 @@ static void note_event(uint32_t on, uint32_t note, uint32_t vel) { note_event_p(
 /* the controllers (main loop writes) */
 static volatile int32_t ctl_bend;               /* -8192..8191 */
 static volatile uint32_t ctl_sustain, ctl_hold, ctl_cc7 = 127;   /* ctl_hold: bit p = sound p's HOLD */
-#if BOARD_SMK37
 static volatile int32_t ctl_vib;                /* the SMK-37's mod wheel 0..127: a vibrato from the LFO, up to +-1/2 semitone */
-#endif
 static volatile int32_t ctl_tune8;              /* global tune, Q8 semitones */
+static int32_t tun16[128];                      /* (3.6) TUNING: each key's offset from 12-TET, Q16 semitones (obv_scale.h fills it) */
+#define NOTE16(n) (((int32_t)(n) << 16) + tun16[(n) & 127u])
 static volatile uint32_t ctl_tempo = 120, ctl_ext_quarter;   /* MIDI clock: frames per quarter, 0 = none */
+static volatile uint32_t ctl_ext_lock, ctl_ext_beats;   /* the transport came from the clock's START (its phase is locked
+                                                 * on), and the master's quarters counted since (24 clocks each) */
+static volatile uint32_t ctl_ext_link;          /* (4.0) SYNC LINK: Ableton Link's pulses lead (obv_net.h); the clock out
+                                                 * goes on with them (no echo: they never came in over MIDI) */
+static volatile uint32_t ctl_clk_out;           /* (3.7) MIDI clock, start and stop go out (obv_seq.h) */
+static uint32_t ck_t0 __attribute__((unused)), ck_off;   /* this audio half's start (timer ticks) and the block's frame in it */
 static volatile uint32_t ctl_arp_restart, ctl_panic;
 
 /* ISR -> main loop */
@@ -104,8 +112,9 @@ typedef struct {
     int32_t lfo_val;                            /* this block, Q15 */
     int32_t last_pitch16;                       /* where a glide starts from */
     int32_t fenv_amt, keytrk, velflt, lfo_pd, lfo_fd, lfo_pwd, lfo_ad, wheel_q, bend8, env_o2, det_fine8;
-    int32_t lvl1, lvl2, lvln, drive_q12, reso_k, vint, sus_f, sus_a, gain_q12, morph_q;
+    int32_t lvl1, lvl2, lvln, drive_q12, reso_k, lad_k, vint, sus_f, sus_a, gain_q12, morph_q;
     int32_t cut_sm, reso_sm;                    /* CUTOFF and RESO slewed (Q8), ~25 ms: a CC sweep in semitone steps glides */
+    int32_t bend_sm;                            /* the bend slewed (Q16 semitones), ~6 ms: a wheel in coarse steps glides */
     uint32_t pw1_base, pw2_base, w1, w2, ftype, sync_on, xmod_q, glide_k;
 } part_t;
 static part_t pt[NPART] = {{&live_p[0], 0, 0, 0, 0, 60 << 16}, {&live_p[1], 0, 0, 0, 0, 60 << 16},
@@ -141,7 +150,7 @@ static void voice_start(voice_t *v, uint32_t part, uint32_t note, uint32_t vel, 
     v->gate = 1;
     v->seq = ++vseq;
     v->det8 = det8;
-    v->target16 = (int32_t)note << 16;
+    v->target16 = NOTE16(note);
     v->pitch16 = pv[P_GLIDE] ? pt[part].last_pitch16 : v->target16;
     v->fe.stage = E_ATT;
     v->ae.stage = E_ATT;
@@ -248,7 +257,7 @@ static void voice_trigger(uint32_t part, uint32_t note, uint32_t vel)
             int32_t pan = n > 1 ? ((int32_t)(128u * i) / (int32_t)(n - 1u) - 64) * spread >> 7 : 0;
             if (legato) {                       /* a key still down: slide, no retrigger */
                 v->note = (uint8_t)note;
-                v->target16 = (int32_t)note << 16;
+                v->target16 = NOTE16(note);
                 if (!pv[P_GLIDE]) v->pitch16 = v->target16;
                 v->det8 = d;
                 v->gate = 1;
@@ -258,7 +267,7 @@ static void voice_trigger(uint32_t part, uint32_t note, uint32_t vel)
             v->grp = 1;
         }
     }
-    pt[part].last_pitch16 = (int32_t)note << 16;
+    pt[part].last_pitch16 = NOTE16(note);
     if (pv[P_LFO_PHASE] == LP_SYNC && !legato) {
         for (i = 0; i < NV; i++)
             if (vc[i].gate && vc[i].part == part && vc[i].note != note) break;
@@ -279,12 +288,16 @@ static void voice_release(uint32_t part, uint32_t note, uint32_t from_arp)
                 voice_t *w = &vc[grp_v[part][i]];
                 if (w->part != part || !w->grp) continue;   /* (a card another sound took meanwhile) */
                 w->note = held[part][nheld[part] - 1u].note;
-                w->target16 = (int32_t)w->note << 16;
+                w->target16 = NOTE16(w->note);
                 if (!pv[P_GLIDE]) w->pitch16 = w->target16;
             }
             pt[part].last_pitch16 = v0->target16;
+            for (v = 0; v < NV; v++)            /* (a POLY voice of this note from before the change: ended, the group goes on) */
+                if (vc[v].gate && vc[v].note == note && vc[v].part == part && !vc[v].grp) vc[v].gate = 0;
+            return;
         }
-        return;
+        /* no hand-over: on as below. A key let go that the group does not sound finds no voice there; one struck before
+         * the program became MONO / UNISON (a POLY chord held through the change) is ended, not left hanging */
     }
     for (v = 0; v < NV; v++)
         if (vc[v].gate && vc[v].note == note && vc[v].part == part) vc[v].gate = 0;
@@ -345,11 +358,15 @@ static volatile uint32_t eng_t;                 /* frames the engine has made (t
 /* a quarter in frames. The internal tempo rounded to 48 frames (~1 ms): the beat (counted in blocks of CTL) and every
  * step length (q / 1, 2, 3, 4, 6, 8, 12) come out whole, so the arp, the tracks and the bar stay locked forever (else
  * at 121 BPM the tracks slid off the beat). The tempo is off by at most 0.1 % for it. */
-static uint32_t quarter_len(void)
+static uint32_t tempo_quarter(void)             /* the tempo's quarter: the MIDI clock's, else ours */
 {
     if (ctl_ext_quarter) return ctl_ext_quarter;
     return (60u * FS / (uint32_t)clampi((int32_t)ctl_tempo, 40, 240) + 24u) / 48u * 48u;
 }
+/* the transport's: one quarter latched on each beat (obv_seq.h, with the MIDI clock's phase correction in it), so a
+ * tempo that changes inside a beat cannot put the steps already counted off it; 0 = stopped */
+static uint32_t seq_q;
+static uint32_t quarter_len(void) { return seq_q ? seq_q : tempo_quarter(); }
 
 static void arp_stop_note(uint32_t p)
 {
@@ -587,16 +604,21 @@ static void block_globals(part_t *g)            /* a sound's derived numbers, on
     d = pv[P_LFO_PWM]; g->lfo_pwd = (d * d) >> 7;
     g->lfo_ad = pv[P_LFO_AMP];
     g->wheel_q = pv[P_MOD_DEPTH];               /* the knob and the mod wheel (CC 1) are the same value */
-    g->bend8 = (ctl_bend * pv[P_BEND] * 256) >> 13;
+    d = ((ctl_bend * pv[P_BEND] * 256) >> 13) * 256;   /* (MIDI bends come every few ms, often 7-bit; the SMK's wheel
+                                                 * has ~100 positions a side: unslewed each one is a step) */
+    g->bend_sm += (d - g->bend_sm) >> 4;        /* tau = 16 blocks = 5.8 ms */
+    if (g->bend_sm - d < 16 && d - g->bend_sm < 16) g->bend_sm = d;
+    g->bend8 = (g->bend_sm + 128) >> 8;
     g->env_o2 = (int32_t)pv[P_ENV_O2] - 64;
     g->det_fine8 = ((int32_t)pv[P_O2_FINE] - 64) * 2;
     d = pv[P_O1_LVL]; g->lvl1 = (d * d) >> 7;
     d = pv[P_O2_LVL]; g->lvl2 = (d * d) >> 7;
     d = pv[P_NOISE]; g->lvln = (d * d) >> 7;
-    d = pv[P_DRIVE]; g->drive_q12 = d ? 4096 + (d * d * 7 * 4096 / 16129) : 0;
+    d = pv[P_DRIVE]; g->drive_q12 = 4096 + (d * d * 15 * 4096 / 16129);   /* 1 .. 16 into the filter's input stage */
     g->cut_sm += ((pv[P_CUTOFF] << 8) - g->cut_sm) >> 6;   /* tau = 64 blocks = 23 ms */
     g->reso_sm += ((pv[P_RESO] << 8) - g->reso_sm) >> 6;
     g->reso_k = 8192 - g->reso_sm * 8400 / (127 * 256);
+    g->lad_k = (8192 - g->reso_k) >> 1;         /* the ladder's feedback, Q10: 0 .. 4.1 */
     g->vint = pv[P_VINTAGE];
     g->sus_f = pv[P_FS] * (ENV_ONE / 127);
     g->sus_a = pv[P_AS] * (ENV_ONE / 127);
@@ -615,7 +637,7 @@ static void block_globals(part_t *g)            /* a sound's derived numbers, on
 
 static inline uint32_t pw_mod(uint32_t base, int32_t mod)
 {
-    int64_t p = (int64_t)base + ((int64_t)mod << 8);
+    int64_t p = (int64_t)base + (int64_t)mod * 256;
     if (p < (1 << 26)) p = 1 << 26;
     if (p > (int64_t)0xFFFFFFFFu - (1 << 26)) p = (int64_t)0xFFFFFFFFu - (1 << 26);
     return (uint32_t)p;
@@ -656,9 +678,7 @@ static void voice_block(voice_t *v, uint32_t card)
     /* pitch, Q8 semitones */
     p8 = (v->pitch16 >> 8) + g->bend8 + ctl_tune8 + v->det8 + ((VINT_TUNE8[card % NCARD] * vint) >> 7) + ((v->drift * vint) >> 10);
     p8 += (lfo * g->wheel_q * 4) >> 15;         /* the wheel's vibrato */
-#if BOARD_SMK37
-    p8 += (lfo * ctl_vib) >> 15;                /* the SMK-37's mod wheel: pitch only, gentle */
-#endif
+    p8 += (lfo * ctl_vib) >> 15;                /* the SMK-37's mod wheel: pitch only, gentle (0 on an FM-1) */
     lfo_to = (lfo * g->lfo_pd * 24) >> 15;
     p1 = p8 + (pv[P_LFO_PITCH_TO] != TO_O2 ? lfo_to : 0);
     p2 = p8 + (pv[P_LFO_PITCH_TO] != TO_O1 ? lfo_to : 0) + ((int32_t)pv[P_O2_SEMI] - 24) * 256 + g->det_fine8
@@ -671,9 +691,10 @@ static void voice_block(voice_t *v, uint32_t card)
     /* cutoff, Q8 semitones */
     cut = g->cut_sm + 8 * 256 + ((fenv * g->fenv_amt * 390) >> 15)
         + ((int32_t)v->note - 60) * g->keytrk * 2 + (((int32_t)v->vel - 64) * g->velflt >> 1)
-        + ((lfo * g->lfo_fd * 97) >> 15) + ((lfo * g->wheel_q * 48) >> 15) + ((VINT_CUT8[card % NCARD] * vint) >> 7);
-    svf_coef(&v->c1, cut, g->reso_k);
-    if (g->ftype == F_LP24) svf_coef(&v->c2, cut, 5793);
+        + ((lfo * g->lfo_fd * 97) >> 15) + ((lfo * g->wheel_q * 48) >> 15) + ((VINT_CUT8[card % NCARD] * vint) >> 7)
+        + ((v->drift * vint) >> 7);             /* the vintage walk on the cutoff too: ~1/4 semitone at the default */
+    if (g->ftype == F_LP24) lad_coef(&v->lc, cut, g->lad_k);
+    else svf_coef(&v->c1, cut, g->reso_k);
     /* amp */
     velg = 32767 - ((((127 - (int32_t)v->vel) * (int32_t)pv[P_VEL_AMP]) >> 7) * 258);
     trem = 32767 - (((32767 - lfo) * g->lfo_ad) >> 8);
@@ -684,7 +705,7 @@ static void voice_block(voice_t *v, uint32_t card)
     ui_vnote[card] = v->note;
 }
 
-/* ---- the samples of one voice: oscillators -> mix -> drive -> filter -> amp -> pan */
+/* ---- the samples of one voice: oscillators -> mix -> input stage (drive) -> filter -> amp -> pan */
 static void voice_render(voice_t *v, int32_t *out)
 {
     uint32_t i, inc1 = v->inc1, inc2 = v->inc2, pw1 = v->pw1, pw2 = v->pw2, d1 = inc1 >> 15, d2 = inc2 >> 15;
@@ -711,18 +732,20 @@ static void voice_render(voice_t *v, int32_t *out)
         mix = s1 * l1 + s2 * l2;
         if (ln) mix += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
         mix >>= 7;
-        if (drv) mix = softclip(((mix >> 3) * drv) >> 9);
-        else mix = clampi(mix, -65535, 65535);
-        svf_step(&v->c1, &v->f1, mix, &lp, &bp, &hp);
-        switch (ft) {
-        case F_LP12: y = lp; break;
-        case F_HP12: y = hp; break;
-        case F_BP12: y = bp; break;
-        case F_NOTCH: y = hp + lp; break;
-        case F_SEM: y = lp + (((hp - lp) * morph_q) >> 7); break;   /* the SEM's LP .. notch .. HP pot */
-        default: y = svf_lp(&v->c2, &v->f2, lp); break;
+        mix = sat_in(((mix >> 3) * drv) >> 9);  /* the input stage: DRIVE's gain, then a tanh (never a hard clip) */
+        if (ft == F_LP24)
+            y = lad_step(&v->lc, &v->lad, mix);
+        else {
+            svf_step(&v->c1, &v->f1, mix, &lp, &bp, &hp);
+            switch (ft) {
+            case F_HP12: y = hp; break;
+            case F_BP12: y = bp; break;
+            case F_NOTCH: y = hp + lp; break;
+            case F_SEM: y = lp + (((hp - lp) * morph_q) >> 7); break;   /* the SEM's LP .. notch .. HP pot */
+            default: y = lp; break;
+            }
         }
-        y = clampi(y, -65000, 65000);
+        y = sat_knee(y);
         amp = amp0 + ((da * (int32_t)i) >> 4);
         y = (y * amp) >> 16;
         out[2u * i] += (y * gl) >> 12;
@@ -731,18 +754,127 @@ static void voice_render(voice_t *v, int32_t *out)
     (void)o2n;
 }
 
+static int32_t bus[NPART][2u * HALF_FRAMES], snd_c[HALF_FRAMES], snd_d[HALF_FRAMES], snd_r[HALF_FRAMES], snd_v[HALF_FRAMES];
+/* ---- (3.8) core 1's half. One job a half: the reverb in chunks while there is nothing else to do, and in every
+ * block the voices core 0 hands it (vj_v), into its own block of buses (c1bus: core 0 adds it in when both are
+ * done, so the sum is the same numbers as on one core). Core 0 says "block b's voices" with vj_req = b + 1, core 1
+ * answers vj_done = b + 1. */
+static int32_t c1bus[NPART][2u * CTL];
+static uint8_t vj_v[NV];
+static volatile uint32_t vj_n;
+static uint32_t vj_rev, vj_out;                 /* the block's voices for core 1; the job has a reverb half to make; it is out */
+static volatile uint32_t vj_req, vj_done, vj_idle;   /* (vj_idle: ticks core 1 had nothing to do in its half) */
+static uint32_t vj_wait;                        /* ticks core 0 waited for it */
+static int32_t vj_bias;                         /* voices more (less) for core 1 than the rule's: follows who waited */
+static void c1_voices(void)
+{
+    uint32_t k, i, p;
+    for (p = 0; p < NPART; p++)
+        for (i = 0; i < 2u * CTL; i++) c1bus[p][i] = 0;
+    for (k = 0; k < vj_n; k++) {
+        voice_t *v = &vc[vj_v[k]];
+        voice_block(v, vj_v[k]);
+        voice_render(v, c1bus[v->part % NPART]);
+    }
+}
+static void c1_half_job(uint32_t n)             /* (core 1) */
+{
+    uint32_t b = 0, nb = n / CTL, ri = vj_rev ? 0 : n, t0 = C1_TICKS(), idle = 0;
+    while (b < nb) {
+        if (C1_LD(vj_req) > b) { c1_voices(); b++; C1_ST(vj_done, b); continue; }
+        if (ri < n) { rev_chunk(ri, ri + 4u); ri += 4u; continue; }
+        {
+            uint32_t ti = C1_TICKS();
+            while (C1_LD(vj_req) <= b)
+                if (C1_TICKS() - ti > C1_TPU * 8000u) return;   /* (core 0 never came: it has given up on us) */
+            idle += C1_TICKS() - ti;
+        }
+    }
+    if (ri < n) rev_chunk(ri, n);
+    ui_c1_us = (C1_TICKS() - t0 - idle) / C1_TPU;
+    if (ui_c1_us > ui_c1_pk) ui_c1_pk = ui_c1_us;
+    C1_ST(vj_idle, idle);
+}
+static uint32_t obv_pre0;                       /* fm1-dock: the pre-delay before the half's (take.py) */
+static void c1_half_start(uint32_t n)           /* after fx_block, before the voices */
+{
+    rvj_mode = n == RVJ_N && C1_OK();         /* (fm1-dock: at REV_DIV 2 too, rev_chunk; take.py) */
+    vj_out = 0;
+    if (!rvj_mode) { rvj_have = 0; return; }
+    obv_pre0 = rev_pre_n;               /* (fm1-dock: n in the reverb's samples; take.py) */
+    rev_pre_n = rev_pre_n > n / REV_DIV ? rev_pre_n - n / REV_DIV : 1u;   /* (the half the reverb is late: off the pre-delay) */
+    {                                           /* the last half: whoever waited more than ~1/10 ms gets a voice less */
+        uint32_t id = C1_LD(vj_idle), m = C1_TPU * 100u;
+        if (vj_wait > id + m && vj_bias > -3) vj_bias--;
+        else if (id > vj_wait + m && vj_bias < 3) vj_bias++;
+        vj_wait = 0; vj_idle = 0;
+    }
+    vj_rev = rvj_have;
+    rvj_have = 0;
+    vj_req = vj_done = 0;
+    C1_ST(vj_n, 0);
+    vj_out = (uint32_t)C1_RUN(c1_half_job, n);
+    if (!vj_out) { rvj_mode = 0; vj_rev = 0; rev_pre_n = obv_pre0; return; }   /* fm1-dock: not taken: one core (take.py) */
+    if (!C1_LIVE && vj_out && vj_rev) rev_chunk(0, n);
+}
+static void c1_lost(void) { C1_LOST(); vj_out = 0; vj_rev = 0; }
+static uint32_t c1_half_end(void)               /* (fx_process) 1 = the reverb's half is in rvj_wet */
+{
+    if (!vj_out) return 0;
+    vj_out = 0;
+    {
+        uint32_t t0 = C1_TICKS();
+        if (C1_WAIT() != 0) { c1_lost(); return 0; }
+        vj_wait += C1_TICKS() - t0;
+    }
+    return vj_rev;
+}
+/* a block's sounding voices (act, na), shared out: core 1 takes the last of them, fewer while it has the reverb
+ * (about 2 3/4 voices' work), core 0 the others; then core 1's buses are added */
+static void voices_render(const uint8_t *act, uint32_t na, uint32_t b)
+{
+    uint32_t k, i, p, n1 = 0, m1 = 0;
+    if (vj_out) n1 = (uint32_t)clampi((int32_t)(vj_rev ? (na > 2u ? (na - 2u) / 2u : 0u) : na / 2u) + vj_bias, 0, (int32_t)na);
+    if (vj_out) {
+        for (k = 0; k < n1; k++) { vj_v[k] = act[na - n1 + k]; m1 |= 1u << (vc[vj_v[k]].part % NPART); }
+        vj_n = n1;
+        C1_ST(vj_req, b / CTL + 1u);
+        if (!C1_LIVE) c1_voices();
+    }
+    for (k = 0; k < na - n1; k++) {
+        voice_t *v = &vc[act[k]];
+        voice_block(v, act[k]);
+        voice_render(v, bus[v->part % NPART] + 2u * b);
+    }
+    if (!vj_out) return;
+    if (C1_LIVE) {
+        uint32_t t0 = C1_TICKS();
+        while (C1_LD(vj_done) != b / CTL + 1u)
+            if (C1_TICKS() - t0 > C1_TPU * 8000u) {   /* it does not answer: held, and its voices are made here */
+                c1_lost();
+                for (k = 0; k < n1; k++) { voice_t *v = &vc[vj_v[k]]; voice_block(v, vj_v[k]); voice_render(v, bus[v->part % NPART] + 2u * b); }
+                return;
+            }
+        vj_wait += C1_TICKS() - t0;
+    }
+    for (p = 0; p < NPART; p++)
+        if (m1 >> p & 1u)
+            for (i = 0; i < 2u * CTL; i++) bus[p][2u * b + i] += c1bus[p][i];
+}
+
 /* the mixer: each sound into its own bus, then by its level and pan to the output, and by its three sends into the
  * effects (VIBE: chorus, delay, reverb side by side, as return tracks; their MIX = the return's level) */
-static int32_t bus[NPART][2u * HALF_FRAMES], snd_c[HALF_FRAMES], snd_d[HALF_FRAMES], snd_r[HALF_FRAMES], snd_v[HALF_FRAMES];
 static volatile uint32_t ui_trk_peak[NPART];   /* (VIBE) each track's peak after its fader, for the mixer's meters (the UI takes it) */
 static int32_t mix_g[NPART];                    /* the level as it moves (Q12, slewed per block: no zipper) */
 
 static void engine_audio(int32_t *out, uint32_t n)
 {
-    uint32_t b, v, i, p, used = 0;
+    uint32_t b, v, i, p, used = 0, na;
+    uint8_t act[NV];
     static int32_t sc_prev;
     static uint32_t sc_i, sc_sub;
-    fx_block(&live, quarter_len());
+    fx_block(&live, tempo_quarter());           /* (the delay: not each beat's phase correction, its tape slew would wobble) */
+    c1_half_start(n);                           /* (3.8) the second core starts on its half, if there is one */
     vol_q12 = (int32_t)((ctl_cc7 * ctl_cc7) >> 2);
     for (p = 0; p < NPART; p++)
         for (i = 0; i < 2u * n; i++) bus[p][i] = 0;
@@ -752,18 +884,18 @@ static void engine_audio(int32_t *out, uint32_t n)
         eng_t += CTL;
         if (ctl_arp_restart) { ctl_arp_restart = 0; for (p = 0; p < NPART; p++) { arp[p].pos = 0; arp[p].cnt = 0xFFFFFFFFu; } }
         for (p = 0; p < NPART; p++) arp_tick(p);
+        ck_off = b;
         seq_tick();                             /* (may swap the pattern in) */
         for (p = 0; p < NPART; p++) { lfo_tick(&pt[p]); block_globals(&pt[p]); }
-        for (v = 0; v < NV; v++) {
+        for (v = 0, na = 0; v < NV; v++) {
             if (vc[v].ae.stage == E_IDLE && !vc[v].gate) {
                 if (ui_vlevel[v]) { ui_vlevel[v] = 0; vc[v].amp0 = vc[v].amp1 = 0; }
                 continue;
             }
-            p = vc[v].part % NPART;
-            used |= 1u << p;
-            voice_block(&vc[v], v);
-            voice_render(&vc[v], bus[p] + 2u * b);
+            used |= 1u << (vc[v].part % NPART);
+            act[na++] = (uint8_t)v;
         }
+        voices_render(act, na, b);
     }
     for (p = 0; p < NPART; p++) {               /* the mixer */
         int32_t lvl = ctl_mix_off >> p & 1u ? 0 : (int32_t)ctl_mix_lvl[p], target = lvl * lvl * 4096 / 10000, g0 = mix_g[p], gl, gr, sc, sd, sr, sv;   /* 100 = unity */
@@ -775,7 +907,7 @@ static void engine_audio(int32_t *out, uint32_t n)
         gl = gl > 4096 ? 4096 : gl; gr = gr > 4096 ? 4096 : gr;
         sc = ctl_mix_cho[p]; sd = ctl_mix_dly[p]; sr = ctl_mix_rev[p]; sv = ctl_mix_drv[p];
         {
-        int32_t g = g0 << 8, dg = ((mix_g[p] - g0) << 8) / (int32_t)n;   /* (the level glides over the half, Q8) */
+        int32_t g = g0 * 256, dg = (mix_g[p] - g0) * 256 / (int32_t)n;   /* (the level glides over the half, Q8) */
         uint32_t pk = 0;
         for (i = 0; i < n; i++, g += dg) {
             int32_t l = (int32_t)(((int64_t)bus[p][2u * i] * (g >> 8) >> 12) * gl >> 12), r = (int32_t)(((int64_t)bus[p][2u * i + 1u] * (g >> 8) >> 12) * gr >> 12);
@@ -824,12 +956,23 @@ static void engine_audio(int32_t *out, uint32_t n)
     }
 }
 
-static int engine_quiet(void)                   /* nothing sounds: a flash erase is safe */
+/* nothing sounds: a flash erase is safe (it stops the audio ~50 ms a sector: heard as a crackle over anything still
+ * sounding). The voices idle is not enough: a delay or reverb tail still rings, and a short release goes idle between
+ * two staccato notes. So the output itself must have stayed under ~-60 dBFS for QUIET_MS too; a tail that never gets
+ * there (the delay's FEEDBK at 127 keeps a residue going) is taken under ~-36 dBFS once the voices have been idle
+ * QUIET_WAIT_MS, so a save is put off, never lost */
+#define QUIET_MS 300u
+#define QUIET_WAIT_MS 20000u
+static uint32_t quiet_idle_t, quiet_idle;
+static int engine_quiet(void)
 {
     uint32_t v;
     for (v = 0; v < NV; v++)
-        if (vc[v].ae.stage != E_IDLE || vc[v].gate) return 0;
-    return nq_r == nq_w;
+        if (vc[v].ae.stage != E_IDLE || vc[v].gate) { quiet_idle = 0; return 0; }
+    if (nq_r != nq_w) { quiet_idle = 0; return 0; }
+    if (!quiet_idle) { quiet_idle = 1; quiet_idle_t = fm1_ms; }
+    if (fm1_ms - eng_loud_ms >= QUIET_MS) return 1;
+    return fm1_ms - quiet_idle_t >= QUIET_WAIT_MS && fm1_ms - eng_soft_ms >= QUIET_MS;
 }
 
 static void engine_init(void)

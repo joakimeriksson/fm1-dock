@@ -1,6 +1,6 @@
 /* fm1-dock: OberVave's firmware/src/obervave.c, split by modules/obervave/take.py: do not edit */
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* OberVave 3.0: an analog-style polysynth for the M-VAVE FM-1 (and the SMK-37) in the spirit of the classic American
+/* OberVave 3.3: an analog-style polysynth for the M-VAVE FM-1 (and the SMK-37) in the spirit of the classic American
  * poly synths of 1979-84. Four tracks, each with its own sound, arpeggiator and sequence, sharing the eight voices; a
  * mixer (level, pan, four effect sends, mute, solo) with a MASTER (DJ filter, drive, compressor); the tracks start and
  * stop on the bar, as clips in Ableton Live; every pattern keeps its sounds and its mix. Grown from the VIBE edition
@@ -17,22 +17,42 @@
  * Integers only (no FPU, no 64-bit division); tests/host.c runs this on a computer. */
 static void app_idle(void);
 #define LCD_IDLE() app_idle()                   /* (lcd.c: while the DMA runs) */
+#include <stdint.h>
+static void midi_rt(uint32_t st);
+#define MIDI_RT_HOOK(st) midi_rt(st)            /* (usb.c, midi_uart.c: clock and transport as they arrive) */
+#ifndef OBV_HOST
+static void clk_tick(uint32_t now);
+#define APP_TICK_HOOK(t) clk_tick(t)            /* (platform.c's 10 kHz timer: the MIDI clock out leaves on time) */
+#endif
+#define LCD_MIRROR 1                            /* (lcd.c: what is painted also goes to FM-1 Mirror – obv_mirror.h) */
 #include "platform.c"
+#ifndef OBV_RADIO
+#define OBV_RADIO 0                             /* (the host: no radio; the NETWORK page shows and does nothing) */
+#endif
+#ifndef SPARE
+#define SPARE                                   /* (the host: plain RAM) */
+#endif
+static int mirror_poll(void) { return 0; }      /* fm1-dock: no obv_mirror.h, BIG SCREEN is the host's (take.py) */
 #include "obv_dsp.h"
 #include "obv_params.h"
 #include "obv_fx.h"
 #include "obv_engine.h"
 #include "obv_seq.h"
 #include "obv_patches.h"
+#include "cpu_meter.h"
+
+static cpu_meter_t cpu_m;                     /* the GLOBAL page: the slowest half of the last 2 s, the late ones */
 
 static void app_audio(int32_t *out, uint32_t n)
 {
 #ifndef OBV_HOST
     uint32_t t0 = fm1_ticks();
+    ck_t0 = t0;
 #endif
     engine_audio(out, n);
 #ifndef OBV_HOST
     ui_render_us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
+    cpu_meter_add(&cpu_m, ui_render_us, fm1_ms);
 #endif
 }
 
@@ -56,9 +76,25 @@ static struct {
                                                    amount, tone, return; ok: DV_OK */
     uint8_t m_vol, m_dj, m_drive, m_comp, m_ok; /* MASTER: volume (100 = unity), DJ filter (64 = off, below LP, above
                                                    HP), drive, compressor; ok: M_OK */
+    uint8_t link, link_ok;                      /* (3.4) VIBE LINK: 0 off, 1 on, 2 control – obv_link.h; ok: LINK_OK */
+    uint8_t sc_key, sc_scale, sc_chord, sc_tun, sc_ok;   /* (3.6) the SCALE page: KEY 0..11, SCALE, CHORD, TUNING – obv_scale.h; ok: SC_OK */
+    uint8_t clk_out, wheel, lights, su_ok;      /* (3.7) the SETUP page: MIDI clock out, the mod wheel's (CC 1) destination,
+                                                 * the panel's backlight 0..3; ok: SU_OK. (SYNC is sync_int: 0 AUTO, 1
+                                                 * INTERNAL, 2 USB, 3 TRS, 4 LINK) */
+    uint8_t net_bt, net_ok;                     /* (4.0) the NETWORK page: BLUETOOTH on; ok: NET_OK. (WIFI's mode is the
+                                                 * radio's own record, LINK is SYNC LINK) */
 } set;
+#define SET_SIZE_30 ((uint32_t)((uint8_t *)&set.link - (uint8_t *)&set))   /* fm1-dock: 3.0-3.3's (take.py) */
+#define SET_SIZE_37 ((uint32_t)((uint8_t *)&set.net_bt - (uint8_t *)&set))   /* (3.7-3.9's settings: without NETWORK) */
+#define NET_OK 0x40u
+#define SET_SIZE_36 ((uint32_t)((uint8_t *)&set.clk_out - (uint8_t *)&set))   /* (3.6's settings: without the SETUP page) */
+#define SU_OK 0x37u
+#define NSYNC 2u                                /* fm1-dock: AUTO, INT, one clock from the host (take.py) */
+#define SYNC_LINK 4u                            /* (4.0) Ableton Link leads (obv_net.h) */
+#define SET_SIZE_35 ((uint32_t)((uint8_t *)&set.sc_key - (uint8_t *)&set))   /* (3.5's settings: the same, without the SCALE page) */
 #define MIDI_OUT_CH (set.midi_ch ? (set.midi_ch - 1u + seq_trk % NTRK) & 15u : 0u)   /* the keys go out on the track's MIDI channel (OMNI: 1) */
 #define RQT_OK 0xA5u
+static const char *const LK_NAME[3] = {"LINK OFF", "LINK ON", "LINK CONTROL"};   /* (3.4) VIBE LINK, obv_link.h */
 #define M_OK 0x3Cu
 #define DV_OK 0x5Du
 static const char *const DV_NAME[NDV] = {"OVERDRV", "DIST", "FUZZ", "CRUSH"};
@@ -89,16 +125,18 @@ _Static_assert(NPSECT * PS_N >= NPROG, "too few program sectors");
 static psect_t psect[NPSECT];
 static uint32_t ps_dirty;                       /* bit i: program sector i to save */
 
-static uint32_t page = PG_PERFORM, hold, save_armed, save_t, save_to;   /* save_to: SAVE's slot (PRESETS); hold: bit t = track t's HOLD */
+static uint32_t page = PG_PERFORM, hold;       /* hold: bit t = track t's HOLD */
 static uint32_t trk_prog[NTRK], trk_edited[NTRK];   /* each track's program, and whether its sound was changed since */
 static uint32_t mix_row;                        /* the mixer page's knobs: 0 LEVEL, 1 PAN, 2 CHORUS, 3 DELAY, 4 REVERB, 5 DRIVE, 6 MASTER */
 
 /* the sequencer, as the panel sees it */
 enum { REC_OFF, REC_READY, REC_ON };            /* REC: off, armed (the first note starts the loop), recording */
-static uint32_t seq_trk, seq_cur[NTRK], seq_pg[NTRK], rec, pat_edited, pat_dirty, seq_back = PG_PERFORM;
+static uint32_t seq_trk, seq_cur[NTRK], seq_pg[NTRK], rec, pat_edited, seq_back = PG_PERFORM;
 static uint32_t rec_down, rec_down_t, beat_seen, beat_t;   /* rec_down: REC held since rec_down_t */
 static uint32_t rec_wait;                       /* a track + 1 that REC waits for: it records from its start on the bar */
-static struct { uint16_t step; uint32_t t; } rec_open[128];   /* a recorded note still held: where and when it began */
+static struct { uint16_t step; uint8_t trk, note; uint32_t t; } rec_open[128];   /* a recorded note still held, by the note
+                                                 * heard: where, when, on which track (as stored there) it began: its end goes
+                                                 * there, whatever track K3 has picked by the time the key is let go */
 static pattern_t undo_pat;                      /* one level of undo: the pattern before the last pass / erase / clear */
 static uint32_t undo_ok;
 static uint8_t erase_on[128];                   /* notes erased while their key is held (EDIT + key, playing) */
@@ -109,61 +147,41 @@ static uint32_t step_held_t, step_turned, step_midi, toast_t;
 static uint8_t audition[SEQ_CHORD], audition_part;   /* the held step's notes sounding (stopped: you hear what you hold) */
 static const char *toast;
 static int is_seq_page(uint32_t pg) { return pg == PG_SEQ; }
-/* the full-screen sequencer's views (SEQ tapped steps through the first three; SAVE tapped there: PATTERNS) */
+/* the full-screen sequencer's views (SEQ tapped steps through them; SAVE tapped anywhere: MEMORY) */
 enum { SV_TRACKS, SV_STEPS, SV_MORE, SV_TRACK, SV_SLOTS, NSV };   /* TRACKS first: A-D one under the other (SLOOP) */
-static const char *const SV_NAME[NSV] = {"TRACKS", "STEPS", "STEP+", "TRACK", "PATTERNS"};
+static const char *const SV_NAME[NSV] = {"TRACKS", "STEPS", "STEP+", "TRACK", "MEMORY"};
 #define SV_ENTRY(v) ((v) == SV_STEPS || (v) == SV_MORE)   /* the views where the keys write into the cursor's step */
 /* STEP+ is no view of its own: SELECT held down in STEPS shows its knobs (RATCHET, CHANCE, ON/OFF), as VIBE's SHIFT */
 static uint32_t more_held;
 #define SV_EFF (seq_view == SV_STEPS && more_held ? (uint32_t)SV_MORE : seq_view)
-static uint32_t seq_view, slot_sel, pat_used, pat_next, arm_k, arm_t, entry_n, pat_edit_t, pend_slot, pat_save_say;
+static uint32_t seq_view, slot_sel, pat_used, arm_k, arm_t, entry_n, pend_slot;   /* pend_slot: a slot + 1 whose save waits
+                                                 * (in pat_old) for the stop and the quiet: an erase stalls the sound */
 static uint8_t entry_on_note[128];              /* the keys writing into the cursor step now */
 static uint16_t slot_len[NBLOB][NTRK];          /* the saved patterns' track lengths (the PATTERNS view) */
-static uint32_t pat_save_armed, pat_save_t, q_edited;   /* q_edited: the next pattern brings unsaved edits */    /* SAVE tapped in the sequencer: SAVE PATTERN? (again: saved) */
-static uint32_t pat_queue, copy_to, copy_arm, copy_arm_t;   /* pat_queue: the next pattern + 1 (playing: on the next bar) */
+/* (3.5.1, a user on the hub: "the save button just opens a save/load/copy/paste/initialize menu, with a simple list of
+ * memory slots ... no auto-save; re-load the current memory to revert") MEMORY: SAVE tapped opens it. A slot holds
+ * everything: the four tracks' steps, their sounds, the mixer, the effects, MASTER. What plays is the working copy
+ * of the slot loaded last (set.pat); only SAVE writes the flash. KNOB 1 / PRESETS the slot, KNOB 2 / SELECT the
+ * action, SAVE does it; what throws unsaved changes away or overwrites another slot asks once more */
+enum { MA_SAVE, MA_LOAD, MA_COPY, MA_PASTE, MA_INIT, MA_SOUND, NMA };
+static const char *const MA_NAME[NMA] = {"SAVE", "LOAD", "COPY", "PASTE", "INIT", "SOUND"};
+static uint32_t mem_act, mem_arm, mem_arm_t, prog_sel, leave_arm, leave_arm_t, clip_ok;   /* mem_arm: the action + 1 that asks;
+                                                 * leave_arm: a pattern + 1 that was asked for with unsaved changes */
+static uint32_t pat_queue;   /* pat_queue: the next pattern + 1 (playing: on the next bar) */
 enum { CLICK_OFF, CLICK_REC, CLICK_ON, CLICK_COUNT, NCLICK };   /* COUNT: as REC, and REC armed + PLAY counts in a bar */
 static const char *const CLICK_NAME[NCLICK] = {"OFF", "REC", "ON", "COUNT-IN"};
 /* the panel as sloopDX's: a function button tapped (let go, nothing else touched) opens its pages; held, it is a
  * layer (the keys and knobs change job until it is let go; HOME tapped while it is held locks it open) */
 enum { L_NONE, L_SEQ, L_EDIT, L_GLO, L_SAVE, L_FX };
 static uint32_t layer, layer_lock, layer_used, layer_t, layer_btn, rec_from_arp;
-#if BOARD_SMK37
-/* the SMK-37's step pads (obv_smk.h): held pads, the velocity a new step gets; a pad held 250 ms shows its step */
+/* fm1-dock: one module for both boards (take.py): the SMK-37's step pads (obv_smk.h), held pads, the velocity a new
+ * step gets; a pad held 250 ms shows its step. The keys play with the host's velocity on an SMK-37 (its factory curves), 100
+ * on an FM-1. The button and knob names in the hints (NM_*, the SMK's printed ones there) are chosen where they are used */
 static uint32_t smk_pads_held, smk_pad_t0, smk_step_vel;
-#define SMK_PAD_HELD (smk_pads_held != 0u && fm1_ms - smk_pad_t0 >= 250u)
-#define KEY_VEL(k) fm1_in.key_vel[SMK_KEY_F3 + (k)]   /* the keys play with velocity (the unit's factory curves) */
+#define SMK_PAD_HELD (obv_smk && smk_pads_held != 0u && fm1_ms - smk_pad_t0 >= 250u)
+#define KEY_VEL(k) (obv_smk && obv_kvel[k] ? (uint32_t)obv_kvel[k] : 100u)
 #define STEP_NEW_VEL(st) do { if (smk_step_vel) (st)->vel = (uint8_t)smk_step_vel; } while (0)
-#define REC_TIE_VEL(t, s0) seq_step(t, s0)->vel   /* a recorded long note: its ties keep the played velocity */
-/* the button and knob names in the hints: the SMK's printed ones (PARA = EDIT, PATCH = HOME, SCALE = SEL; K2 SELECT,
- * K3 ALGORITHM, K8 = KNOB 4) */
-#define NM_EDIT "PARA"
-#define NM_HOME "PATCH"
-#define NM_SELBTN "SCALE"
-#define NM_SELECT "K2"
-#define NM_ALGO "K3"
-#define NM_KNOB4 "K8"
-#define NM_K1 "K5"                              /* (the short names in the sequencer's lines) */
-#define NM_K3 "K7"
-#define NM_K4 "K8"
-#define NM_PRESETS "K4"
-#define NM_SAVE "BT"
-#else
-#define SMK_PAD_HELD 0
-#define KEY_VEL(k) 100
-#define STEP_NEW_VEL(st) ((void)0)
-#define REC_TIE_VEL(t, s0) 100u
-#define NM_EDIT "EDIT"
-#define NM_HOME "HOME"
-#define NM_SELBTN "SELECT"
-#define NM_SELECT "SELECT"
-#define NM_ALGO "ALGORITHM"
-#define NM_KNOB4 "KNOB 4"
-#define NM_K1 "K1"
-#define NM_K3 "K3"
-#define NM_K4 "K4"
-#define NM_PRESETS "PRESETS"
-#define NM_SAVE "SAVE"
-#endif
+#define REC_TIE_VEL(t, s0) (obv_smk ? (uint32_t)seq_step(t, s0)->vel : 100u)   /* (SMK: a recorded long note's ties keep the played velocity) */
 static int steps_on(void) { return layer == L_SEQ && !rec; }
 static int seq_shown(void) { return is_seq_page(page) || layer == L_SEQ || layer == L_EDIT || SMK_PAD_HELD; }
 static uint8_t pen_chord[4];                    /* the last note or chord played: what an empty step gets */
@@ -234,13 +252,120 @@ static void trk_load(uint32_t t, uint32_t n)    /* track t: program n */
 }
 
 /* the panel's notes (keys, pads, MIDI) go to the sound the panel is on; a release goes where its note began */
-static uint8_t note_part[128];
-static void play_note(uint32_t on, uint32_t note, uint32_t vel)
+/* part: the track the note plays on. Each source (a key, an outer key, a pad, MIDI) keeps the track its note began on
+ * and lets go there: one note number can sound on two tracks at once (a key held through a K3 turn, the same note from
+ * MIDI), and a track per note number sent the second one's release to the first one's track: a voice hung */
+static void play_note(uint32_t on, uint32_t note, uint32_t vel, uint32_t part)
 {
-    note &= 127u;
-    if (on) note_part[note] = (uint8_t)(seq_trk % NTRK);
-    note_event_p(note_part[note], on, note, vel);
+    note_event_p(part % NTRK, on, note & 127u, vel);
 }
+#include "obv_scale.h"                         /* (3.6) KEY, SCALE, CHORD, TUNING */
+
+/* ---- (3.7) the SETUP page (GLO: GLOBAL, OUTPUT, SCALE, SETUP): SYNC, CLOCK OUT, WHEEL, LIGHTS; its title: the version
+ * and the battery. All asked for on GitHub (#27, #31, #34, #21 / #9, #16) */
+static const char *const SYNC_TAG[5] = {" AUTO", " INT", " USB", " TRS", " LINK"};
+static const char *const SYNC_SAY[5] = {"SYNC AUTO: A MIDI CLOCK LEADS", "SYNC INTERNAL", "SYNC USB: ITS CLOCK LEADS", "SYNC TRS: ITS CLOCK LEADS", "SYNC LINK: ABLETON LINK LEADS"};
+#define NWHEEL 5u                               /* the mod wheel (CC 1): the LFO's depth as before, or a parameter */
+static const char *const WHEEL_NAME[NWHEEL] = {"LFO", "CUTOFF", "RESO", "ENV AMT", "LFO RATE"};
+static const uint8_t WHEEL_P[NWHEEL] = {P_MOD_DEPTH, P_CUTOFF, P_RESO, P_FENV_AMT, P_LFO_RATE};
+#define NLIGHTS 4u                              /* the backlight: every button and key glows, the lit ones stay brighter */
+static const char *const LIGHTS_NAME[NLIGHTS] = {"OFF", "LOW", "MID", "HIGH"};
+static volatile uint32_t clk_n;                 /* (defined below, with midi_rt's others) */
+static void sync_set(uint32_t m)
+{
+    set.sync_int = (uint8_t)(m % NSYNC); set_dirty = 1; set_t = fm1_ms;
+    ctl_ext_quarter = 0; ctl_ext_lock = 0; clk_n = 0;
+    ctl_ext_link = set.sync_int == SYNC_LINK;   /* (the tempo is measured again, by the one that leads now) */
+}
+static void setup_apply(void)
+{
+    ctl_clk_out = set.clk_out != 0;
+#if !defined(OBV_HOST)                         /* (fm1-dock: either board; take.py) */
+    {
+        static const uint16_t NS[NLIGHTS] = {0u, 1000u, 2000u, 4000u};   /* (a lit LED ~95 us a frame; 4000 = the glow's) */
+        uint32_t c;
+        for (c = 0; c < FM1_NCOL; c++) fm1_led_bg[c] = 0x1Eu;   /* rows 1..4: every LED there is */
+        fm1_led_bg_ns = NS[set.lights % NLIGHTS];
+    }
+#endif
+}
+static int32_t ui_bat = -1;                     /* the battery, 0..3; -1: not known (the SMK-37, USB only) */
+/* (3.8) the battery for the header: read every 2 s, smoothed, and a level changes only once the reading is clearly
+ * past its threshold (it sags under load: no flicker between two levels). 1 = the level changed */
+static int bat_poll(void)
+{
+    static uint32_t t;
+    static int32_t avg;
+    int32_t a, l = ui_bat;
+    static const int16_t TH[3] = {531, 561, 591};
+    if (t && fm1_ms - t < 2000u) return 0;
+    t = fm1_ms | 1u;
+#ifdef OBV_HOST
+    { const char *e = getenv("OBV_BAT"); a = -1; if (e) for (a = 0; *e >= '0' && *e <= '9'; e++) a = a * 10 + (*e - '0'); }   /* (test: the ADC's reading) */
+#else
+    a = fm1_adc_read(FM1_ADC_BATT);
+#endif
+    if (a < 0) return 0;
+    avg = avg ? avg + (a - avg) / 4 : a;
+    if (l < 0) l = avg >= TH[2] ? 3 : avg >= TH[1] ? 2 : avg >= TH[0] ? 1 : 0;
+    while (l < 3 && avg >= TH[l] + 6) l++;
+    while (l > 0 && avg < TH[l - 1] - 6) l--;
+    if (l == ui_bat) return 0;
+    ui_bat = l;
+    return 1;
+}
+static const char *setup_title(void)            /* "V3.7 BAT 2/3" (the battery: sloopDX's thresholds on the divider) */
+{
+    static char b[24];
+    b[0] = 0; scat(b, "V"); scat(b, APP_VER);
+#if !defined(OBV_HOST)                         /* (fm1-dock: either board; take.py) */
+    {
+        int32_t a = fm1_adc_read(FM1_ADC_BATT);
+        if (a >= 0 && slen(b) < 10u) { scat(b, " BAT "); fmt_u(b + slen(b), a >= 591 ? 3u : a >= 561 ? 2u : a >= 531 ? 1u : 0u); scat(b, "/3"); }
+    }
+#endif
+    return b;
+}
+static const char *cores_say(void)              /* (3.8) SETUP opened: what the second core did at power-on */
+{
+#if !defined(OBV_HOST) && FELUCCA_CPU1
+    static char b[28];
+    static const char HEX[] = "0123456789ABCDEF";
+    uint32_t i, n;
+    if (cpu1_state == CPU1_OK) {                /* and how long the second one worked on the last audio half */
+        b[0] = 0; scat(b, "2ND "); fmt_u(b + slen(b), ui_c1_pk); ui_c1_pk = 0; scat(b, "US");   /* (fm1-dock: the host's core, its stack not ours; take.py) */
+        return b;
+    }
+    b[0] = 0; scat(b, "1 CORE");                /* (fm1-dock: the host did not lend it; take.py) */
+    (void)HEX; (void)i; (void)n;
+    return b;
+#else
+    return 0;
+#endif
+}
+/* (4.0) Ableton Link's pulses (obv_net.h al_tick, the main loop, up to 30 ms ahead): each handed to midi_rt at its
+ * time, as a MIDI clock's would be as it arrives */
+#ifndef OBV_HOST
+#define LINKQ 32u
+static struct { uint32_t due, st; } link_q[LINKQ];
+static volatile uint32_t link_w, link_r;
+#endif
+#ifndef OBV_HOST
+static void clk_tick(uint32_t now)              /* the 10 kHz timer: the clocks that are due go out (ck_put, obv_seq.h) */
+{
+    while (link_r != link_w && (int32_t)(now - link_q[link_r % LINKQ].due) >= 0) {
+        midi_rt(link_q[link_r % LINKQ].st | 0x200u);   /* (+0x200: from Link) */
+        link_r++;
+    }
+    while (ck_r != ck_w && !midi_send_busy && (int32_t)(now - ck_q[ck_r % CKQ].due) >= 0) {
+        midi_out_event(0xFu | ck_q[ck_r % CKQ].st << 8);
+        ck_r++;
+    }
+}
+#else
+static void clk_host(void) { while (ck_r != ck_w) { midi_send(ck_q[ck_r % CKQ].st, 0, 0); ck_r++; } }   /* (the host: printed) */
+#endif
+#include "obv_net.h"                            /* (4.0) NETWORK: Wi-Fi, Ableton Link, Bluetooth MIDI */
 static int rec_keys(void) { return !ed_patch(P_ARP_MODE)->v[P_ARP_MODE]; }   /* (feeding an arp: its notes are recorded) */
 
 /* ---- the mixer: the settings (saved) into the engine; mute and solo as one mask of silent tracks */
@@ -257,6 +382,9 @@ static void mix_apply(void)
     }
     ctl_mix_off = solo ? ~solo & ((1u << NTRK) - 1u) : set.mix_mute & ((1u << NTRK) - 1u);
     ctl_dv_type = set.dv_type; ctl_dv_amt = set.dv_amt; ctl_dv_tone = set.dv_tone; ctl_dv_mix = set.dv_mix;   /* (VIBE) */
+    /* MASTER to the sound at once (#19, dmochen: VOLUME, DJ FILTER, DRIVE, COMP did nothing – they reached it only with
+     * the next pattern's change) */
+    ctl_m_vol = set.m_vol; ctl_m_dj = set.m_dj; ctl_m_drive = set.m_drive; ctl_m_comp = set.m_comp;
 }
 static uint32_t trk_silent(uint32_t t) { return ctl_mix_off >> (t % NTRK) & 1u; }
 
@@ -269,9 +397,9 @@ typedef struct {
     uint8_t mute, solo, fx[NFXP], dv_type, dv_amt, dv_tone, dv_mix, m_vol, m_dj, m_drive, m_comp;
 } mixset_t;
 typedef struct { uint32_t magic; uint8_t prog[NTRK], edited[NTRK]; patch_t p[NTRK]; mixset_t mx; } psnd_t;
-static psnd_t psnd[NPAT], psnd_tmp;
-static uint32_t snd_dirty, snd_t, snd_chg_t;    /* bit n: pattern n's set changed (its slot to save); snd_t: the last look;
-                                                 * snd_chg_t: the last change */
+static psnd_t psnd[NPAT], psnd_tmp;              /* psnd[n]: slot n's set as saved (or, never saved, as it was first played) */
+static psnd_t clip_snd;                         /* MEMORY's COPY: the sounds and mix (the steps in clip_pat) */
+static pattern_t clip_pat;
 static int bytes_same(const void *a, const void *b, uint32_t n) { const uint8_t *x = a, *y = b; while (n--) if (*x++ != *y++) return 0; return 1; }
 static void mx_from_set(mixset_t *m)
 {
@@ -320,8 +448,6 @@ static void snd_capture(uint32_t n)             /* what plays now into pattern n
     s->magic = PSN2_MAGIC;
     for (t = 0; t < NTRK; t++) { s->p[t] = live_p[t]; s->prog[t] = (uint8_t)trk_prog[t]; s->edited[t] = (uint8_t)trk_edited[t]; }
     mx_from_set(&s->mx);
-    snd_dirty |= 1u << (n % NPAT);
-    snd_chg_t = fm1_ms;
 }
 static void snd_target(uint32_t n, patch_t *out)   /* pattern n's four sounds (its effects in track A's, where the engine reads them) */
 {
@@ -340,6 +466,16 @@ static void snd_meta(uint32_t n)                /* pattern n's program numbers a
     mx_to_set(&s->mx);
     set_dirty = 1; set_t = fm1_ms;
 }
+static int patch_same(const patch_t *a, const patch_t *b, uint32_t t)   /* (what the pattern's knob lanes play is no change) */
+{
+    uint32_t i, l;
+    for (i = 0; i < PATCH_BYTES; i++) {
+        if (a->v[i] == b->v[i]) continue;
+        for (l = 0; l < NLANE; l++) if (pat.lane[t][l].param == i) break;
+        if (l == NLANE) return 0;
+    }
+    return 1;
+}
 static int snd_changed(uint32_t n)              /* the sounds and the mix now differ from pattern n's set */
 {
     const psnd_t *s = &psnd[n % NPAT];
@@ -347,10 +483,12 @@ static int snd_changed(uint32_t n)              /* the sounds and the mix now di
     uint32_t t;
     if (s->magic != PSN2_MAGIC) return 1;
     for (t = 0; t < NTRK; t++)
-        if (s->prog[t] != trk_prog[t] || s->edited[t] != trk_edited[t] || !bytes_same(&s->p[t], &live_p[t], sizeof(patch_t))) return 1;
+        if (s->prog[t] != trk_prog[t] || s->edited[t] != trk_edited[t] || !patch_same(&s->p[t], &live_p[t], t)) return 1;
     mx_from_set(&now);
     return !bytes_same(&s->mx, &now, sizeof now);
 }
+
+static int work_dirty(void) { return pat_edited || snd_changed(set.pat); }   /* the working copy differs from its slot */
 
 /* ---- the patterns of 1.5 (two tracks sharing 256 steps, one sector each): read once to bring them over. A plays the
  * program of 1.5, B its own (or A's), both into the effects as before; C and D are off */
@@ -401,6 +539,7 @@ static int pat_from_v1(uint32_t n, pattern_t *p)
 static void pat_fetch(uint32_t n, pattern_t *p)   /* pattern n: its slot, else 1.5's, else empty (its sounds stay in psnd[]) */
 {
     n %= NPAT;
+    if (pend_slot == n + 1u) { if (p != &pat_old) *p = pat_old; return; }   /* (saved, not written yet: that) */
     if (!slot_load(n, p, sizeof *p, &psnd_tmp, sizeof psnd_tmp) && p->magic == PAT_MAGIC) {
         if (p->auto_magic != AUTO_MAGIC) auto_init(p);
         return;
@@ -423,7 +562,40 @@ static void load_pattern(uint32_t n)            /* stopped: pattern n with its s
     snd_meta(n);
     memset(seq_cur, 0, sizeof seq_cur); memset(seq_pg, 0, sizeof seq_pg);
     pat_edited = 0;
-    pat_edit_t = 0;
+}
+
+/* MEMORY's PASTE and INIT: steps, sounds and mix into the working copy, at once (playing too, as UNDO does); the slot
+ * stays the one loaded and the copy counts as changed. s without its magic: the sounds and the mix stay */
+static void undo_save(void);
+static void work_put(const pattern_t *p, const psnd_t *s)
+{
+    uint32_t t, i;
+    undo_save();
+    pat = *p;
+    if (pat.auto_magic != AUTO_MAGIC) auto_init(&pat);
+    if (s->magic == PSN2_MAGIC) {
+        for (t = 0; t < NTRK; t++) { live_p[t] = s->p[t]; trk_prog[t] = s->prog[t] % NPROG; trk_edited[t] = s->edited[t]; set.tprog[t] = (uint8_t)trk_prog[t]; }
+        for (i = 0; i < NFXP; i++) live_p[0].v[P_CHO_RATE + i] = s->mx.fx[i];
+        set.prog = set.tprog[0];
+        mx_to_set(&s->mx);
+        set_dirty = 1; set_t = fm1_ms;
+    }
+    memset(seq_cur, 0, sizeof seq_cur); memset(seq_pg, 0, sizeof seq_pg);
+    pat_edited = 1;
+}
+static void snd_init(psnd_t *s)                 /* INIT: the four first sounds (DARK ARP, FAT BASS, WARM PAD, SOLO LEAD), the
+                                                 * mixer flat, the effects as now; A into the effects as always */
+{
+    uint32_t t;
+    s->magic = PSN2_MAGIC;
+    mx_from_set(&s->mx);
+    for (t = 0; t < NTRK; t++) {
+        s->prog[t] = TPROG_DEF[t]; s->edited[t] = 0;
+        prog_get(TPROG_DEF[t], &s->p[t]);
+        s->mx.lvl[t] = 100; s->mx.pan[t] = 0; s->mx.drv[t] = 0;
+        s->mx.cho[t] = s->mx.dly[t] = s->mx.rev[t] = t ? 0 : 127;
+    }
+    s->mx.mute = s->mx.solo = 0;
 }
 
 static void seq_cursor_set(uint32_t t, uint32_t n)   /* the cursor, and the roll's 16 with it */
@@ -495,18 +667,44 @@ static void take_check(void)                    /* the take is over: keys up and
 /* REC: a note (key, MIDI or the arp). Armed, the first note starts the loop on step 1. Recording, it lands where it was
  * heard, on top of what is there; when it is let go its length is written: a fraction of the step, or ties on, up to
  * the next note this recording started (legato) */
+static uint32_t dirty_tags, dirty_steps;        /* (defined below, with the others) */
+static void rec_wait_check(void)                /* REC waits for a track's bar: there it is */
+{
+    uint32_t w = rec_wait - 1u;
+    if (!rec_wait) return;
+    if (rec != REC_ON || seq_trk != w) rec_wait = 0;
+    else if (ctl_trk_on >> w & 1u && !(trk_pending() >> w & 1u)) { rec_wait = 0; dirty_steps = dirty_tags = 1; }
+}
+
+/* a key just before the 1 the recording starts on (the count-in's last beat, the bar a track waits for): within a
+ * sixteenth (200 ms at most) it is the 1's note. The user, 2026-12-03: "fehlt oft der 1. Ton ... immer bissle zu früh" */
+static int rec_early(void)
+{
+    uint32_t q = quarter_len(), w = q / 4u, c = seq_beat_cnt;
+    if (w > 8820u) w = 8820u;
+    if (rec != REC_ON || rec_from_arp || !ctl_seq_run || c + w < q) return 0;
+    return ctl_count ? !count_left : rec_wait && seq_beat_n % BAR_BEATS == 0u;
+}
+
 static void rec_note(uint32_t on, uint32_t note, uint32_t vel)
 {
-    uint32_t t = seq_trk % NTRK, len = pat.trk[t].len, s0 = 0, n, k, held, sms, nudge = 0, sounding;
+    uint32_t t = seq_trk % NTRK, len, s0 = 0, n, k, held, sms, nudge = 0, sounding, early;
     note &= 127u; sounding = note;
+    if (!on && rec_open[sounding].t) t = rec_open[sounding].trk % NTRK;   /* (the end: on the track it began on) */
+    len = pat.trk[t].len;
     if (!len) return;
-    if (ctl_count || rec_wait) return;          /* counting in, waiting for the bar: notes only sound */
+    early = (uint32_t)rec_early();              /* (asked first: the ISR may reach the 1 right here) */
+    rec_wait_check();                           /* (the main loop's check can be a screen draw behind) */
+    if (ctl_count || rec_wait) {                /* counting in, waiting for the bar: notes only sound */
+        if (on ? !early : !rec_open[sounding].t) return;
+    } else
+        early = 0;
     if (on && rec == REC_READY && !ctl_seq_run) {   /* the first note: from the top */
         ctl_seq_restart = 1; ctl_seq_run = 1;
         rec_begin();
     } else if (rec != REC_ON)
         return;
-    else if (on)
+    else if (on && !early)
         s0 = ctl_seq_restart ? 0u : rec_where(t, &nudge);
     if (on) {
         step_t *st = seq_step(t, s0);
@@ -516,18 +714,20 @@ static void rec_note(uint32_t on, uint32_t note, uint32_t vel)
         note = (uint32_t)clampi((int32_t)note - pat.trk[t].transp, 1, 127);   /* stored as heard */
         step_add(st, note, vel);
         if (!was) st->nudge = (uint8_t)nudge;   /* (a chord keeps its first note's timing) */
-        rec_open[note].step = (uint16_t)s0;
-        rec_open[note].t = fm1_ms + 1u;         /* (+1: 0 means none) */
+        rec_open[sounding].step = (uint16_t)s0;
+        rec_open[sounding].trk = (uint8_t)t;
+        rec_open[sounding].note = (uint8_t)note;
+        rec_open[sounding].t = fm1_ms + 1u;     /* (+1: 0 means none) */
         rec_on_bits[t][(s0 % SEQ_STEPS) >> 5] |= 1u << (s0 & 31u);
         if (!rec_from_arp) ctl_live_hold[t][sounding >> 5] |= 1u << (sounding & 31u);   /* (the key owns it now) */
         pat_edited = 1;
         return;
     }
-    note = (uint32_t)clampi((int32_t)note - pat.trk[t].transp, 1, 127);
-    if (!rec_open[note].t) return;
-    held = fm1_ms + 1u - rec_open[note].t;
-    s0 = rec_open[note].step;
-    rec_open[note].t = 0;
+    if (!rec_open[sounding].t) return;
+    note = rec_open[sounding].note;             /* (as stored on its track: that track's transpose then) */
+    held = fm1_ms + 1u - rec_open[sounding].t;
+    s0 = rec_open[sounding].step;
+    rec_open[sounding].t = 0;
     sms = ui_seq_dur[t] ? ui_seq_dur[t] * 10u / 441u : 125u;   /* a step in ms */
     if (!sms) sms = 1;
     n = (held + sms / 2u) / sms;                /* the steps it spans */
@@ -726,13 +926,6 @@ static void draw_header(void)
 {
     char tags[40];
     tags[0] = 0;
-    if (save_armed) {                           /* SAVE armed: the slot it saves into and what is there now */
-        patch_t t;
-        prog_get(save_to, &t);
-        scat(tags, "SAVE HERE? " NM_PRESETS);
-        ui_header(save_to, t.v + NPARAM, 0, tags, seq_trk);
-        return;
-    }
     if (cut_shown_t && fm1_ms + 1u - cut_shown_t < 1000u) {
         char v[12];
         param_value(v, P_CUTOFF, ed_patch(P_CUTOFF)->v[P_CUTOFF]);
@@ -749,8 +942,9 @@ static void draw_header(void)
         uint32_t arp = pv[P_ARP_MODE] != 0, fx = live.v[P_CHO_MIX] || live.v[P_DLY_MIX] || live.v[P_REV_MIX];
         uint32_t n = slen(MODE_S[pv[P_MODE] & 3u]) + 1u + slen(FT_S[pv[P_FTYPE] % NFTYPE])
                    + ((hold >> seq_trk & 1u) ? 5u : 0u) + (ctl_seq_run ? 4u : 0u) + (rec ? 4u : 0u);
-        if (arp && n + 4u <= 23u) n += 4u; else arp = 0;
-        if (fx && n + 3u <= 23u) n += 3u; else fx = 0;
+        uint32_t room = ui_bat >= 0 ? 19u : 23u;   /* (the battery's cell is at the end of the line) */
+        if (arp && n + 4u <= room) n += 4u; else arp = 0;
+        if (fx && n + 3u <= room) n += 3u; else fx = 0;
         scat(tags, MODE_S[pv[P_MODE] & 3u]);
         scat(tags, " ");
         scat(tags, FT_S[pv[P_FTYPE] % NFTYPE]);
@@ -869,6 +1063,28 @@ static void draw_page(void)
             else if (i == 1) { scat(k[i].value, CLICK_NAME[set.click % NCLICK]); k[i].v = set.click % NCLICK; k[i].max = NCLICK - 1; }
             else if (i == 2) { if (set.midi_ch) fmt_u(k[i].value, set.midi_ch); else scat(k[i].value, "OMNI"); k[i].v = set.midi_ch; k[i].max = 16; }
             else { scat(k[i].value, set.tune < 0 ? "-" : "+"); fmt_u(k[i].value + 1, (uint32_t)(set.tune < 0 ? -set.tune : set.tune)); scat(k[i].value, "c"); k[i].v = set.tune + 50; k[i].max = 100; k[i].bip = 1; }
+        } else if (page == PG_SCALE && !layer && !SMK_PAD_HELD) {   /* (3.6) KEY, SCALE, CHORD, TUNING: obv_scale.h */
+            k[i].label = SCP_LABEL[i];
+            k[i].present = 1;
+            if (i == 0) { scat(k[i].value, SC_NOTE[set.sc_key % 12u]); k[i].v = set.sc_key % 12u; k[i].max = 11; }
+            else if (i == 1) { scat(k[i].value, SC_NAME[set.sc_scale % NSCALE]); k[i].v = set.sc_scale % NSCALE; k[i].max = NSCALE - 1; }
+            else if (i == 2) { scat(k[i].value, CH_NAME[set.sc_chord % NCHORD]); k[i].v = set.sc_chord % NCHORD; k[i].max = NCHORD - 1; }
+            else { scat(k[i].value, TU_NAME[set.sc_tun % NTUNING]); k[i].v = set.sc_tun % NTUNING; k[i].max = NTUNING - 1; }
+        } else if (page == PG_SETUP && !layer && !SMK_PAD_HELD) {   /* (3.7) SYNC, CLOCK OUT, WHEEL, LIGHTS */
+            static const char *const SL[4] = {"SYNC", "CLK OUT", "WHEEL", "LIGHTS"};
+            k[i].label = SL[i];
+            k[i].present = i != 3u;   /* (fm1-dock: no LIGHTS, the LEDs are the host's; take.py) */   /* (the backlight: the FM-1's panel) */
+            if (i == 0) { scat(k[i].value, SYNC_TAG[set.sync_int % NSYNC] + 1); k[i].v = set.sync_int % NSYNC; k[i].max = NSYNC - 1; }
+            else if (i == 1) { scat(k[i].value, set.clk_out ? "ON" : "OFF"); k[i].v = set.clk_out != 0; k[i].max = 1; }
+            else if (i == 2) { scat(k[i].value, WHEEL_NAME[set.wheel % NWHEEL]); k[i].v = set.wheel % NWHEEL; k[i].max = NWHEEL - 1; }
+            else { scat(k[i].value, LIGHTS_NAME[set.lights % NLIGHTS]); k[i].v = set.lights % NLIGHTS; k[i].max = NLIGHTS - 1; }
+        } else if (page == PG_NET && !layer && !SMK_PAD_HELD) {   /* (4.0) WIFI, LINK, BLUETOOTH: obv_net.h */
+            static const char *const NL[4] = {"WIFI", "LINK", "BT MIDI", ""};
+            k[i].label = NL[i];
+            k[i].present = i < 3;
+            if (i == 0) { scat(k[i].value, NW_NAME[clampi(nw_wifi, 0, NNW - 1)]); k[i].v = nw_wifi; k[i].max = NNW - 1; }
+            else if (i == 1) { scat(k[i].value, NW_LINK() ? "ON" : "OFF"); k[i].v = NW_LINK(); k[i].max = 1; }
+            else if (i == 2) { scat(k[i].value, nw_bt ? "ON" : "OFF"); k[i].v = nw_bt != 0; k[i].max = 1; }
         } else if (layer == L_EDIT || layer == L_FX || layer == L_GLO || layer == L_SAVE) {
             layer_knob(&k[i], i);
         } else if (seq_shown()) {
@@ -888,7 +1104,7 @@ static void draw_page(void)
         if (layer == L_EDIT) { title[0] = 0; scat(title, "EDIT "); title[5] = TRK_L[seq_trk % NTRK]; title[6] = 0; scat(title, ": ERASE"); t = title; }
         else if (page == PG_MIXER && !layer) t = mix_row == 0u ? "MIXER  LEVEL" : mix_row == 1u ? "MIXER  PAN" : mix_row == 2u ? "SEND  CHORUS" : mix_row == 3u ? "SEND  DELAY" : mix_row == 4u ? "SEND  REVERB" : mix_row == 5u ? "SEND  DRIVE" : "MASTER";
         else if (layer == L_GLO) t = "GLO: MUTE SOLO TAP";
-        else if (layer == L_SAVE) t = "SAVE: PATTERNS";
+        else if (layer == L_SAVE) t = "SAVE: DICE";
         else if (layer == L_FX) t = "FX MIX";
         else if (seq_shown()) {                 /* SEQ A, or STEP 5 A while a step is held */
             title[0] = 0;
@@ -899,9 +1115,13 @@ static void draw_page(void)
             t = title;
         }
         {
-            static char cpu[24];                /* the GLOBAL page: the render time of an audio half (budget 5800 us), SYNC */
-            cpu[0] = 0; fmt_u(cpu, ui_render_us); scat(cpu, "us"); scat(cpu, set.sync_int ? " INT" : ctl_ext_quarter ? " CLK" : " AUTO");
-            ui_page(t, k, save_armed ? "SAVE?" : seq_shown() && pat_edited ? "EDITED" : page == PG_GLOBAL && !layer ? cpu : 0);
+            static char cpu[24];                /* the GLOBAL page: the render time of an audio half (budget 5805 us), SYNC */
+            cpu[0] = 0; fmt_u(cpu, cpu_m.peak);   /* the slowest half of the last 2 s; "!N": N halves too late (crackles), 9 = 9+ */
+            if (cpu_m.over) { scat(cpu, "!"); fmt_u(cpu + slen(cpu), cpu_m.over > 9u ? 9u : cpu_m.over); } else scat(cpu, "us");
+            scat(cpu, set.sync_int % NSYNC == 1u ? " INT" : ctl_ext_quarter ? " CLK" : SYNC_TAG[set.sync_int % NSYNC]);
+            static char sct[24];                /* (3.6) the SCALE page: the key and the scale */
+            scale_title(sct);
+            ui_page(t, k, seq_shown() && work_dirty() ? "NOT SAVED" : seq_shown() && pat_edited ? "EDITED" : page == PG_GLOBAL && !layer ? cpu : page == PG_OUTPUT && !layer ? LK_NAME[set.link % 3u] : page == PG_SCALE && !layer ? sct : page == PG_SETUP && !layer ? setup_title() : 0);
         }
     }
 }
@@ -924,14 +1144,10 @@ static void draw_steps(void)
 static uint32_t hints_key = 0xFFFFFFFFu;
 static void draw_hints(void)
 {
-    static const char *const ROT[3][2] = {
-#if BOARD_SMK37
-        {"PADS ARE STEPS  < >: PAGE", "HOLD " NM_EDIT ": KEYS ERASE"},
-#else
-        {"HOLD SEQ: KEYS ARE STEPS", "HOLD " NM_EDIT ": KEYS ERASE"},
-#endif
-        {NM_ALGO ": TRACK A-D", "HOLD GLO: START/STOP MUTE"},
-        {"PLAY: START  REC: RECORD LIVE", "REC HELD=CLEAR " NM_EDIT "+KEY=ERASE"}};
+    const char *const ROT[3][2] = {              /* (fm1-dock: by board, take.py) */
+        {obv_smk ? "PADS ARE STEPS  < >: PAGE" : "HOLD SEQ: KEYS ARE STEPS", (obv_smk ? "HOLD PARA: KEYS ERASE" : "HOLD EDIT: KEYS ERASE")},
+        {(obv_smk ? "K3: TRACK A-D" : "ALGORITHM: TRACK A-D"), "HOLD GLO: START/STOP MUTE"},
+        {"PLAY: START  REC: RECORD LIVE", (obv_smk ? "REC HELD=CLEAR PARA+KEY=ERASE" : "REC HELD=CLEAR EDIT+KEY=ERASE")}};
     static char ring[24];
     uint32_t r = (fm1_ms / 3500u) % 3u, key, held = rec_down ? fm1_ms - rec_down_t : 0u;
     int toasting = toast && fm1_ms - toast_t < 1500u;
@@ -954,10 +1170,10 @@ static void draw_hints(void)
     else if (rec == REC_READY && ctl_seq_run) ui_hints("REC ARMED", "GLO + KEY 1-4: RECORD A TRACK", C_RED);
     else if (rec == REC_READY) ui_hints("REC READY", "YOUR FIRST NOTE STARTS IT", C_RED);
     else if (step_held >= 0) ui_hints("KNOB: EDIT  TAP LATER: LONG", "NOTE  LEVEL  RATCHET  GATE", C_AMBER);
-    else if (layer == L_SEQ) ui_hints("WHITE KEYS = STEPS  OCT: PAGE", "F#3-A#4: PAGE 1-8 " NM_HOME ": LOCK", C_AMBER);
+    else if (layer == L_SEQ) ui_hints("WHITE KEYS = STEPS  OCT: PAGE", (obv_smk ? "F#3-A#4: PAGE 1-8 PATCH: LOCK" : "F#3-A#4: PAGE 1-8 HOME: LOCK"), C_AMBER);
     else if (layer == L_EDIT) ui_hints("KEY: ERASE THAT NOTE", "OCT-: UNDO  OCT+: REDO", C_AMBER);
     else if (layer == L_GLO) ui_hints(rec ? "1-4: RECORD A-D  5-8: MUTE" : "1-4: START/STOP A-D 5-8: MUTE", "9-12: SOLO  G5: TAP TEMPO", C_AMBER);
-    else if (layer == L_SAVE) ui_hints("WHITE 1-8: GO  BLACK 1-8: COPY", "+ " NM_SELBTN " PRESSED: NEW SOUND", C_AMBER);
+    else if (layer == L_SAVE) ui_hints((obv_smk ? "BT TAPPED: MEMORY" : "SAVE TAPPED: MEMORY"), (obv_smk ? "+ SCALE PRESSED: NEW SOUND" : "+ SELECT PRESSED: NEW SOUND"), C_AMBER);
     else if (layer == L_FX) ui_hints("KNOBS: CHORUS DELAY REVERB", "AND THE DELAY'S TIME", C_AMBER);
     else ui_hints(ROT[r][0], ROT[r][1], C_CREAM);
 }
@@ -1233,30 +1449,37 @@ static void slot_saved(uint32_t n, const pattern_t *p)
     uint32_t t;
     pat_used |= 1u << n;
     for (t = 0; t < NTRK; t++) slot_len[n][t] = p->trk[t].len;
-    snd_dirty &= ~(1u << n);                    /* (its sounds went with it) */
 }
 
-/* another pattern, now (stopped), with its sounds and its mix. This one's edits are written first; a pattern left
- * while playing (pat_old, from the ISR's swap) waits there for the stop */
+/* a pattern asked for while the working copy has unsaved changes: the first time only a warning, the same again
+ * within 3 s goes (and the changes are gone: no auto-save) */
+static int leave_ok(uint32_t n)
+{
+    static char msg[28];
+    if (!work_dirty() || (leave_arm == n + 1u && fm1_ms - leave_arm_t < 3000u)) { leave_arm = 0; return 1; }
+    leave_arm = n + 1u; leave_arm_t = fm1_ms;
+    msg[0] = 0; scat(msg, "NOT SAVED! AGAIN: GO TO "); fmt_u(msg + slen(msg), n + 1u);
+    say(msg);
+    return 0;
+}
+
+/* another pattern, now (stopped), with its sounds and its mix (unsaved changes of this one are dropped) */
 static void pat_switch(uint32_t n)
 {
     static char msg[20];
     n %= NPAT;
-    if (n != set.pat) {
-        if (snd_changed(set.pat)) snd_capture(set.pat);   /* (its instruments stay with it) */
-        if (pat_edited) { pat_dirty = 1; pat_next = n + 1u; return; }   /* saved when quiet, then loaded */
-        load_pattern(n);
-    }
+    load_pattern(n);
     slot_sel = n;
     set_dirty = 1; set_t = fm1_ms;
     msg[0] = 0; scat(msg, "PATTERN "); fmt_u(msg + slen(msg), n + 1u);
-    if (!(pat_used >> n & 1u) && !pat_edited) scat(msg, " (NEW)");
+    if (!(pat_used >> n & 1u)) scat(msg, " (EMPTY)");
     say(msg);
 }
 
 /* stopped, at once; playing, on the next bar: the ISR swaps pat_q in on the downbeat, and its sounds (snd_q) and its
- * mix (mx_q) on the same one, so the new pattern's first note plays its own instrument */
-static void pat_go(uint32_t n)
+ * mix (mx_q) on the same one, so the new pattern's first note plays its own instrument. sure: asked already (MEMORY);
+ * n == set.pat with sure: back to the saved one (LOAD = revert) */
+static void pat_go_x(uint32_t n, uint32_t sure)
 {
     static char msg[20];
     n %= NPAT;
@@ -1266,15 +1489,11 @@ static void pat_go(uint32_t n)
         fm1_irq_on();
         if (pat_queue) { say("ONE MOMENT"); return; }
     }
+    if (n == set.pat && !sure) { say("STAYS"); return; }
+    if (!sure && !leave_ok(n)) return;
     if (!ctl_seq_run) { pat_switch(n); return; }
-    if (n == set.pat) { say("STAYS"); return; }
-    if (pend_slot && pat_edited) { say("STOP ONCE: THE LAST ONE SAVES"); return; }   /* (pat_old holds one, unsaved) */
-    if (snd_changed(set.pat)) snd_capture(set.pat);
-    if (pend_slot == n + 1u) {                  /* back to the one left with its edits (not saved yet): those */
-        pat_q = pat_old; pend_slot = 0; q_edited = 1;
-    } else { pat_fetch(n, &pat_q); q_edited = 0; }
-    ctl_pat_keep = !pend_slot;                  /* (the one left comes back in pat_old, with its edits; pat_old waiting
-                                                 * for the stop is never overwritten) */
+    pat_fetch(n, &pat_q);
+    ctl_pat_keep = 0;                           /* (pat_old is MEMORY's: a save waiting for the stop) */
     snd_target(n, snd_q); ctl_snd_swap = 1;
     mx_prepare(n); ctl_mx_swap = 1;
     pat_queue = n + 1u;
@@ -1283,35 +1502,127 @@ static void pat_go(uint32_t n)
     msg[0] = 0; scat(msg, "PATTERN "); fmt_u(msg + slen(msg), n + 1u); scat(msg, " NEXT");
     say(msg);
 }
+static void pat_go(uint32_t n) { pat_go_x(n, 0); }
 
-/* this pattern into slot n, with its sounds (a used one: again); written when stopped and quiet */
-static void pat_copy(uint32_t n)
+/* SAVE: the working copy into slot n (it is n's from now on). Written when stopped and quiet (an erase stalls the
+ * sound); until then it waits in pat_old, and a LOAD of n takes it from there */
+static void pat_save_to(uint32_t n)
 {
-    static char msg[24];
+    static char msg[32];                       /* ("SAVED: WRITES AT THE STOP" is 25 and its 0: 24 wrote past it, found by tests/fuzz_ui.py) */
+    uint32_t t;
     n %= NPAT;
-    msg[0] = 0;
-    if (n == set.pat) { say("THAT IS THIS ONE"); return; }
-    if (pat_used >> n & 1u && (copy_arm != n + 1u || fm1_ms - copy_arm_t > 3000u)) {
-        copy_arm = n + 1u; copy_arm_t = fm1_ms;
-        scat(msg, "AGAIN: OVERWRITE "); fmt_u(msg + slen(msg), n + 1u);
-        say(msg);
-        return;
+    if (pend_slot && pend_slot != n + 1u) { say("STOP ONCE: A SAVE WAITS"); return; }
+    if (pat_queue) { say("ONE MOMENT"); return; }
+    pat_old = pat;
+    pat_old.magic = PAT_MAGIC;
+    {
+        psnd_t *s = &psnd[n];
+        s->magic = PSN2_MAGIC;
+        for (t = 0; t < NTRK; t++) { s->p[t] = live_p[t]; s->prog[t] = (uint8_t)trk_prog[t]; s->edited[t] = (uint8_t)trk_edited[t]; }
+        mx_from_set(&s->mx);
     }
-    copy_arm = 0;
-    copy_to = n + 1u;
-    say(ctl_seq_run ? "COPIES WHEN STOPPED" : "COPYING");
+    pend_slot = n + 1u;
+    slot_saved(n, &pat_old);
+    set.pat = (uint8_t)n; slot_sel = n;
+    set_dirty = 1; set_t = fm1_ms;
+    pat_edited = 0;
+    msg[0] = 0; scat(msg, ctl_seq_run ? "SAVED: WRITES AT THE STOP" : "SAVED IN "); if (!ctl_seq_run) fmt_u(msg + slen(msg), n + 1u);
+    say(msg);
 }
 
-static void pat_save_to(uint32_t n)             /* the pattern now into slot n (written when stopped and quiet) */
+/* MEMORY: what SAVE does there (the action on the chosen slot) */
+static int mem_ask(uint32_t need, const char *q)   /* the second press within 3 s goes; the first one asks */
 {
-    n %= NPAT;
-    if (n != set.pat && pend_slot == n + 1u) pend_slot = 0;   /* (what waited for that slot is overwritten anyway) */
-    set.pat = (uint8_t)n;
-    set_dirty = 1; set_t = fm1_ms;
-    pat_dirty = 1;
-    pat_edited = 1;
-    pat_save_say = 1;
-    say(ctl_seq_run ? "SAVES WHEN STOPPED" : "SAVING");
+    if (!need || (mem_arm == mem_act + 1u && fm1_ms - mem_arm_t < 3000u)) { mem_arm = 0; return 1; }
+    mem_arm = mem_act + 1u; mem_arm_t = fm1_ms;
+    say(q);
+    return 0;
+}
+static void mem_do(void)
+{
+    static char msg[28];
+    uint32_t n = slot_sel % NPAT, used = pat_used >> n & 1u;
+    msg[0] = 0;
+    switch (mem_act) {
+    case MA_SAVE:
+        scat(msg, "OVERWRITE "); fmt_u(msg + slen(msg), n + 1u); scat(msg, (obv_smk ? "? BT AGAIN" : "? SAVE AGAIN"));
+        if (mem_ask(n != set.pat && used, msg)) pat_save_to(n);
+        break;
+    case MA_LOAD:
+        if (!mem_ask(work_dirty(), n == set.pat ? (obv_smk ? "BACK TO THE SAVED? BT AGAIN" : "BACK TO THE SAVED? SAVE AGAIN") : (obv_smk ? "NOT SAVED! BT AGAIN: LOAD" : "NOT SAVED! SAVE AGAIN: LOAD"))) break;
+        pat_go_x(n, 1);
+        if (n == set.pat && !ctl_seq_run) say("BACK TO THE SAVED ONE");
+        break;
+    case MA_COPY:
+        if (n == set.pat) {                     /* (this one: as it is now, changes and all) */
+            uint32_t t;
+            clip_pat = pat;
+            clip_snd.magic = PSN2_MAGIC;
+            for (t = 0; t < NTRK; t++) { clip_snd.p[t] = live_p[t]; clip_snd.prog[t] = (uint8_t)trk_prog[t]; clip_snd.edited[t] = (uint8_t)trk_edited[t]; }
+            mx_from_set(&clip_snd.mx);
+        } else if (!used) { say("EMPTY: NOTHING TO COPY"); break; }
+        else { pat_fetch(n, &clip_pat); clip_snd = psnd[n]; }
+        clip_ok = 1;
+        scat(msg, "COPIED "); fmt_u(msg + slen(msg), n + 1u); scat(msg, ": PASTE IT");
+        say(msg);
+        break;
+    case MA_PASTE:
+        if (!clip_ok) { say("COPY ONE FIRST"); break; }
+        if (pat_queue) { say("ONE MOMENT"); break; }
+        if (!mem_ask(work_dirty(), (obv_smk ? "REPLACES THE CHANGES? BT AGAIN" : "REPLACES THE CHANGES? SAVE AGAIN"))) break;
+        work_put(&clip_pat, &clip_snd);
+        say("PASTED: SAVE KEEPS IT");
+        break;
+    case MA_INIT:
+        if (pat_queue) { say("ONE MOMENT"); break; }
+        if (!mem_ask(1, (obv_smk ? "ALL EMPTY? BT AGAIN" : "ALL EMPTY? SAVE AGAIN"))) break;
+        pat_init(&pat_q);
+        { psnd_t s; snd_init(&s); work_put(&pat_q, &s); }
+        say("NEW: SAVE KEEPS IT");
+        break;
+    default: {                                  /* SOUND: the track's sound into a program (the 99 of the PRESETS) */
+        uint32_t p = prog_sel % NPROG, t = seq_trk % NTRK, u;
+        patch_t sp = live_p[t];
+        scat(msg, "REPLACE PROGRAM "); fmt_u(msg + slen(msg), p + 1u); scat(msg, "?");
+        if (!mem_ask(p != trk_prog[t], msg)) break;
+        prog_put(p, &sp);
+        trk_prog[t] = p; trk_edited[t] = 0; set.tprog[t] = (uint8_t)p; if (!t) set.prog = (uint8_t)p;
+        set_dirty = 1;
+        for (u = 0; u < NTRK; u++)              /* (another track on the same program, unchanged: it hears it too) */
+            if (u != t && trk_prog[u] == p && !trk_edited[u]) { live_p[u] = sp; if (!u) fx_keep(&live_p[0]); }
+        msg[0] = 0; scat(msg, "SOUND IN PROGRAM "); fmt_u(msg + slen(msg), p + 1u);
+        say(msg);
+    }
+    }
+}
+/* (3.7, #11) SOUND: the sound's name, a letter at a time (KNOB 3 the place 1-10, KNOB 4 its letter); it goes into the
+ * program with the sound */
+static const char NAME_CH[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+.";
+static uint32_t name_pos;
+static void name_turn(uint32_t letter, int32_t sg)
+{
+    uint32_t t = seq_trk % NTRK, i, n = sizeof NAME_CH - 1u;
+    uint8_t *c = &live_p[t].v[NPARAM + name_pos % PATCH_NAME];
+    mem_arm = 0; toast = 0;                     /* (the name shows in the line a message would cover) */
+    if (!letter) { name_pos = (uint32_t)clampi((int32_t)(name_pos % PATCH_NAME) + sg, 0, PATCH_NAME - 1); return; }
+    for (i = 0; i < n && NAME_CH[i] != (char)*c; i++) ;
+    if (i == n) i = 0;                          /* (a sign not in the list, or the name's end: from the blank) */
+    *c = (uint8_t)NAME_CH[(i + n + (uint32_t)sg) % n];
+    for (i = 0; i < name_pos % PATCH_NAME; i++) if (!live_p[t].v[NPARAM + i]) live_p[t].v[NPARAM + i] = ' ';   /* (no gap of 0s before it) */
+    trk_edited[t] = 1;
+}
+static void mem_open(void)                      /* SAVE tapped: MEMORY, on the slot loaded, SAVE chosen */
+{
+    slot_sel = set.pat; mem_act = MA_SAVE; mem_arm = 0;
+    prog_sel = ed_prog();
+}
+static void mem_turn(int32_t e, uint32_t what)  /* 0: the slot (SOUND: the program), 1: the action; a question is off */
+{
+    int32_t sg = e > 0 ? 1 : -1;
+    mem_arm = 0;
+    if (what) mem_act = (uint32_t)clampi((int32_t)mem_act + sg, 0, NMA - 1);
+    else if (mem_act == MA_SOUND) prog_sel = (uint32_t)(((int32_t)(prog_sel % NPROG) + e + (int32_t)NPROG * 4) % (int32_t)NPROG);
+    else slot_sel = (uint32_t)clampi((int32_t)slot_sel + sg, 0, NPAT - 1);
 }
 
 static void seq_clear_cursor(void)              /* EDIT tapped: the cursor's step empty, the cursor on */
@@ -1331,10 +1642,10 @@ static void seq_view_turn(uint32_t knob, int32_t e)
     seqtrk_t *tk = &pat.trk[t];
     int32_t sg = e > 0 ? 1 : -1;
     step_t *st;
-    if (seq_view == SV_SLOTS) {                 /* SLOT; GO there; COPY this one there */
-        if (knob == 0) slot_sel = (uint32_t)clampi((int32_t)slot_sel + sg, 0, NPAT - 1);
-        else if (knob == 2u && e > 0) pat_go(slot_sel);
-        else if (knob == 3u && e > 0) pat_copy(slot_sel);
+    if (seq_view == SV_SLOTS) {                 /* MEMORY: the slot (SOUND: the program), the action */
+        if (knob == 0) mem_turn(e, 0);
+        else if (knob == 1u) mem_turn(e, 1);
+        else if (mem_act == MA_SOUND) name_turn(knob == 3u, sg);   /* (3.7) SOUND: KNOB 3 the place, KNOB 4 its letter */
         return;
     }
     if (seq_view == SV_TRACKS && (knob == 0 || knob == 2u)) knob ^= 2u;   /* (TRACKS: CUTOFF on knob 1, LENGTH on 3) */
@@ -1397,7 +1708,7 @@ static void seq_view_knob(knob_view_t *k, uint32_t i)
 {
     static const char *const L[NSV][4] = {{"CUTOFF", "LEVEL", "LENGTH", "QUANT"}, {"STEP", "NOTE", "GATE", "VELO"},
                                           {"STEP", "RATCHET", "CHANCE", "ON/OFF"}, {"LENGTH", "DIV", "SWING", "TRANSP"},
-                                          {"SLOT", "", "GO", "COPY"}};
+                                          {"SLOT", "ACTION", "", ""}};
     uint32_t t = seq_trk, len = pat.trk[t].len, n;
     seqtrk_t *tk = &pat.trk[t];
     const step_t *st = seq_step(t, len ? seq_cur[t] % len : 0u);
@@ -1406,9 +1717,16 @@ static void seq_view_knob(knob_view_t *k, uint32_t i)
     k->present = k->label[0] != 0;
     k->bip = 0; k->v = 0; k->max = 0;
     if (seq_view == SV_SLOTS) {
-        if (i == 0) { fmt_u(v, slot_sel + 1u); k->v = (int32_t)slot_sel; k->max = NPAT - 1; }
-        else if (i == 2u) scat(v, slot_sel == set.pat ? "HERE" : "TURN");
-        else if (i == 3u) scat(v, copy_arm == slot_sel + 1u && fm1_ms - copy_arm_t <= 3000u ? "AGAIN" : "TURN");
+        if (i >= 2u && mem_act == MA_SOUND) {   /* (3.7) the name: the place, its letter */
+            uint32_t ch = live_p[t % NTRK].v[NPARAM + name_pos % PATCH_NAME];
+            k->present = 1; k->label = i == 2u ? "CHAR" : "LETTER";
+            if (i == 2u) { fmt_u(v, name_pos % PATCH_NAME + 1u); k->v = (int32_t)(name_pos % PATCH_NAME); k->max = PATCH_NAME - 1; }
+            else { v[0] = ch > ' ' ? (char)ch : '_'; v[1] = 0; k->v = 0; k->max = 0; }
+            return;
+        }
+        if (i == 0 && mem_act == MA_SOUND) { k->label = "PROGRAM"; fmt_u(v, prog_sel % NPROG + 1u); k->v = (int32_t)(prog_sel % NPROG); k->max = NPROG - 1; }
+        else if (i == 0) { fmt_u(v, slot_sel + 1u); k->v = (int32_t)slot_sel; k->max = NPAT - 1; }
+        else if (i == 1u) { scat(v, MA_NAME[mem_act % NMA]); k->v = (int32_t)mem_act; k->max = NMA - 1; }
         return;
     }
     if (seq_view == SV_TRACKS) {                /* (CUTOFF on knob 1, LENGTH on 3: as VIBE's 3.0) */
@@ -1533,7 +1851,7 @@ static void seq_info_line(char *s, uint16_t *c)
     *c = C_AMBER;
     if (layer == L_SEQ) { scat(s, step_held >= 0 ? "KNOBS EDIT THE HELD STEP" : "WHITE KEYS = 16 STEPS"); return; }
     if (layer == L_EDIT) { scat(s, "KEY: ERASE  OCT: UNDO/REDO"); return; }
-    if (layer == L_SAVE) { scat(s, "WHITE 1-8: GO  BLACK: COPY"); return; }
+    if (layer == L_SAVE) { scat(s, (obv_smk ? "+ SCALE: NEW SOUND" : "+ SELECT: NEW SOUND")); return; }
     if (layer == L_GLO) { scat(s, "1-4 START  5-8 MUTE  9-12 SOLO"); return; }
     if (layer) { scat(s, "LET GO: BACK"); return; }
     *c = C_CREAM;
@@ -1547,7 +1865,7 @@ static void seq_info_line(char *s, uint16_t *c)
         }
         return;
     }
-    if (!len) { *c = C_DIMT; { char l[2] = {TRK_L[t % NTRK], 0}; scat(s, l); } scat(s, " IS OFF: " NM_K1 " SWITCHES ON"); return; }
+    if (!len) { *c = C_DIMT; { char l[2] = {TRK_L[t % NTRK], 0}; scat(s, l); } scat(s, (obv_smk ? " IS OFF: K5 SWITCHES ON" : " IS OFF: K1 SWITCHES ON")); return; }
     {
         const step_t *st = seq_step(t, seq_cur[t] % len);
         fmt_u(s, seq_cur[t] % len + 1u);
@@ -1638,37 +1956,58 @@ static void seq_tracks_line(char *s, uint16_t *c)
     scat(s, "  GLO+1-4: START");
 }
 
-static void draw_seq_slots(void)
+static void draw_seq_slots(void)                /* MEMORY */
 {
-    static char txt[NBLOB][16], l1[40], l2[32], l3[32];
+    static char txt[NBLOB][16], l1[40], l3[40];
     const char *p[NBLOB];
-    uint32_t i;
+    uint32_t i, dirty = work_dirty(), asking = mem_arm && fm1_ms - mem_arm_t < 3000u;
     uint16_t c = C_AMBER;
-    for (i = 0; i < NPAT; i++) {
-        uint32_t t;
-        txt[i][0] = 0;
-        if (!(pat_used >> i & 1u) && i != set.pat) scat(txt[i], "EMPTY");
-        else {                                  /* how many tracks are on, the longest: 4 TRK 16 */
-            uint32_t on = 0, mx = 0;
-            for (t = 0; t < NTRK; t++) {
-                uint32_t l = i == set.pat ? pat.trk[t].len : slot_len[i][t];
-                if (l) { on++; if (l > mx) mx = l; }
-            }
-            fmt_u(txt[i], on); scat(txt[i], " TRK "); fmt_u(txt[i] + slen(txt[i]), mx);
+    if (mem_act == MA_SOUND) {                  /* the programs, eight at a time: where the track's sound goes */
+        uint32_t base = prog_sel % NPROG / 8u * 8u, t = seq_trk % NTRK, now = 8u;
+        for (i = 0; i < 8u; i++) {
+            patch_t q;
+            txt[i][0] = 0;
+            if (base + i < NPROG) { prog_get(base + i, &q); memcpy(txt[i], q.v + NPARAM, PATCH_NAME); txt[i][PATCH_NAME] = 0; }
+            p[i] = txt[i];
+            if (base + i == trk_prog[t]) now = i;
         }
-        p[i] = txt[i];
+        ui_seq_slots(p, base + 8u <= NPROG ? 0xFFu : (1u << (NPROG - base)) - 1u, prog_sel % NPROG - base, now, trk_edited[t], base);
+    } else {
+        for (i = 0; i < NPAT; i++) {
+            uint32_t t;
+            txt[i][0] = 0;
+            if (!(pat_used >> i & 1u) && i != set.pat) scat(txt[i], "EMPTY");
+            else if (!(pat_used >> i & 1u)) scat(txt[i], "NEW");
+            else {                              /* how many tracks are on, the longest: 4 TRK 16 */
+                uint32_t on = 0, mx = 0;
+                for (t = 0; t < NTRK; t++) {
+                    uint32_t l = i == set.pat ? pat.trk[t].len : slot_len[i][t];
+                    if (l) { on++; if (l > mx) mx = l; }
+                }
+                fmt_u(txt[i], on); scat(txt[i], " TRK "); fmt_u(txt[i] + slen(txt[i]), mx);
+            }
+            p[i] = txt[i];
+        }
+        ui_seq_slots(p, pat_used, slot_sel, set.pat, dirty, 0);
     }
-    ui_seq_slots(p, pat_used, slot_sel, set.pat, pat_edited);
-    l1[0] = l2[0] = l3[0] = 0;
-    if (toast && fm1_ms - toast_t < 1500u) scat(l1, toast);
-    else {
-        scat(l1, "NOW: PATTERN "); fmt_u(l1 + slen(l1), set.pat + 1u); scat(l1, pat_edited ? "*" : "");
-        if (pat_queue) { scat(l1, "  NEXT: "); fmt_u(l1 + slen(l1), pat_queue); }
+    l1[0] = l3[0] = 0;
+    if (toast && fm1_ms - toast_t < 3000u) scat(l1, toast);
+    else if (mem_act == MA_SOUND) {
+        char l[2] = {TRK_L[seq_trk % NTRK], 0};
+        uint32_t k, n0;
+        scat(l1, l); scat(l1, ": "); n0 = slen(l1);
+        for (k = 0; k < PATCH_NAME; k++) { uint32_t ch = live_p[seq_trk % NTRK].v[NPARAM + k]; l1[n0 + k] = ch > ' ' ? (char)ch : k == name_pos % PATCH_NAME ? '_' : ' '; }
+        l1[n0 + PATCH_NAME] = 0;
+        scat(l1, " INTO PROGRAM "); fmt_u(l1 + slen(l1), prog_sel % NPROG + 1u);
         c = C_CREAM;
+    } else {
+        scat(l1, "LOADED: "); fmt_u(l1 + slen(l1), set.pat + 1u); scat(l1, dirty ? "  * NOT SAVED" : "  SAVED");
+        if (pat_queue) { scat(l1, "  NEXT: "); fmt_u(l1 + slen(l1), pat_queue); }
+        if (clip_ok) scat(l1, "  CLIP");
+        c = dirty ? C_RED : C_CREAM;
     }
-    scat(l2, NM_K1 " SLOT  " NM_K3 " GO  " NM_K4 " COPY HERE");
-    scat(l3, NM_PRESETS ": PATTERN  " NM_SAVE ": SAVE");
-    ui_seq_lines(l1, c, l2, l3);
+    scat(l3, mem_act == MA_SOUND ? (obv_smk ? "K5 PROG  K6 ACTION  BT: DO" : "K1 PROG  K2 ACTION  SAVE: DO") : (obv_smk ? "K5 SLOT  K6 ACTION  BT: DO" : "K1 SLOT  K2 ACTION  SAVE: DO"));
+    ui_mem_lines(l1, c, MA_NAME, NMA, mem_act, asking, l3);
 }
 
 static void draw_seq_knobs(void)
@@ -1690,16 +2029,18 @@ static void draw_seq_knobs(void)
 /* the keys and MIDI in: read by the main loop, and while the screen is drawn (app_idle, notes only), so the notes
  * of a chord or among a stream of CCs are not held up by a redraw (a knob page is ~30 ms on the SPI alone) */
 static uint32_t dirty_hdr = 1, dirty_page = 1, dirty_tags = 1, dirty_steps = 1;
-static uint32_t keys_prev, clk_n, clk_t0, clk_last, idle_ok;
-static uint8_t held_key[27], key_step[27];
+static uint32_t keys_prev, idle_ok;
+static volatile uint32_t clk_n, clk_t0, clk_last, ext_clk;   /* (midi_rt, in TIMER5)*/
+static uint8_t held_key[27], key_step[27], held_part[27];   /* held_part: the track the key's note began on */
 static int notes_shown(void) { return seq_shown() || rec; }   /* the only screens a note changes */
 
-/* a note from the keys or MIDI on the chosen track: it sounds, REC takes it, the sequencer's views use it */
-static void note_in(uint32_t on, uint32_t note, uint32_t vel)
+/* a note from the keys or MIDI on the chosen track (or one of its chord's, obv_scale.h): it sounds, REC takes it, the
+ * sequencer's views use it */
+static void note_in1(uint32_t on, uint32_t note, uint32_t vel, uint32_t part)
 {
     uint32_t t;
     note &= 127u;
-    play_note(on, note, vel);
+    play_note(on, note, vel, part);
     if (!on) for (t = 0; t < NTRK; t++) ctl_live_hold[t][note >> 5 & 3u] &= ~(1u << (note & 31u));   /* (let go: the sequencer's again) */
     if (rec_keys()) rec_note(on, note, vel);
     if (on) {
@@ -1719,9 +2060,7 @@ static void note_in(uint32_t on, uint32_t note, uint32_t vel)
     }
 }
 
-#if BOARD_SMK37
-#include "obv_smk.h"                            /* the SMK-37's pads, outer keys, faders, wheels, < >, FADER BANK */
-#endif
+#include "obv_smk.h"                            /* the SMK-37's pads, faders, < >, FADER BANK (fm1-dock: on an SMK-37 only; take.py) */
 
 static uint32_t cycle_page(uint32_t first, uint32_t count)   /* a button steps through its pages */
 {
@@ -1732,9 +2071,9 @@ static uint32_t cycle_page(uint32_t first, uint32_t count)   /* a button steps t
 static void keys_in(uint32_t notes_only)
 {
     uint32_t keys = fm1_in.notes, down = keys & ~keys_prev, up = keys_prev & ~keys, base = (uint32_t)(KEY0 + 12 * set.oct), k;
-    for (k = 0; k < 27u; k++) {             /* the keys by layer: EDIT erases, SEQ steps, GLO mix, SAVE patterns; else notes */
+    for (k = 0; k < 27u; k++) {             /* the keys by layer: EDIT erases, SEQ steps, GLO mix; else notes */
         if (down >> k & 1u) {
-            uint32_t ks = layer == L_EDIT ? 2u : steps_on() ? 1u : layer == L_GLO ? 3u : layer == L_SAVE ? 4u : 0u;
+            uint32_t ks = layer == L_EDIT ? 2u : steps_on() ? 1u : layer == L_GLO ? 3u : 0u;
             if (notes_only && ks) continue;     /* not a note: the main loop's (its bit stays new) */
             keys_prev |= 1u << k;
             held_key[k] = (uint8_t)(base + k);
@@ -1746,18 +2085,12 @@ static void keys_in(uint32_t notes_only)
                 say("ERASED");
             } else if (key_step[k] == 1u) seq_key_down(k);
             else if (key_step[k] == 3u) { glo_key(k); layer_used = 1; }
-            else if (key_step[k] == 4u) {   /* SAVE held: white keys 1-8 = pattern 1-8 */
-                static char msg[16];
-                layer_used = 1;
-                if (KEY_STEP[k] >= 0 && KEY_STEP[k] < (int32_t)NPAT) {   /* white 1-8: go there; black 1-8: copy there */
-                    if ((uint32_t)KEY_STEP[k] != set.pat || pat_queue) pat_go((uint32_t)KEY_STEP[k]);
-                    else { msg[0] = 0; scat(msg, "PATTERN "); fmt_u(msg + slen(msg), set.pat + 1u); say(msg); }
-                } else if (KEY_PAGE[k] >= 0) pat_copy((uint32_t)KEY_PAGE[k]);
-            } else {                        /* fm1-dock: the note asked of the host (TRANSPOSE, PLAY; take.py) */
+            else {                          /* fm1-dock: the note asked of the host (TRANSPOSE, PLAY; take.py) */
                 held_key[k] = (uint8_t)hb_key_note(H, held_key[k], k, KEY_VEL(k) ? (uint32_t)KEY_VEL(k) : 1u);
                 if (held_key[k] == HB_NO_NOTE) continue;   /* (none: the key plays nothing, its key up neither) */
                 midi_send(0x90u | MIDI_OUT_CH, held_key[k], KEY_VEL(k));
-                note_in(1, held_key[k], KEY_VEL(k));
+                held_part[k] = (uint8_t)(seq_trk % NTRK);
+                note_in(1, held_key[k], KEY_VEL(k), held_part[k]);
                 if (notes_shown()) dirty_steps = dirty_page = 1;
                 continue;
             }
@@ -1771,7 +2104,7 @@ static void keys_in(uint32_t notes_only)
             else if (key_step[k] == 0u) {
                 if (held_key[k] == HB_NO_NOTE) continue;   /* fm1-dock (take.py) */
                 midi_send(0x80u | MIDI_OUT_CH, held_key[k], 0);
-                note_in(0, held_key[k], 0);
+                note_in(0, held_key[k], 0, held_part[k]);
                 if (notes_shown()) dirty_steps = dirty_page = 1;
                 continue;
             }
@@ -1780,42 +2113,60 @@ static void keys_in(uint32_t notes_only)
     }
 }
 
+/* MIDI clock and transport, taken where they arrive (the USB / TRS poll in TIMER5, never inside a render): the
+ * quarters are measured in rendered frames, so a reading put off by the main loop (a page drawn, ~30-100 ms) moved
+ * the beats and the master's phase with it: a page change lost the sync (issue: "browsing through pages") */
+static void midi_rt(uint32_t st)
+{
+    uint32_t src = st >> 8, m = set.sync_int % NSYNC;   /* (+0x100: from the TRS jack, midi_uart.c; +0x200: Link, obv_net.h) */
+    st &= 0xFFu;
+    if (m == 1u || (m == 0u && src > 1u) || (m == 2u && src != 0u) || (m == 3u && src != 1u) || (m == SYNC_LINK && src != 2u))
+        return;                                 /* SYNC INTERNAL; AUTO: USB or TRS; USB / TRS / LINK: only that one leads */
+    if (st == 0xF8u) {                      /* clock: 24 per quarter. The tempo from 4 quarters (96 clocks) in rendered
+                                             * frames, rounded to 48 as our own (quarter_len); taken only when it moves
+                                             * by more than 0.3 %: the clock's jitter must not wobble the steps */
+        if (ctl_ext_lock && ext_clk++ % 24u == 0u) ctl_ext_beats++;   /* (a master's quarter: the phase lock, obv_seq.h) */
+        if (!clk_n || fm1_ms - clk_last > 250u) { clk_n = 0; clk_t0 = eng_t; }
+        clk_last = fm1_ms;
+        if (++clk_n == 25u && !ctl_ext_quarter) {   /* (no tempo yet: one quarter's guess, so a master that starts
+                                             * its clock with PLAY leads from the second beat, not the fifth) */
+            uint32_t q = (eng_t - clk_t0 + 24u) / 48u * 48u;
+            if (q > FS / 5u && q < FS * 8u / 5u) ctl_ext_quarter = q;
+        }
+        if (clk_n == 97u) {
+            uint32_t q = ((eng_t - clk_t0) / 4u + 24u) / 48u * 48u, d;
+            if (q > FS / 5u && q < FS * 8u / 5u) {
+                d = q > ctl_ext_quarter ? q - ctl_ext_quarter : ctl_ext_quarter - q;
+                if (!ctl_ext_quarter || d * 1000u > 3u * q) ctl_ext_quarter = q;
+            }
+            clk_n = 1; clk_t0 = eng_t;
+        }
+    } else if (st == 0xFAu || st == 0xFBu) {   /* start / continue: the arp and the sequencer from the top */
+        ctl_arp_restart = 1; clk_n = 0;
+        ctl_ext_lock = 1; ext_clk = 0;      /* (the next clock is the master's downbeat) */
+        ctl_seq_restart = 1; ctl_seq_run = 1;
+    } else if (st == 0xFCu) { ctl_seq_run = 0; ctl_ext_lock = 0; }
+}
+
 static uint8_t midi_back[4];                    /* a message left for the main loop (app_idle met a program change) */
+static uint8_t midi_part[16][128] SPARE;              /* a MIDI note's track by channel and note, from its note on (OMNI: the same
+                                                 * note on two channels can sound on two tracks) */
 static void midi_in(uint32_t notes_only)
 {
     uint8_t st, d1, d2;
     for (;;) {
         uint32_t ch, kind;
         if (midi_back[3]) { st = midi_back[0]; d1 = midi_back[1]; d2 = midi_back[2]; midi_back[3] = 0; }
-        else if (!midi_get(&st, &d1, &d2)) break;
+        else if (midi_get(&st, &d1, &d2)) nw_thru(st, d1, d2);   /* (4.0: USB's and the jack's on to Wi-Fi and Bluetooth MIDI) */
+        else if (!nw_midi_in(&st, &d1, &d2)) break;   /* (4.0: Bluetooth MIDI, MIDI over Wi-Fi) */
         if (notes_only && (st & 0xF0u) == 0xC0u) {   /* a program change loads a sound: not in the middle of a draw */
             midi_back[0] = st; midi_back[1] = d1; midi_back[2] = d2; midi_back[3] = 1;
             break;
         }
         ch = (st & 15u) + 1u; kind = st & 0xF0u;
-        if (set.sync_int && (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu)) continue;   /* (SYNC INTERNAL) */
-        if (st == 0xF8u) {                  /* clock: 24 per quarter. The tempo from 4 quarters (96 clocks) in rendered
-                                             * frames, rounded to 48 as our own (quarter_len); taken only when it moves
-                                             * by more than 0.3 %: the clock's jitter must not wobble the steps */
-            if (!clk_n || fm1_ms - clk_last > 250u) { clk_n = 0; clk_t0 = eng_t; }
-            clk_last = fm1_ms;
-            if (++clk_n == 97u) {
-                uint32_t q = ((eng_t - clk_t0) / 4u + 24u) / 48u * 48u, d;
-                if (q > FS / 5u && q < FS * 8u / 5u) {
-                    d = q > ctl_ext_quarter ? q - ctl_ext_quarter : ctl_ext_quarter - q;
-                    if (!ctl_ext_quarter || d * 1000u > 3u * q) ctl_ext_quarter = q;
-                }
-                clk_n = 1; clk_t0 = eng_t;
-            }
-            continue;
-        }
-        if (st == 0xFAu || st == 0xFBu) {   /* start / continue: the arp and the sequencer from the top */
-            ctl_arp_restart = 1; clk_n = 0;
-            ctl_seq_restart = 1; ctl_seq_run = 1;
-            dirty_tags = dirty_steps = 1;
-            continue;
-        }
-        if (st == 0xFCu) { ctl_seq_run = 0; dirty_tags = dirty_steps = 1; continue; }
+        if (set.sync_int % NSYNC == 1u && (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu)) continue;   /* (SYNC INTERNAL) */
+        if (st == 0xF8u) continue;          /* (counted as it came in: midi_rt) */
+        if (st == 0xFAu || st == 0xFBu || st == 0xFCu) { dirty_tags = dirty_steps = 1; continue; }
         if (st >= 0xF0u) continue;
         if (set.midi_ch && ch > set.midi_ch && ch < set.midi_ch + NTRK) {   /* the next three channels: tracks B-D */
             uint32_t t = ch - set.midi_ch;
@@ -1823,7 +2174,7 @@ static void midi_in(uint32_t notes_only)
             else if (kind == 0x80u || kind == 0x90u) note_event_p(t, 0, d1, 0);
             else if (kind == 0xC0u && d1 < NPROG) { trk_load(t, d1); dirty_hdr = dirty_page = dirty_tags = dirty_steps = 1; }
             else if (kind == 0xB0u && cc_map[d1]) {
-                uint32_t p = cc_map[d1] - 1u;
+                uint32_t p = d1 == 1u ? WHEEL_P[set.wheel % NWHEEL] : cc_map[d1] - 1u;
                 if (!is_a_only(p)) set_param_in(&live_p[t], p, PDEF[p].max == 127 ? (int32_t)d2 : ((int32_t)d2 * PDEF[p].max + 63) / 127);
                 dirty_page = dirty_hdr = 1;
             }
@@ -1831,11 +2182,12 @@ static void midi_in(uint32_t notes_only)
         }
         if (set.midi_ch && ch != set.midi_ch) continue;
         if (kind == 0x90u && d2) {
-            note_in(1, d1, d2);
+            midi_part[ch - 1u][d1 & 127u] = (uint8_t)(seq_trk % NTRK);
+            note_in(1, d1, d2, midi_part[ch - 1u][d1 & 127u]);
             if (notes_shown()) dirty_steps = dirty_page = 1;
         }
         else if (kind == 0x80u || kind == 0x90u) {
-            note_in(0, d1, 0);
+            note_in(0, d1, 0, midi_part[ch - 1u][d1 & 127u]);
             dirty_page |= rec || is_seq_page(page); dirty_steps = 1;
         }
         else if (kind == 0xE0u) ctl_bend = (int32_t)(d1 | d2 << 7) - 8192;
@@ -1843,9 +2195,9 @@ static void midi_in(uint32_t notes_only)
         else if (kind == 0xB0u) {
             if (d1 == 7u) ctl_cc7 = d2;
             else if (d1 == 64u) ctl_sustain = d2 >= 64u;
-            else if (d1 == 120u || d1 == 123u) ctl_panic = 1;
+            else if (d1 == 120u || d1 == 123u) { ctl_panic = 1; chord_clear(); }
             else if (cc_map[d1]) {
-                uint32_t p = cc_map[d1] - 1u;
+                uint32_t p = d1 == 1u ? WHEEL_P[set.wheel % NWHEEL] : cc_map[d1] - 1u;   /* (3.7: the wheel's destination) */
                 set_param(p, PDEF[p].max == 127 ? (int32_t)d2 : ((int32_t)d2 * PDEF[p].max + 63) / 127);
                 auto_rec(p);
                 if (p == P_CUTOFF) cut_shown_t = fm1_ms + 1u;
@@ -1870,11 +2222,11 @@ static void app_idle(void)                      /* lcd.c while a strip goes out,
 static uint32_t req_page;                       /* a page asked for + 1: taken by the main loop */
 static void trk_select(uint32_t t)
 {
-    static char msg[20];
+    static char msg[32];                        /* ("TRACK B OFF: K5 = ON" is 20 and its 0: it wrote one past a [20]) */
     t %= NTRK;
     if (t != seq_trk) { seq_trk = t; step_held = -1; audition_off(); entry_reset(); }
     msg[0] = 0; scat(msg, "TRACK "); msg[6] = TRK_L[t]; msg[7] = 0;
-    if (!pat.trk[t].len) scat(msg, is_seq_page(page) && seq_view == SV_TRACKS ? " OFF: " NM_K3 " = ON" : " OFF: " NM_K1 " = ON");
+    if (!pat.trk[t].len) scat(msg, is_seq_page(page) && seq_view == SV_TRACKS ? (obv_smk ? " OFF: K7 = ON" : " OFF: K3 = ON") : (obv_smk ? " OFF: K5 = ON" : " OFF: K1 = ON"));
     say(msg);
     dirty_page = dirty_steps = dirty_tags = dirty_hdr = 1;
 }
@@ -1948,15 +2300,14 @@ static void trk_clear(void)
     m[0] = 0; scat(m, "TRACK "); m[6] = TRK_L[seq_trk % NTRK]; m[7] = 0; scat(m, " CLEARED"); say(m);
     dirty_tags = dirty_steps = dirty_page = 1;
 }
+#include "obv_link.h"                          /* (3.4) VIBE LINK: the FM-1 as the VIBE's controller */
+static int backup_poll(void) { return 0; }      /* fm1-dock: no obv_backup.h, the host's page backs the banks up (take.py) */
 /* fm1-dock: app_main's loop-wide variables, for app_init and app_loop (modules/obervave/take.py) */
 static uint32_t k, i, t_led = 0, t_scope = 0, t_page = 0, t_hdr = 0, leds_q = 1;
 static uint32_t swap_seen = 0, leds_prev = 0xFFFFFFFFu, glow = 0, glow_prev = 0xFFFFFFFFu, t_steps = 0, ticks_seen = 0;
 static void app_init(void)                      /* fm1-dock: app_main up to its loop */
 {
     rnd = 0xC0FFEE42u;
-#if BOARD_SMK37
-    smk_pad_events = 1;                         /* the pads are OberVave's step pads (obv_smk.h), not notes */
-#endif
     engine_init();
     cc_map_init();
     {
@@ -1967,8 +2318,9 @@ static void app_init(void)                      /* fm1-dock: app_main up to its 
                 psect[n].tag = PS_TAG;
             }
         set.version = 0;
-        if (settings_load(&set, sizeof set) || set.version != SET_VERSION) {
-            static set_v2_t old;
+        if ((settings_load(&set, sizeof set) && settings_load(&set, SET_SIZE_37) && settings_load(&set, SET_SIZE_36) && settings_load(&set, SET_SIZE_35) && settings_load(&set, SET_SIZE_30)) || set.version != SET_VERSION) {   /* (3.5's: grown since) */
+#define old (*(set_v2_t *)(void *)&clip_pat)    /* fm1-dock: in the clipboard's room, empty at the start (take.py) */
+            _Static_assert(sizeof(set_v2_t) <= sizeof clip_pat, "1.4's settings in clip_pat");
             set_v3_t o3;
             memset(&set, 0, sizeof set);
             set.version = SET_VERSION;
@@ -1986,6 +2338,7 @@ static void app_init(void)                      /* fm1-dock: app_main up to its 
                     if (old.used >> n & 1u) prog_put(n, &old.user[n]);
                 set_dirty = 1;                  /* (the programs are written first, then these) */
             }
+#undef old
         }
     }
     if (!set.mix_lvl[0] && !set.mix_lvl[1] && !set.mix_lvl[2] && !set.mix_lvl[3]) {   /* (new: the tracks' sounds and the mixer) */
@@ -2005,6 +2358,14 @@ static void app_init(void)                      /* fm1-dock: app_main up to its 
     }
     if (set.dv_ok != DV_OK) { uint32_t t; for (t = 0; t < NTRK; t++) set.mix_drv[t] = 0; set.dv_type = DV_OVERDRIVE; set.dv_amt = 60; set.dv_tone = 90; set.dv_mix = 127; set.dv_ok = DV_OK; }
     if (set.m_ok != M_OK) { set.m_vol = 100; set.m_dj = 64; set.m_drive = 0; set.m_comp = 0; set.m_ok = M_OK; }
+    if (set.link_ok != LINK_OK) { set.link = 0; set.link_ok = LINK_OK; }   /* (3.4) */
+    if (set.sc_ok != SC_OK) { set.sc_key = set.sc_scale = set.sc_chord = set.sc_tun = 0; set.sc_ok = SC_OK; }   /* (3.6: C MAJOR, single notes, equal) */
+    if (set.su_ok != SU_OK) { set.clk_out = set.wheel = set.lights = 0; set.su_ok = SU_OK; }   /* (3.7: as before) */
+    if (set.net_ok != NET_OK) { set.net_bt = 0; set.net_ok = NET_OK; }   /* (4.0: the radio off) */
+    ctl_ext_link = set.sync_int % NSYNC == SYNC_LINK;
+    nw_boot();                                  /* (4.0: the radio again, if it was left on; it starts 3 s in) */
+    setup_apply();
+    tun_apply();
     if (set.prog >= NPROG) set.prog = 0;
     if (set.tempo < 40u || set.tempo > 240u) set.tempo = 120;
     if (set.oct < -2 || set.oct > 2) set.oct = 0;
@@ -2033,13 +2394,25 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
     do {
         uint32_t rel, b, lit = 0, base = (uint32_t)(KEY0 + 12 * set.oct), np = page;
         int32_t e;
+        if (mirror_poll()) {                    /* FM-1 Mirror opened (or rows were lost): everything drawn again */
+            lcd_fill(0, 0, 240, 240, C_PANEL);
+            dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
+        }
+        nw_frame_poll();                        /* (4.0: a network from the computer, tools/obervave_wifi.py) */
+        if (backup_poll()) { platform_poll(); continue; }   /* (3.5) a restore from the backup page: nothing else runs */
         platform_poll();
+        nw_tick();                              /* (4.0: Wi-Fi, Link, Bluetooth MIDI) */
+#ifdef OBV_HOST
+        clk_host();
+#endif
+        { static uint32_t pg_was; if (page != pg_was) { if (page == PG_NET || pg_was == PG_NET) t_scope = 0, scope_state = 1; pg_was = page; if (page == PG_SETUP && cores_say()) say(cores_say()); } }
+        if (set.link == 2u) { link_control(); continue; }   /* (3.4) VIBE LINK CONTROL: the panel is the VIBE's */
 
         keys_in(0);
-#if BOARD_SMK37
-        smk_pads(base, &dirty_steps);           /* the step pads, the outer keys */
-        if (dirty_steps) dirty_page = 1;
-#endif
+        if (obv_smk) {                          /* the step pads (fm1-dock: the outer keys are the host's notes; take.py) */
+            smk_pads(base, &dirty_steps);
+            if (dirty_steps) dirty_page = 1;
+        }
         take_check();
         while (arp_qr != arp_qw) {              /* REC with the arp on: what it plays is recorded, where it played it */
             arpev_t ev;
@@ -2064,15 +2437,16 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         /* buttons, as sloopDX: tapped = its pages, held = a layer, HOME while held = locked open (any layer button
          * then only lets it go); PLAY, REC, OCT work inside a layer */
         b = fm1_input_edges(&rel);
-        if (b & ~(1u << BTN_SAVE)) pat_save_armed = 0;   /* (SAVE PATTERN?: any other button says no) */
+        if (set.link) link_buttons(b, rel);     /* (3.4) VIBE LINK ON: the buttons go out as well */
+        if (b & ~(1u << BTN_SAVE)) mem_arm = 0;   /* (MEMORY's question: any other button says no) */
         {
             uint32_t mh = is_seq_page(page) && seq_view == SV_STEPS && !layer && (fm1_in.buttons >> BTN_SEL & 1u);
             if (mh != more_held) { more_held = mh; dirty_page = dirty_steps = 1; }   /* (SELECT held in STEPS: STEP+) */
         }
+        if (b & (1u << BTN_SEL) && page == PG_OUTPUT && !layer) { link_set(set.link + 1u); dirty_page = 1; }   /* (3.4) OUTPUT: SELECT pressed = VIBE LINK off > on > control */
         if (b & (1u << BTN_SEL) && page == PG_GLOBAL && !layer) {   /* GLOBAL: SELECT pressed = SYNC AUTO / INTERNAL */
-            set.sync_int = !set.sync_int; set_dirty = 1; set_t = fm1_ms;
-            if (set.sync_int) { ctl_ext_quarter = 0; clk_n = 0; }
-            say(set.sync_int ? "SYNC INTERNAL" : "SYNC AUTO: A MIDI CLOCK LEADS");
+            sync_set((set.sync_int % NSYNC + 1u) % NSYNC);
+            say(SYNC_SAY[set.sync_int % NSYNC]);
             dirty_page = 1;
         }
         {
@@ -2091,33 +2465,24 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
                     if (layer != LL[k] || layer_lock) continue;
                     if (!layer_used && fm1_ms - layer_t < 600u) {   /* a tap: the button's pages */
                         if (LL[k] == L_SEQ) {   /* SEQ: the full-screen sequencer; there, its next view (as SLOOP) */
-                            static const char *const HINT[NSV] = {NM_ALGO ": TRACK A-D", "KEYS WRITE  " NM_SELBTN " HELD: MORE", "MORE PER STEP", "THE TRACK: LENGTH ..", "THE 8 PATTERNS"};
+                            const char *const HINT[NSV] = {(obv_smk ? "K3: TRACK A-D" : "ALGORITHM: TRACK A-D"), (obv_smk ? "KEYS WRITE  SCALE HELD: MORE" : "KEYS WRITE  SELECT HELD: MORE"), "MORE PER STEP", "THE TRACK: LENGTH ..", "SAVE LOAD COPY PASTE INIT"};
                             if (is_seq_page(page)) { seq_view = (seq_view + 1u) % NSV; if (seq_view == SV_MORE) seq_view = SV_TRACK; }   /* (STEP+ = SELECT held in STEPS) */
                             else { seq_back = page; np = PG_SEQ; seq_view = SV_TRACKS; }
-                            if (seq_view == SV_SLOTS) slot_sel = pat_queue ? pat_queue - 1u : set.pat;
+                            if (seq_view == SV_SLOTS) mem_open();
                             say(HINT[seq_view]);
                             entry_reset();
                         } else if (LL[k] == L_EDIT && is_seq_page(page) && SV_ENTRY(seq_view)) seq_clear_cursor();
-                        else if (LL[k] == L_EDIT) np = cycle_page(PG_OSC1, 5);
+                        else if (LL[k] == L_EDIT) np = cycle_page(PG_OSC1, 6);
                         else if (LL[k] == L_FX) np = cycle_page(PG_CHORUS, 4);
-                        else if (LL[k] == L_GLO) np = page == PG_GLOBAL ? PG_VOICE : page == PG_VOICE ? PG_OUTPUT : PG_GLOBAL;
-                        else if (is_seq_page(page)) {   /* in the sequencer: SAVE PATTERN? - SAVE again saves (as zp12:
-                                                 * now; playing, at the stop), anything else: no */
-                            if (pat_save_armed && fm1_ms - pat_save_t < 3000u) { pat_save_armed = 0; pat_save_to(set.pat); }
-                            else { static char m[24]; pat_save_armed = 1; pat_save_t = fm1_ms; m[0] = 0; scat(m, "SAVE PATTERN "); fmt_u(m + slen(m), set.pat + 1u); scat(m, "? " NM_SAVE); say(m); }
+                        else if (LL[k] == L_GLO) np = page == PG_GLOBAL ? PG_OUTPUT : page == PG_OUTPUT ? PG_SCALE : page == PG_SCALE ? PG_SETUP : page == PG_SETUP && OBV_RADIO ? PG_NET : PG_GLOBAL;   /* (fm1-dock: no radio, no NETWORK; take.py) */   /* (3.6: SCALE, 3.7: SETUP, 4.0: NETWORK, the FM-1's) */
+                        else if (is_seq_page(page) && seq_view == SV_SLOTS) { mem_do(); entry_reset(); }   /* MEMORY: SAVE does it */
+                        else {                  /* SAVE tapped: MEMORY (the full-screen sequencer's last view) */
+                            if (!is_seq_page(page)) { seq_back = page; np = PG_SEQ; }
+                            seq_view = SV_SLOTS;
+                            mem_open();
+                            say("MEMORY");
                             entry_reset();
-                        } else if (save_armed) {      /* SAVE tapped twice: into the slot (PRESETS in between: another) */
-                            uint32_t n = save_to % NPROG, t = seq_trk % NTRK, u;
-                            patch_t sp = live_p[t];
-                            prog_put(n, &sp);
-                            trk_prog[t] = n; trk_edited[t] = 0; set.tprog[t] = (uint8_t)n; if (!t) set.prog = (uint8_t)n;
-                            set_dirty = 1;
-                            for (u = 0; u < NTRK; u++)  /* (another track on the same program, unchanged: it hears it too) */
-                                if (u != t && trk_prog[u] == n && !trk_edited[u]) { live_p[u] = sp; if (!u) fx_keep(&live_p[0]); }
-                            save_armed = 0;
-                            say("SAVED");
-                            dirty_hdr = dirty_tags = 1;
-                        } else { save_armed = 1; save_t = fm1_ms; save_to = ed_prog(); dirty_hdr = 1; }
+                        }
                     }
                     layer = L_NONE;
                     memset(erase_on, 0, sizeof erase_on);
@@ -2126,9 +2491,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
                 }
             }
         }
-#if BOARD_SMK37
-        smk_buttons(b, &dirty_steps);           /* FADER BANK, < > */
-#endif
+        if (obv_smk) smk_buttons(b, &dirty_steps);   /* FADER BANK, < > (fm1-dock: SMK-37; take.py) */
         ctl_click = set.click % NCLICK == CLICK_ON || (rec == REC_ON && set.click % NCLICK != CLICK_OFF);
         if (b & (3u << BTN_OCT_DOWN)) {
             if (layer == L_EDIT) {              /* EDIT + OCT- / OCT+: undo / redo (one level: a swap) */
@@ -2172,9 +2535,11 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             else np = PG_ARP;
         }
         if (b & (1u << BTN_PLAY)) {             /* start from step 1 / stop (a take ends with it) */
-            if (ctl_seq_run) { ctl_seq_run = 0; rec = REC_OFF; rec_wait = 0; }   /* (the stop ends REC, armed too: the pads start / stop again) */
-            else {
-                if (rec == REC_READY) { rec = REC_ON; undo_save(); ctl_count = set.click % NCLICK == CLICK_COUNT; }
+            if (ctl_seq_run) { ctl_seq_run = 0; rec = REC_OFF; rec_wait = 0; (void)al_play(0); }   /* (the stop ends REC, armed too: the pads start / stop again; SYNC LINK: the session's) */
+            else if (al_play(1)) {              /* (4.0) SYNC LINK: at the session's next bar (its START comes through midi_rt) */
+                if (rec == REC_READY) rec_begin();
+            } else {
+                if (rec == REC_READY) { rec_begin(); ctl_count = set.click % NCLICK == CLICK_COUNT; }
                 ctl_seq_restart = 1; ctl_seq_run = 1;
             }
             dirty_tags = dirty_steps = 1;
@@ -2200,17 +2565,11 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         if (b & (1u << BTN_SEL) && layer == L_SAVE) {   /* SAVE held + SELECT pressed: a new sound (dice) */
             randomize();
             layer_used = 1;
-            save_armed = 0;
-            dirty_hdr = 1;
             dirty_hdr = dirty_tags = dirty_page = 1;
         }
-        if (save_armed && fm1_ms - save_t > 3000u) { save_armed = 0; dirty_page = dirty_hdr = 1; }
+        if (mem_arm && fm1_ms - mem_arm_t > 3000u) { mem_arm = 0; dirty_page = dirty_steps = 1; }
         fx_sync();
-        if (rec_wait) {                         /* REC waits for a track's bar: there it is */
-            uint32_t w = rec_wait - 1u;
-            if (rec != REC_ON || seq_trk != w) rec_wait = 0;
-            else if (ctl_trk_on >> w & 1u && !(trk_pending() >> w & 1u)) { rec_wait = 0; memset(rec_open, 0, sizeof rec_open); dirty_steps = dirty_tags = 1; }
-        }
+        rec_wait_check();
         if (req_page) { np = req_page - 1u; req_page = 0; if (np == page) dirty_page = dirty_steps = dirty_tags = 1; }
         if (np != page) {
             if (layer_lock) { layer = L_NONE; layer_lock = 0; }
@@ -2226,22 +2585,24 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         }
 
         /* encoders */
-        if ((e = fm1_enc_take(ENC_PRESETS)) != 0 && save_armed) {           /* SAVE armed: PRESETS picks the slot to save into ("save as") */
-            save_to = (uint32_t)((int32_t)save_to + e + (int32_t)NPROG * 4) % NPROG;
-            save_t = fm1_ms;
-            dirty_hdr = 1;
+        if ((e = link_enc_take(ENC_PRESETS)) != 0 && is_seq_page(page) && seq_view == SV_SLOTS && !layer) {   /* MEMORY: PRESETS = the slot */
+            mem_turn(e, 0);
+            dirty_page = dirty_steps = 1;
         } else if (e) {                         /* the chosen track's sound */
             trk_load(seq_trk, (uint32_t)((int32_t)trk_prog[seq_trk % NTRK] + e + (int32_t)NPROG * 4) % NPROG);
             dirty_hdr = dirty_page = dirty_tags = dirty_steps = 1;
         }
-        if ((e = fm1_enc_take(ENC_ALGORITHM)) != 0) {   /* ALGORITHM: the track A-D (as sloopDX) */
+        if ((e = link_enc_take(ENC_ALGORITHM)) != 0) {   /* ALGORITHM: the track A-D (as sloopDX) */
             trk_select((uint32_t)clampi((int32_t)seq_trk + (e > 0 ? 1 : -1), 0, NTRK - 1));
         }
-        if ((e = fm1_enc_take(ENC_SELECT)) != 0) {   /* SELECT (VIBE's DATA): STEPS the bar, the sequencer's other views and
+        if ((e = link_enc_take(ENC_SELECT)) != 0) {   /* SELECT (VIBE's DATA): STEPS the bar, the sequencer's other views and
                                                  * the MIXER the next pattern (on the bar), else the tempo */
             static char msg[16];
             uint32_t t = seq_trk % NTRK, len = pat.trk[t].len;
-            if (is_seq_page(page) && SV_ENTRY(seq_view) && !layer) {
+            if (is_seq_page(page) && seq_view == SV_SLOTS && !layer) {   /* MEMORY: SELECT = the action */
+                mem_turn(e, 1);
+                dirty_page = dirty_steps = 1;
+            } else if (is_seq_page(page) && SV_ENTRY(seq_view) && !layer) {
                 if (len) {
                     int32_t c = (int32_t)(seq_cur[t] % len) + (e > 0 ? 16 : -16);
                     seq_cursor_set(t, (uint32_t)(c < 0 ? (c + (int32_t)len * 16) % (int32_t)len : c % (int32_t)len));
@@ -2263,7 +2624,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         }
         for (k = 0; k < 4u; k++) {
             int32_t p = PAGE[page].p[k];
-            if ((e = fm1_enc_take(ENC_KNOB1 + k)) == 0) continue;
+            if ((e = link_enc_take(ENC_KNOB1 + k)) == 0) continue;
             if (e > 1 || e < -1) e *= 3;        /* a fast turn goes further */
             if (page == PG_MIXER && !layer) {  /* the mixer: track k's LEVEL / PAN / SEND */
                 if (mix_row == 6u) {            /* (VIBE) MASTER */
@@ -2286,6 +2647,20 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
                 else if (k == 1) set.click = (uint8_t)clampi((int32_t)(set.click % NCLICK) + (e > 0 ? 1 : -1), 0, NCLICK - 1);
                 else if (k == 2) set.midi_ch = (uint8_t)clampi(set.midi_ch + e, 0, 16);
                 else { set.tune = (int8_t)clampi(set.tune + e, -50, 50); ctl_tune8 = set.tune * 256 / 100; }
+                set_dirty = 1; set_t = fm1_ms;
+            } else if (page == PG_SCALE && !layer && !SMK_PAD_HELD) {   /* (3.6) */
+                scale_turn(k, e);
+                set_dirty = 1; set_t = fm1_ms;
+            } else if (page == PG_SETUP && !layer && !SMK_PAD_HELD) {   /* (3.7) */
+                int32_t d = e > 0 ? 1 : -1;
+                if (k == 0) sync_set((uint32_t)clampi((int32_t)(set.sync_int % NSYNC) + d, 0, NSYNC - 1));
+                else if (k == 1) set.clk_out = (uint8_t)(d > 0);
+                else if (k == 2) set.wheel = (uint8_t)clampi((int32_t)(set.wheel % NWHEEL) + d, 0, NWHEEL - 1);
+                else set.lights = (uint8_t)clampi((int32_t)(set.lights % NLIGHTS) + d, 0, NLIGHTS - 1);
+                setup_apply();
+                set_dirty = 1; set_t = fm1_ms;
+            } else if (page == PG_NET && !layer && !SMK_PAD_HELD) {   /* (4.0) */
+                nw_turn(k, e);
                 set_dirty = 1; set_t = fm1_ms;
             } else if (is_seq_page(page) && !layer && step_held < 0) {   /* the full-screen sequencer's view */
                 seq_view_turn(k, e);
@@ -2314,12 +2689,9 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             dirty_page = 1;
         }
 
-#if BOARD_SMK37
-        smk_faders(&dirty_page, &dirty_hdr, &dirty_tags);
-        smk_wheels();
-#endif
+        if (obv_smk) smk_faders(&dirty_page, &dirty_hdr, &dirty_tags);   /* (fm1-dock: the wheels come as MIDI; take.py) */
         midi_in(0);
-        if (ctl_ext_quarter && fm1_ms - clk_last > 1000u) { ctl_ext_quarter = 0; clk_n = 0; }   /* (the clock stopped: our own tempo) */
+        if (ctl_ext_quarter && fm1_ms - clk_last > 1000u) { ctl_ext_quarter = 0; ctl_ext_lock = 0; clk_n = 0; }   /* (the clock stopped: our own tempo) */
 
         /* LEDs: the keys that sound, the lit buttons; in the step view the white keys are the steps (glowing: a note
          * there, bright: playing now or held) and the black keys their functions (bright: on, glowing: available) */
@@ -2349,12 +2721,6 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
                 if (set.mix_solo >> k & 1u) lit |= 1u << WK[8u + k]; else glow |= 1u << WK[8u + k];
             }
             if (fm1_ms - beat_t < 90u && ctl_seq_run) lit |= 1u << WK[15]; else glow |= 1u << WK[15];
-        } else if (layer == L_SAVE) {           /* the pattern now lit, the others glow */
-            static const uint8_t WK[8] = {0, 2, 4, 6, 7, 9, 11, 12};
-            for (k = 0; k < NPAT; k++) { if (k == set.pat) lit |= 1u << WK[k]; else glow |= 1u << WK[k]; }
-            for (k = 0; k < 27u; k++)            /* the black keys: copy targets, glowing where a pattern is saved */
-                if (KEY_PAGE[k] >= 0 && pat_used >> KEY_PAGE[k] & 1u) glow |= 1u << k;
-            if (pat_queue && (fm1_ms / 200u) & 1u) lit |= 1u << WK[pat_queue - 1u];   /* the next one blinks */
         } else {
             for (k = 0; k < NV; k++)
                 if (ui_vlevel[k] > 300 && ui_vnote[k] >= base && ui_vnote[k] < base + 27u)
@@ -2389,23 +2755,11 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         fm1_led_key(BTN_ENV, page == PG_FENV || page == PG_AENV);
         fm1_led_key(BTN_LFO, page >= PG_LFO && page <= PG_LFO2);
         fm1_led_key(BTN_FX, page >= PG_CHORUS && page <= PG_DRIVE);
-        fm1_led_key(BTN_GLO, page >= PG_VOICE && page <= PG_GLOBAL);
-        fm1_led_key(BTN_SAVE, save_armed);
-#if BOARD_SMK37
-        smk_leds();                             /* the step pads, FADER BANK, < > */
-#endif
+        fm1_led_key(BTN_GLO, page >= PG_OUTPUT && page <= PG_NET);
+        fm1_led_key(BTN_SAVE, (is_seq_page(page) && seq_view == SV_SLOTS) || pend_slot);
+        if (obv_smk) smk_leds();                /* the step pads, FADER BANK, < > (fm1-dock: SMK-37; take.py) */
 
-#if BOARD_SMK37
-        {   /* KNOB BANK held: the panel check owns the screen; let go, everything is drawn again */
-            uint32_t redraw = 0;
-            if (smk_check(&redraw)) continue;
-            if (redraw) {
-                lcd_fill(0, 0, 240, 240, C_PANEL);   /* (the strips leave gaps between them) */
-                dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
-                smk_ov_dirty = 1;
-            }
-        }
-#endif
+        /* (fm1-dock: no panel check, KNOB BANK held: take.py) */
         {
         /* the screen: only what changed */
         idle_ok = 1;
@@ -2444,6 +2798,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
                 if (dp) draw_seq_knobs();
             }
         } else {
+        if (bat_poll()) dirty_hdr = 1;
         if (dirty_hdr && fm1_ms - t_hdr >= 30u) { dirty_hdr = 0; t_hdr = fm1_ms; draw_header(); }
         if (dirty_page && fm1_ms - t_page >= 30u) { dirty_page = 0; t_page = fm1_ms; draw_page(); }
         if (dirty_tags) { dirty_tags = 0; draw_tags(); }
@@ -2470,17 +2825,25 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             uint32_t q = 0;
             t_led = fm1_ms;
             for (k = 0; k < NV; k++) q = q * 9u + ((uint32_t)ui_vlevel[k] >> 12);   /* 8 steps a LED: redraw on a change */
-#if BOARD_SMK37
-            if (smk_overlay_draw(&leds_q)) ;    /* a fader's bar, a bank, a step page */
+            if (obv_smk && smk_overlay_draw(&leds_q)) ;   /* a fader's bar, a bank, a step page (fm1-dock: SMK-37; take.py) */
             else
-#endif
             if (seq_shown() || rec || rec_down || layer) draw_hints();   /* the sequencer's hints instead of the voice LEDs */
+            else if (page == PG_NET) leds_q = 0xFFFFFFFFu;   /* (4.0: its lines there; the LEDs anew after it) */
             else if (q != leds_q) { leds_q = q; draw_leds(); }
             if (page == PG_GLOBAL && fm1_ms - t_page >= 250u) dirty_page = 1;
         }
         if (seq_shown() || rec) {               /* the sequencer's strip instead of the scope */
             if (ui_seq_ticks != ticks_seen) { ticks_seen = ui_seq_ticks; dirty_steps = 1; }
             if (dirty_steps && fm1_ms - t_steps >= 30u) { dirty_steps = 0; t_steps = fm1_ms; draw_steps(); }
+        } else if (page == PG_NET && !layer) {  /* (4.0) the radio's state where the scope is, twice a second */
+            if (fm1_ms - t_scope >= 500u) {
+                static char a[48], b2[48], c[48], d[48];
+                const char *L[4] = {a, b2, c, d};
+                t_scope = fm1_ms;
+                nw_status(a, b2, c, d);
+                ui_lines(L, 4);
+                scope_state = 1;
+            }
         } else if (scope_state == 3u && fm1_ms - t_scope >= 50u) {
             uint32_t v, best = 0, bl = 0;
             t_scope = fm1_ms;
@@ -2509,33 +2872,17 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             if (set_dirty) settings_save(&set, sizeof set);
             set_dirty = 0;
         }
-        /* the patterns: saved by themselves (3 s after an edit, once stopped), as asked, or left while playing;
-         * only when stopped and quiet (an erase stalls the sound) */
-        if (pat_edited && !pat_dirty) {
-            if (!pat_edit_t) pat_edit_t = fm1_ms | 1u;
-            else if (fm1_ms - pat_edit_t > 3000u && !ctl_seq_run && !rec && step_held < 0 && !entry_n && !layer) pat_dirty = 1;
-        }
+        /* (3.5.1) no auto-save: a pattern is written only by MEMORY's SAVE (pat_save_to), below */
         if (ui_pat_swapped != swap_seen) {      /* the ISR swapped the next pattern in on the downbeat, its sounds and mix too */
             static char msg[16];
-            uint32_t left = set.pat, t;
             swap_seen = ui_pat_swapped;
             RING_TAKE();
-            {   /* the one left keeps its instruments as they sounded to the end, and its mixer */
-                psnd_t *ps = &psnd[left];
-                ps->magic = PSN2_MAGIC;
-                for (t = 0; t < NTRK; t++) {
-                    if (ui_snd_swapped) ps->p[t] = snd_old[t];
-                    ps->prog[t] = (uint8_t)trk_prog[t]; ps->edited[t] = (uint8_t)trk_edited[t];
-                }
-                mx_from_set(&ps->mx);
-                ui_snd_swapped = 0;
-            }
-            if (pat_edited && ctl_pat_keep) pend_slot = left + 1u;   /* (its edits in pat_old, saved at the stop) */
+            ui_snd_swapped = 0;                 /* (the one left: as saved in psnd[], its changes are gone) */
             set.pat = (uint8_t)(pat_queue ? pat_queue - 1u : set.pat);
             snd_meta(set.pat);
             pat_queue = 0;
             memset(seq_cur, 0, sizeof seq_cur); memset(seq_pg, 0, sizeof seq_pg);
-            pat_edited = q_edited; pat_edit_t = 0; slot_sel = set.pat; q_edited = 0;
+            pat_edited = 0; slot_sel = set.pat;
             set_dirty = 1; set_t = fm1_ms;
             msg[0] = 0; scat(msg, "PATTERN "); fmt_u(msg + slen(msg), set.pat + 1u);
             say(msg);
@@ -2547,58 +2894,43 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             pat_switch(n);
             dirty_page = dirty_steps = dirty_hdr = 1;
         }
-        if (!pat_queue && fm1_ms - snd_t > 1500u) {   /* the sounds now changed (a program, a knob, the mix): this pattern's set follows */
-            snd_t = fm1_ms;
-            if (snd_changed(set.pat)) snd_capture(set.pat);
-        }
-        if ((pat_dirty || pend_slot || copy_to || snd_dirty) && !ctl_seq_run && engine_quiet()
-            && (pat_dirty || pend_slot || copy_to || (fm1_ms - snd_chg_t > 3000u && step_held < 0 && !entry_n && !layer))) {   /* (an erase stalls the sound: stopped and quiet) */
+        if (pend_slot && !ctl_seq_run && engine_quiet() && !pat_queue) {   /* a SAVE, written now: stopped and quiet (an
+                                                 * erase stalls the sound) */
             static char msg[20];
-            uint32_t k;
-            if (pend_slot) {                    /* the pattern left while playing, with its edits */
-                uint32_t n = pend_slot - 1u;
-                if (!slot_save(n, &pat_old, sizeof pat_old, &psnd[n], sizeof psnd[n])) slot_saved(n, &pat_old);
-                pend_slot = 0;
-            }
-            if (pat_dirty) {
-                int bad;
-                if (snd_changed(set.pat)) snd_capture(set.pat);
-                bad = slot_save(set.pat, &pat, sizeof pat, &psnd[set.pat], sizeof psnd[set.pat]);
-                if (!bad) slot_saved(set.pat, &pat);
-                if (pat_save_say) {             /* (by itself, or before a load: no message) */
-                    msg[0] = 0; scat(msg, bad ? "SAVE FAILED " : "SAVED IN "); fmt_u(msg + slen(msg), set.pat + 1u); say(msg);
-                }
-                pat_dirty = pat_edited = pat_save_say = 0;
-                pat_edit_t = 0;
-            }
-            if (copy_to) {                      /* this pattern with its sounds into another slot */
-                uint32_t n = copy_to - 1u;
-                int bad;
-                if (snd_changed(set.pat)) snd_capture(set.pat);
-                psnd[n] = psnd[set.pat];
-                bad = slot_save(n, &pat, sizeof pat, &psnd[n], sizeof psnd[n]);
-                if (!bad) slot_saved(n, &pat);
-                msg[0] = 0; scat(msg, bad ? "COPY FAILED " : "COPIED TO "); fmt_u(msg + slen(msg), copy_to); say(msg);
-                copy_to = 0;
-            }
-            for (k = 0; k < NPAT && snd_dirty; k++) {   /* a pattern whose sounds alone changed: its slot again */
-                if (!(snd_dirty >> k & 1u)) continue;
-                if (!(pat_used >> k & 1u) && !(k == set.pat && pat_edited)) { snd_dirty &= ~(1u << k); continue; }   /* (an empty one: in RAM) */
-                if (k == set.pat) {
-                    if (!slot_save(k, &pat, sizeof pat, &psnd[k], sizeof psnd[k])) { slot_saved(k, &pat); pat_edited = pat_dirty = 0; pat_edit_t = 0; }
-                } else {
-                    pat_fetch(k, &pat_q);       /* (stopped: pat_q is free) */
-                    if (!slot_save(k, &pat_q, sizeof pat_q, &psnd[k], sizeof psnd[k])) slot_saved(k, &pat_q);
-                }
-                snd_dirty &= ~(1u << k);
-            }
-            dirty_page = dirty_steps = dirty_hdr = 1;
-        }
-        if (pat_next && !pat_dirty) {           /* a load that waited for the save */
-            uint32_t n = pat_next - 1u;
-            pat_next = 0;
-            pat_switch(n);
+            uint32_t n = pend_slot - 1u;
+            int bad = slot_save(n, &pat_old, sizeof pat_old, &psnd[n], sizeof psnd[n]);
+            pend_slot = 0;
+            if (bad) { msg[0] = 0; scat(msg, "SAVE FAILED "); fmt_u(msg + slen(msg), n + 1u); say(msg); }
             dirty_page = dirty_steps = dirty_hdr = 1;
         }
     } while (0);
 }
+
+#ifdef OBV_HOST
+static void host_voices(void)                   /* (tests/host.c "voices"): what still sounds, and what holds it */
+{
+    uint32_t v, p, g = 0;
+    for (v = 0; v < NV; v++) g += vc[v].gate != 0;
+    printf("%6u ms  VOICES gated=%u", fm1_ms, g);
+    for (v = 0; v < NV; v++)
+        if (vc[v].gate) printf(" %u:%u", vc[v].part, vc[v].note);
+    printf(" held=");
+    for (p = 0; p < NPART; p++) printf("%u%s", nheld[p], p + 1u < NPART ? "," : "");
+    printf(" sus=%u hold=%u run=%u\n", ctl_sustain, ctl_hold, ctl_seq_run);
+}
+static void host_steps(void)                    /* (tests/host.c "steps"): every track's set steps, note/gate (T = tie) */
+{
+    uint32_t t, i, q;
+    for (t = 0; t < NTRK; t++) {
+        printf("%6u ms  STEPS %c len=%u", fm1_ms, "ABCD"[t], pat.trk[t].len);
+        for (i = 0; i < pat.trk[t].len; i++) {
+            const step_t *st = seq_step(t, i);
+            if (!st->note[0]) continue;
+            printf(" %u:", i + 1u);
+            for (q = 0; q < SEQ_CHORD && st->note[q]; q++) printf("%s%u", q ? "+" : "", st->note[q]);
+            if (st->gate >= GATE_TIE) printf("/T"); else printf("/%u", st->gate);
+        }
+        printf("\n");
+    }
+}
+#endif
