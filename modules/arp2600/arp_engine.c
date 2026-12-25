@@ -75,6 +75,12 @@ static void env_set(arp_env_t *e, uint32_t a, uint32_t d, uint32_t s, uint32_t r
     e->kr = k_of_ms(ms_of_param(r) / 3);
     e->sus = (int32_t)(s * (Q30 / 100));
 }
+/* a control's step glided: 1/128 of the way a sample (~3 ms), then exactly there, so a control left alone is itself */
+ARP_IN int32_t glide_to(int32_t v, int32_t to)
+{
+    int32_t d = to - v;
+    return d > -1024 && d < 1024 ? to : v + (d >> 7);
+}
 ARP_IN int32_t env_run(arp_env_t *e)
 {
     switch (e->stage) {
@@ -86,7 +92,7 @@ ARP_IN int32_t env_run(arp_env_t *e)
         e->level += MUL(e->sus - e->level, e->kd, 30);
         if (e->level - e->sus < 1024) e->stage = 3;
         break;
-    case 3: e->level = e->sus; break;
+    case 3: e->level = glide_to(e->level, e->sus); break;   /* (the sustain turned under a held note) */
     case 4:
         e->level -= MUL(e->level, e->kr, 30);
         if (e->level < 256) { e->level = 0; e->stage = 0; }
@@ -315,7 +321,8 @@ ARP_HOT void arp_render(arp_t *a, int32_t *out, uint32_t n)
     drive = Q16 / 4 + (int32_t)p->drive * 983;                              /* 0.25 .. 1.75, on half the mix */
     lvl1 = (int32_t)p->vco1_lvl * 655; lvl2 = (int32_t)p->vco2_lvl * 655;
     lvln = (int32_t)p->noise_lvl * 655; lvlr = (int32_t)p->ring_lvl * 655; lvls = (int32_t)p->sub_lvl * 655;
-    vol = (int32_t)p->volume * 1310;                                        /* (2: the mix's half made up) */
+    vol = (int32_t)p->volume * (1310 << 12);                                /* Q28 (2: the mix's half made up) */
+    if (!a->env2.level) a->vol = vol;                                       /* silent: nothing to glide */
     pw1_base = (int32_t)(p->vco1_pw < 5u ? 5u : p->vco1_pw > 95u ? 95u : p->vco1_pw) * 655;   /* Q16 */
     lfo_pw = (int32_t)p->lfo_pw * 295;                                      /* up to 0.45 */
     lfo_pitch = (int32_t)p->lfo_pitch * (12 * Q16 / 100);                   /* up to 12 semitones */
@@ -400,7 +407,8 @@ ARP_HOT void arp_render(arp_t *a, int32_t *out, uint32_t n)
         y = a->s4;
         /* the amplifier, the accent, the volume; a DC block (the ladder's resonance leaves an offset); the
          * output stage rounds the peaks */
-        s = MUL(MUL(y, env2 >> 10, 20), vol + (a->accent_q16 >> 1), 16);
+        a->vol = glide_to(a->vol, vol);
+        s = MUL(MUL(y, env2 >> 10, 20), (a->vol >> 12) + (a->accent_q16 >> 1), 16);
         {
             int32_t b = s - a->dc_x + MUL(a->dc_y, 1071644672, 30);
             a->dc_x = s; a->dc_y = b; s = b;

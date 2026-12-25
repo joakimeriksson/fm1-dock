@@ -146,6 +146,16 @@ def main():
           f"SLIDE to C4: {mid:.1f} Hz 5 ms in (between 196 and 262), {c4:.1f} Hz at 200 ms (261.6)")
     plain, accent = rms(x, 2.1, 2.4), rms(x, 3.1, 3.4)
     check("play accent", accent > plain * 1.1, f"ACCENT C3 RMS {accent:.0f} against plain {plain:.0f}")
+    # a knob under a held note: the amplifier's sustain and the volume glide. The edit's largest step from a sample to
+    # the next, over the whole glide: under 1 % of the note's peak for a click of the knob (and three of the output's
+    # units: a quiet note's peak is few of them), 3 % for the whole turn at once (half of it the wave's own slope)
+    for what in ("s2", "volume"):
+        for lo, hi in ((60, 61), (61, 60), (20, 21), (5, 6), (6, 5), (60, 55), (0, 100), (100, 0)):
+            step, off, peak = map(int, subprocess.run([str(exe), "edit", what, str(lo), str(hi)], check=True,
+                                                      capture_output=True, text=True).stdout.split())
+            limit = peak * (0.03 if abs(hi - lo) > 5 else 0.01) + 3
+            check(f"edit {what} {lo} to {hi}", step < limit and off <= 3 + peak / 200,
+                  f"its largest step {step} of a peak of {peak} ({100 * step / peak:.2f} %); 100 ms on {off} from a note played there")
     print("all passed" if not failures else f"FAILED: {', '.join(failures)}")
     return 1 if failures else 0
 

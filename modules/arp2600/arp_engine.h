@@ -65,6 +65,7 @@ typedef struct {
     int32_t lfo_out, sh_out;                    /* Q20 */
     uint32_t lfo_inc, seed;
     arp_env_t env1, env2;
+    int32_t vol;                                /* the volume the amplifier is at, Q28: it glides to the patch's */
     int32_t accent_q16;                         /* the note's accent, 0 or the patch's */
     int32_t slide_k;                            /* Q30: a slide's glide, the patch's or ~60 ms without one */
     uint8_t sliding;                            /* the pitch is gliding by a slide (arp_play) */
