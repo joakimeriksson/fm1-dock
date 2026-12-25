@@ -1236,8 +1236,8 @@
  },
  "robotique": {
   "file": "robotique.dock",
-  "version": "1",
-  "source": "modules/robotique: Santein/emuwave d2a0874 (instruments/robotique), fm1-dock",
+  "version": "3",
+  "source": "modules/robotique: Santein/emuwave 547bd5f (instruments/robotique), fm1-dock",
   "by": "Santein",
   "songs": "",
   "title": "ROBOTIQUE",
