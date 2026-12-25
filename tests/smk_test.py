@@ -86,14 +86,16 @@ def peak(out):
 
 
 def usb_deploy(blob, t0=1500, gap=25):
-    """the deploy's frames over USB at times (ms): each DATA twice, as the computer sends again a chunk that was not
-    answered (the device takes one it has again); -> (FM1_USB_SEND entries, ms the COMMIT is in by). Sent blind, not
-    on the answers as tools/hbdeploy.py does: 15 ms a frame left no margin behind the stock marker's erase"""
+    """the deploy's frames over USB at times (ms): BEGIN and each DATA twice, as the computer sends again a frame that
+    was not answered (the device takes one it has again; a BEGIN again starts the same receive over); -> (FM1_USB_SEND
+    entries, ms the COMMIT is in by). Sent blind, not on the answers as tools/hbdeploy.py does: 15 ms a frame left no
+    margin behind the stock marker's erase. (A frame can be lost at an unlucky instant in fm1-emu: a BEGIN at 1259 ms
+    on 2d988dd's build, at 1500 ms once PROG CHG moved the code, so it goes twice too)"""
     out, t = [], t0
     for i, (cmd, payload) in enumerate(hbdeploy.deploy_frames(blob)):
         if cmd == hbdeploy.COMMIT:
             t += 400
-        for _ in range(2 if cmd == hbdeploy.DATA else 1):
+        for _ in range(2 if cmd in (hbdeploy.DATA, hbdeploy.BEGIN) else 1):
             out.append(f"{t}:{hbdeploy.frame(cmd, i, payload).hex()}")
             t += 600 if cmd == hbdeploy.BEGIN else gap
     return out, t + 3000

@@ -3,7 +3,8 @@
  * keys, pads, faders and wheels, K1..K4 as CCs (KNOBS CC), MASTER as CC 7 (MASTER CC7), and MIDI from USB, BLE and
  * the DIN jack -- is one event (in_ev_t) and goes through in_route(): the stages in a fixed order, then the sinks.
  *
- *   FILTER     MIDI CH: MIDI in on that channel only, as channel 1; LOCAL OFF: the unit's own go out only
+ *   FILTER     MIDI CH: MIDI in on that channel only, as channel 1; LOCAL OFF: the unit's own go out only;
+ *              PROG CHG OFF: MIDI in's program change (USB, BLE, the jack, any channel) is dropped
  *   MAP        CC7 VOLUME (MIDI in's CC 7: the host's level); AFTERTOUCH (pressure as one value: at_route)
  *   TRANSPOSE  the unit's own notes, where they are made (in_tr): the host's keys, the SMK-37's outer keys and
  *              pad chords beside them; not a panel synth's own keys (it plays them itself) nor the outer keys and
@@ -276,6 +277,8 @@ static void in_midi_in(const hb_module_t *m, in_ev_t *e)   /* MIDI in: FILTER, M
     uint32_t s = e->st, d1 = e->d1, d2 = e->d2, ch;
     if (e->src == IN_DIN && (st.spare[1] & OPT_THRU))
         midi_send(s, d1, d2);                   /* MIDI THRU: on to USB and BLE as it came */
+    if ((s & 0xF0u) == 0xC0u && (st.spare[1] & OPT_PC_OFF))
+        return;                                 /* PROG CHG OFF: not to the synth (#214; bank select CCs still go) */
     if (opt_ch() && s < 0xF0u) {                /* MIDI CH: that channel only, to the synth as channel 1 */
         if ((s & 15u) != opt_ch() - 1u)
             return;

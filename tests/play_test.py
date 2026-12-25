@@ -14,7 +14,7 @@ import golden  # noqa: E402
 
 SRC = golden.SRC
 P_ARP, P_RATE, P_OCT, P_GATE, P_LATCH, P_SEQ, P_STEPS, P_SRATE, P_SKEYS, P_SCALE, P_ROOT, P_TEMPO = range(12)
-N_OPTS_HOST, HX_BUILT = 11, 1                   # dock.c: the host's OPTIONS lines, then BLUETOOTH, then the stage's
+N_OPTS_HOST, HX_BUILT = 12, 1                   # dock.c: the host's OPTIONS lines, then BLUETOOTH, then the stage's
 failures = []
 
 
