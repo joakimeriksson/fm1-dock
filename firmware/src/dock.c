@@ -22,8 +22,8 @@
  *              as channel 1, and the keys send on), LOCAL (OFF: the keys only send MIDI), EQ (its page: the
  *              master EQ, eq.c), AFTERTOUCH (the keys' pressure to the module as it comes, or as one value:
  *              channel pressure, the mod wheel or CC 74; at_route), MIDI THRU (the DIN jack's messages on to
- *              USB and BLE-MIDI) and BLUETOOTH
- *              (BLE-MIDI). All off by default.
+ *              USB and BLE-MIDI), PROG CHG (OFF: program change from MIDI in, USB, BLE or the jack, does not
+ *              reach the module; ON by default) and BLUETOOTH (BLE-MIDI). The others off by default.
  *   deploys    a module sent over SysEx (tools/dock.py deploy) goes into flash of its own, never
  *              the host's: received whole and checked first, the table written last (see below).
  *   keys       the bottom two rows' force is sensed (Velo's sense.c, by way of CS-1, in the key
@@ -603,6 +603,8 @@ typedef struct {
 #define OPT_THRU 4u                             /* MIDI THRU: the DIN jack's channel messages on to USB and BLE */
 #define OPT_LOCAL_OFF 8u                        /* LOCAL OFF: the keys send MIDI only, the module gets none of them */
 #define OPT_KNOBS 16u                           /* KNOBS CC: KNOB1..4 send CCs (knobs_cc), not the module's knobs */
+#define OPT_PC_OFF 32u                          /* PROG CHG OFF: MIDI in's program change dropped (in_midi_in; a
+                                                 * record of 1.2 and before has the bit clear: ON, as it was) */
 #define OPT_CH_SHIFT 8u                         /* MIDI CH in bits 8..12: 0 ALL, else the channel 1..16 */
 #define OPT_CH_MASK (31u << OPT_CH_SHIFT)
 #define OPT_AT_SHIFT 13u                        /* AFTERTOUCH in bits 13..14: AS IS, CHANNEL, MOD WHL, FILTER (at_route) */
@@ -1857,11 +1859,11 @@ static const char *fx_state(void)               /* what OPTIONS says of it */
 }
 /* the list, then OPTIONS (past the last module): the host's, ABOUT, then BLUETOOTH (the last line, as it was) */
 #if BOARD_SMK37
-enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PEDAL };
-#define N_OPTS_HOST 12u                         /* (the SMK-37: PEDAL after TRANSPOSE) */
+enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PEDAL, O_PC };
+#define N_OPTS_HOST 13u                         /* (the SMK-37: PEDAL after TRANSPOSE) */
 #else
-enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR };
-#define N_OPTS_HOST 11u
+enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PC };
+#define N_OPTS_HOST 12u                         /* (PROG CHG last before ABOUT: the lines before it stay where they were) */
 #endif
 #if BOARD_SMK37
 #define O_PEDAL_ID O_PEDAL
@@ -1880,9 +1882,9 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
 {
     static const char *const NAME[] = {"CC7 VOLUME", "MASTER CC7", "MIDI CH", "LOCAL", "EQ", "KNOBS CC", "AFTERTOUCH", "EFFECT",
 #if BOARD_SMK37
-                                       "PADS", "TRANSPOSE", "PEDAL"};
+                                       "PADS", "TRANSPOSE", "PEDAL", "PROG CHG"};
 #else
-                                       "MIDI THRU", "TRANSPOSE"};
+                                       "MIDI THRU", "TRANSPOSE", "PROG CHG"};
 #endif
     char v[12] = "OFF";
     uint32_t lit = 0, opt = st.spare[1];
@@ -1923,6 +1925,7 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
         memcpy(v + (lit ? 2 : 3), " >", 3);
         break;
     case O_KNOBS: if ((lit = opt & OPT_KNOBS) != 0) v[0] = 'O', v[1] = 'N', v[2] = 0; break;
+    case O_PC: if (!(lit = opt & OPT_PC_OFF)) v[0] = 'O', v[1] = 'N', v[2] = 0; break;
     case O_AT: { static const char *const AT[] = {"AS IS", "CHANNEL", "MOD WHL", "FILTER"};
         const char *t = AT[lit = opt_at()];
         uint32_t i = 0;
@@ -4208,6 +4211,8 @@ static void app_main(void)
                     st.spare[1] ^= OPT_LOCAL_OFF;
                 } else if (o == O_KNOBS) {
                     st.spare[1] ^= OPT_KNOBS;
+                } else if (o == O_PC) {
+                    st.spare[1] ^= OPT_PC_OFF;
                 } else if (o == O_AT) {         /* SEL: the next; a knob: either way */
                     int32_t a = (int32_t)opt_at() + (turn ? turn : 1);
                     a = ((a % 4) + 4) % 4;

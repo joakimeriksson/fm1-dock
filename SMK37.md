@@ -86,6 +86,9 @@ its own they go in as the middle keys do (its patch's octave on them too); in on
 they follow its octave, which it tells the host (or which the host takes from the notes its keys ask for). A module's own manual applies to the rest (CS-1's pages, FM-1 SID's
 editor, ...): where it says KNOB1..4, those are K5..K8 here.
 
+OPTIONS has the FM-1's lines with **PADS** in place of MIDI THRU, and **PEDAL** and **PROG CHG** after TRANSPOSE
+(PROG CHG OFF: a program change from USB-MIDI or BLE-MIDI no longer changes the module's preset; ON by default).
+
 A module can use the pad lights as a beat indicator. The module chooses which pads to light, and a pad still
 shows its normal press color while you hold it. Changing modules clears the indicator.
 

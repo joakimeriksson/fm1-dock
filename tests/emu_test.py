@@ -41,7 +41,7 @@ def pick(name):
     return f"700:8,750:8^,900:e6:{idx},1100:8,1150:8^"
 
 
-O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_ABOUT = range(11)   # the OPTIONS lines (dock.c), past the
+O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PC, O_ABOUT = range(12)   # the OPTIONS lines (dock.c), past the
 # list's modules; then BLUETOOTH, the last
 ACC = (180, 140, 255)                   # dock.c C_ACC, as the panel shows it (RGB565)
 
@@ -637,6 +637,43 @@ def keys_cases():
           f"three families, three sounds (brightness {', '.join(f'{x:.2f}' for x in b)}, RMS {', '.join(f'{x:.0f}' for x in r)})")
 
 
+def prog_chg_cases():
+    """OPTIONS, PROG CHG (#214), in CS-1 (a program change picks one of its sounds)"""
+    # set on the sine (SEL twice for ON: OFF, then ON again), then CS-1 picked; ON (as it was) a program change into
+    # the DIN jack picks another sound; OFF the note sounds as with none sent; OFF is kept over a power-on (the
+    # settings written once quiet, CS-1 started again as the last module). A DIN note's sound, against the same
+    # with no program change, all at the same times (fm1-emu is deterministic)
+    idx, n_mods = 1 + [n for n, _, _ in slots()].index("CS-1"), 1 + len(slots())
+    def opt(n):                                 # (options() gives a turn 100 ms; past MIDI THRU its clicks take longer)
+        return ",".join([f"700:8", "750:8^", f"900:e6:{n_mods + O_PC}"] +
+                        [f"{1400 + 100 * i}:3,{1450 + 100 * i}:3^" for i in range(n)] + ["1700:8", "1750:8^"])
+    end = 1750
+    def script(n, pc):
+        return (opt(n) + f",{end + 200}:8,{end + 250}:8^,{end + 400}:e6:{idx},{end + 600}:8,{end + 650}:8^" +
+                (f",{end + 2000}:mc007" if pc else "") + f",{end + 2400}:m903c64,{end + 3100}:m803c00")
+    def sound(s, at):
+        t0 = at / 1000 - 0.2 + 0.05             # (the WAV starts ~0.2 s after boot)
+        return brightness(s, t0, t0 + 0.4), rms_left(s, t0, t0 + 0.4)
+    same = lambda a, b: abs(a[0] - b[0]) < 0.01 * max(a[0], b[0]) and abs(a[1] - b[1]) < 0.02 * max(a[1], b[1])
+    f = lambda x: f"{x[0]:.3f}/{x[1]:.0f}"
+    res = {}
+    for case, n, pc in (("prog_chg_ref", 0, 0), ("prog_chg_on", 2, 1), ("prog_chg_off", 1, 1)):
+        s, _ = run(case, script(n, pc), end + 3300)
+        res[case] = sound(s, end + 2400)
+    ref, on, off = res["prog_chg_ref"], res["prog_chg_on"], res["prog_chg_off"]
+    with tempfile.TemporaryDirectory() as wd:
+        fl, fl2 = Path(wd) / "flash.bin", Path(wd) / "flash2.bin"
+        run("prog_chg_save", opt(1), end + 2500, extra=("--flash", str(fl)))
+        fl2.write_bytes(fl.read_bytes())
+        pk = pick("CS-1")
+        s, log = run("prog_chg_kept", pk + ",2500:mc007,3000:m903c64,3700:m803c00", 4000, extra=("--flash", str(fl)))
+        s2, _ = run("prog_chg_kept_ref", pk + ",3000:m903c64,3700:m803c00", 4000, extra=("--flash", str(fl2)))
+        kept, kref = sound(s, 3000), sound(s2, 3000)
+    check("prog_chg", ref[1] > 300 and not same(on, ref) and same(off, ref) and "cs1: CS-1" in log and
+          same(kept, kref),
+          f"PROG CHG: ON a program change changes CS-1's sound (brightness/RMS {f(on)} against {f(ref)} with none); "
+          f"OFF it is dropped ({f(off)}); still OFF after a power-on ({f(kept)} against {f(kref)})")
+
 def main():
     names = [n for n, _, _ in slots()]
     print(f"slots: {', '.join(names)}")
@@ -665,7 +702,7 @@ def main():
     ver = (re.findall(r"fm1-dock (\S+) boot", log) or ["?"])[-1]
     x0, x1 = acc_span("about", 28, 44)
     _, _ = run("about_back", at + ",1500:8,1550:8^", 2000)
-    y = 44 + O_ABOUT * 15                   # (dock.c OPT_Y)
+    y = 44 + min(O_ABOUT, 10) * 15          # (dock.c OPT_Y; eleven lines, OPT_ROWS: past them the list scrolls)
     b0, b1 = acc_span("about_back", y, y + 18)
     n = len(f"fm1-dock {ver}") + (10 if "." in ver else 0)   # (a release's: " (abc1234)" after it)
     check("about", re.fullmatch(r"\d\.\d(\.\d)?|[0-9a-f]{7}\+?|unknown", ver) is not None and x0 >= 2 and
@@ -892,6 +929,8 @@ def main():
         niagara_cases()
     if "KEYS" in names:
         keys_cases()
+    if "CS-1" in names:
+        prog_chg_cases()
     if "ARTIHIVE" in names:
         # DRONE: silent until PLAY, which starts all eight drones (four FM pairs, the delay, the compressor);
         # POLY (HOME on its first page): an eight-note chord on the keys; a MIDI note latches voice 4 (60 & 7)
