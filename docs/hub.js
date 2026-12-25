@@ -396,7 +396,7 @@ function renderMeter() {
   let head, segs = [], free, total, largest = null, legend = [];
   if (!d) {
     total = b.area; free = total;
-    head = `<h3>Room for add-ons</h3><span class="figs"><b>472 KiB</b> on an FM-1 with Standard (<b>744 KiB</b> with the Empty dock) · <b>448 KiB</b> on an SMK-37</span>`;
+    head = `<h3>Room for add-ons</h3><span class="figs"><b>460 KiB</b> on an FM-1 with Standard (<b>780 KiB</b> with the Empty dock) · <b>440 KiB</b> on an SMK-37 (<b>760</b>), in pieces: an add-on needs one piece big enough</span>`;
   } else {
     total = roomOf(d); free = d.hello.free; largest = d.hello.largest;
     const sizeOf = (x) => {

@@ -160,6 +160,7 @@ static void ota_show(uint32_t step, int32_t code)
     if (step == 9u && code == OTA_EADDONS) {   /* (ota.c ota_keep_check: nothing was written) */
         draw_text_box(0, 156, 240, &FONT_S, "ADD-ONS WHERE IT GOES:", C_WHITE, 1);
         draw_text_box(0, 180, 240, &FONT_S, "REMOVE THEM FIRST", C_WHITE, 1);
+        draw_text_box(0, 204, 240, &FONT_S, "NOTHING WAS WRITTEN", C_WHITE, 1);   /* (#201) */
     }
 #endif
 }

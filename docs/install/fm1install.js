@@ -43,7 +43,7 @@ export const FIRMWARES = {
       { id: "klingklang", label: "KLINGKLANG", has: "KLINGKLANG built in: MINIMOOG, VOCODER, POLYMOOG and ROBODRUMS",
         why: "Starts in KLINGKLANG with its song MASCHINEN-ZEIT: SEL four times, GLO, PLAY. From 1.1." },
       { id: "empty", label: "Empty dock", has: "Only the sine built in",
-        why: "Only the synths you pick, from the catalog. From 0.10 the most room for add-ons (744 KiB on the FM-1); in 0.9 the same room as Standard (#107)." },
+        why: "Only the synths you pick, from the catalog. From 0.10 the most room for add-ons (780 KiB on the FM-1, 760 on the SMK-37); in 0.9 the same room as Standard (#107)." },
     ] },
   "fm1-sid": { name: "FM-1 SID", keeps: "" },
   "scintilla": { name: "Scintilla", keeps: "" },

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The DSP of the effects DRIVE, CRUSH, PHASER and TREMOLO on this computer: each effect's own source is compiled
 with tests/fx_host.c, which drives its set() and run() in blocks of 256 frames, and sine waves, chords and noise go
-through it. What is checked: nothing leaves +-32767; MIX 0 is the input bit for bit; silence stays silent (no DC, no
+through it. What is checked: DRIVE and CRUSH never leave +-32767; PHASER (not clamped since #139: the host clamps
+after MASTER) stays within 6 dB of it and rarely past it, and nothing runs away (fx_host.c: 2^20); MIX 0 is the input bit for bit; silence stays silent (no DC, no
 hiss); DRIVE's harmonics grow with DRIVE and TONE darkens it; CRUSH has no more levels than its bits and holds RATE
 frames; PHASER's spectrum moves, left and right differ, and a feedback of 100 % stays bounded and settles; TREMOLO
 swings the level. It says nothing about how it sounds, or about the time it takes (tests/emu_test.py and fm1-live do).
@@ -30,7 +31,8 @@ def st(x,y=None): y=x if y is None else y; return np.stack([x,y],1).astype(np.in
 def run(name,x,*p):
     x.tofile('in.raw'); r=subprocess.run(['./h_'+name,'in.raw','out.raw',*map(str,p)],capture_output=True,text=True)
     if r.returncode: return None,r.stderr.strip()
-    return np.fromfile('out.raw',dtype=np.int16).reshape(-1,2).astype(float),''
+    return np.fromfile('out.raw',dtype=np.int32).reshape(-1,2).astype(float),''
+def over(y): return float(np.mean(abs(y)>32767))   # the share of samples the host's clamp (after MASTER) would cut
 def rms(x): return float(np.sqrt(np.mean(x.astype(float)**2)))
 def thd(y,f=440):
     y=y[FS//2:,0]; w=np.hanning(len(y)); S=np.abs(np.fft.rfft(y*w)); fr=np.fft.rfftfreq(len(y),1/FS)
@@ -66,7 +68,7 @@ y,e=run('crush',st(sine(30,200)),8,1,100); chk(abs(y).max()==0,'a signal under h
 print("PHASER")
 y,e=run('phaser',mid,25,70,40,0); chk(np.array_equal(y,mid.astype(float)),'mix 0 = the clean sound, bit for bit')
 for fbk in (0,40,100):
-    y,e=run('phaser',st(rng.normal(0,8000,FS*10).clip(-32000,32000)),25,100,fbk,50); chk(y is not None and abs(y).max()<=32767 and rms(y)<20000,f'noise 10 s, feedback {fbk}: peak {abs(y).max():.0f} rms {rms(y):.0f}')
+    y,e=run('phaser',st(rng.normal(0,8000,FS*10).clip(-32000,32000)),25,100,fbk,50); chk(y is not None and abs(y).max()<=2*32767 and over(y)<1e-3 and rms(y)<20000,f'noise 10 s, feedback {fbk}: peak {abs(y).max():.0f} (under 2 x 32767), {100*over(y):.3f} % past 32767 (the host clamps), rms {rms(y):.0f}' if y is not None else f'noise 10 s, feedback {fbk}: {e}')
 n10=st(rng.normal(0,6000,FS*8).clip(-32000,32000)); y,e=run('phaser',n10,50,100,60,50)
 chk(0.4<rms(y)/rms(n10)<1.6,f'level kept: rms in {rms(n10):.0f} out {rms(y):.0f}')
 # notches move: spectrum of 0.25 s windows over 4 s, std over time per bin
