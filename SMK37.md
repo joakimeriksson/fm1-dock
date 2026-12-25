@@ -90,7 +90,9 @@ OPTIONS has the FM-1's lines with **PADS** in place of MIDI THRU, and **PEDAL** 
 (PROG CHG OFF: a program change from USB-MIDI or BLE-MIDI no longer changes the module's preset; ON by default).
 
 A module can use the pad lights as a beat indicator. The module chooses which pads to light, and a pad still
-shows its normal press color while you hold it. Changing modules clears the indicator.
+shows its normal press color while you hold it. Changing modules clears the indicator. A module can also give
+any pad any color (`HB_PAD_RGB` in `firmware/dock/hb_module.h`, found with `hb_pad_rgb()`): a pad with its own
+color shows a press in that hue, brighter with the velocity.
 
 **Scintilla** uses the SMK's own buttons: **FADER BANK** picks what the four faders do: PLAY (cutoff, resonance,
 release, attack), FILTER ENV and AMP ENV (A, D, S, R), MIX (OSC 1, OSC 2, noise, envelope amount); its LED is lit off
