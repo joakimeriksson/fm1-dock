@@ -77,7 +77,10 @@ its own package; the installers refuse an FM-1 package on an SMK-37, and the oth
 Back to any other firmware, or the official one, with the [FM-1 Firmware Hub](https://fm1.designburgapps.com) in
 Chrome or Edge: fm1-dock answers the hub's updater like every firmware there, but it refuses any install over its
 add-ons (the Hub says *bad request f2000000*, M-Upgrade *Firmware request out of bounds*, the FM-1 *ADD-ONS WHERE IT
-GOES*; nothing is written). Remove them first: step 4 on [the page](https://joakimeriksson.github.io/fm1-dock/#leave)
+GOES*; nothing is written). The FM-1 asks the updater for a block outside the package to say so, which the Hub's
+page and M-Upgrade report as a bad request. For M-VAVE's firmware, or any whose end fm1-dock cannot read, that is
+every add-on in the room below the add-on area: such a package may write all of it (installing a dock package with
+more built-ins first does not move them). Remove them first: step 4 on [the page](https://joakimeriksson.github.io/fm1-dock/#leave)
 takes them all out, and [its list of what to try](https://joakimeriksson.github.io/fm1-dock/#help) helps when the page
 cannot reach the unit. Installing firmware is at your own risk.
 
@@ -279,9 +282,15 @@ RAM needs it. The originals are linked; their manuals apply.
 | **XCHORD** | XRCST | not a synth: chords and a sequencer over MIDI | 40 KiB | A chord and scale MIDI controller: the keys light the scale and each plays a chord (complexity, inversion, octave and sus per key) or a single note over USB-MIDI, and BLE-MIDI with the BLUETOOTH add-on; a 16-step sequencer on its own tempo or MIDI clock, strum, CC knob banks, 16 presets and a small preview sound (EPIANO, DUBSTAB, PAD). Leave LOCAL ON. [Its manual](https://xrcstrecords.github.io/fm1-xchord/), [its source](https://github.com/xrcstrecords/fm1-xchord), its core unchanged. |
 | **KR-1** | Claudio Matsuoka | 12 drum sounds | 50 KiB | The Korg KR-55 rhythm machine reconstructed on libkrypton: twelve analog drum voices, 16 groups with A/B/C variations (48 rhythms), intro/fill-in, swing, a six-group volume/pan mixer and MIDI clock sync. [Its source](https://github.com/cmatsuoka/fm1-dock-module-kr-1). |
 
-The added modules share the add-on room: on an FM-1 472 KiB in all with Standard and 744 KiB with the Empty dock (296 KiB
-in the add-on area, the rest the room the package's built-in synths leave below it), on an SMK-37 448 KiB in two areas. The page's meter shows
-what fits before you add one. An update keeps that room: a package whose built-ins would need the room of an added
+The added modules share the add-on room: the add-on area, 296 KiB on an FM-1, plus the room the package's built-in
+synths leave below it. On an FM-1 that is 460 KiB in all with Standard (296 + 164), 424 with Analog (296 + 128), 460
+with Digital, 668 with KLINGKLANG and 780 with the Empty dock (296 + 484); on an SMK-37 Pro, whose add-on area is two
+(288 and 128 KiB), 440 with Standard (+ 24), 604 with Digital, 648 with KLINGKLANG and 760 with the Empty dock (+ 344).
+So the free room is in pieces (two on an FM-1: the add-on area and the room below it), and a module goes into one piece
+whole: the total can be enough while no piece is. BARK-EP needs 260 KiB in one piece: with Standard, Analog or Digital
+only the add-on area is that big, so add it first, while that area is nearly empty (at most 36 KiB of others in it),
+or use the Empty dock, where the room below holds it too. The page's meter shows the free room and its largest piece,
+and what fits before you add one. An update keeps that room: a package whose built-ins would need the room of an added
 synth is refused (the page and the FM-1 name the ones to remove first). FM-1 SID, MONK-1, DUB-1, GATOR, ORRERY and Niagara Drift are large: with one of them added, only
 smaller ones fit beside it. The new modules of 0.8 have been played on an FM-1, both cores running: at their worst ARTIHIVE took 64 % of a block, PROPHET 53 %, Niagara Drift 33 %, Scintilla 46 % (its second core 35 %), with no overruns. Niagara Drift (156 KiB) leaves too little room in one piece for B3 ORGAN beside it and PROPHET: the free room can be split, and the page's meter shows the largest piece.
 

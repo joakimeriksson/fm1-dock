@@ -6,7 +6,7 @@ Where fm1-dock is going, in the order it is planned. What is done is in the
 ## Now: 1.0 (released 2026-11-25)
 
 Every synth is an add-on: 30 in the catalog and eight effects, with up to 744 KiB for add-ons on an FM-1 (the
-Empty dock). Presets in a file, `.syx` for FM6 and PROPHET, data packs, the SMK-37's own keys and pads, MIDI clock
+Empty dock; 780 KiB in 1.2). Presets in a file, `.syx` for FM6 and PROPHET, data packs, the SMK-37's own keys and pads, MIDI clock
 and transport, and the newer FM-1s' display. Played on a real FM-1 and SMK-37. The plans of 0.8 and 0.9 (the open
 dock, the packs, the room) are done; the [releases](https://github.com/joakimeriksson/fm1-dock/releases) say what
 each version brought.

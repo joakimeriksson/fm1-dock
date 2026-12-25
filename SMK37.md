@@ -97,8 +97,11 @@ when one), or opens the LAYERS page of a single one. **<** and **>** step throug
 ## Added modules
 
 The same `.dock` files as on the FM-1. The SMK-37's flash has room for added modules in two areas around its
-protected calibration: 288 KiB (from `0x70000`) and 128 KiB (from `0xC2000`). A module needs one of them whole: FM-1
-SID (268 KiB) and AMB-1 (76 KiB) fit together; FoMni (139 KiB) fits in the first area, not beside FM-1 SID.
+protected calibration: 288 KiB (from `0x70000`) and 128 KiB (from `0xC2000`), plus the room the package's built-in
+synths leave below `0x70000`: on a Pro 440 KiB in all with the normal package (24 KiB below), 604 with `-digital`, 648
+with `-klingklang` and 760 with `-empty` (344 KiB below). A module needs one of these pieces whole: FM-1 SID (268 KiB)
+and AMB-1 (76 KiB) fit together; FoMni (139 KiB) fits in the first area, not beside FM-1 SID. The page's meter shows the
+largest free piece.
 
 ## BLE-MIDI
 
