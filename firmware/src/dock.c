@@ -2675,6 +2675,21 @@ static void rx_draw(const char *what, uint16_t col)
     cv_blit(0, 80);
 }
 
+/* BLUETOOTH, BIG SCREEN, a stage: started at boot and running from their own flash (their ISRs, lcd.c, the input
+ * path), not stopped as a module is for a deploy. Before that flash is erased nothing of theirs may run again: an
+ * erase under the radio's code ended in a reset, with the old copy dropped and the new one not yet written */
+#define BOOT_KINDS (HB_F_BLE | HB_F_MIRROR | HB_F_STAGE)
+static uint32_t boot_stopped;                   /* one of them stopped by a commit: the unit restarts, whatever came of it */
+static void boot_addon_stop(uint32_t flags)
+{
+    if (flags & HB_F_BLE)
+        ble_stop();
+    if (flags & HB_F_MIRROR)
+        lcd_mi = mi = 0;
+    if (flags & HB_F_STAGE)
+        in_stage_off();                         /* (what it plays ends) */
+}
+
 /* the received file into flash; *key: its name's */
 static uint32_t d_commit(uint32_t *key)
 {
@@ -2747,6 +2762,12 @@ static uint32_t d_commit(uint32_t *key)
         dt_load();
         if (!at)
             return D_NO_SPACE;
+        a = ((const hb_file_t *)dt.s[old].at)->flags;
+        if (a & BOOT_KINDS) {                   /* (the new copy may go where the old one runs from) */
+            boot_addon_stop(a);
+            boot_stopped = 1;
+            hb_log("deploy: the old copy stopped first");
+        }
         if ((rc = dt_write(e, n)) != D_OK)
             return rc;
         hb_log("deploy: the old copy dropped first");
@@ -3171,8 +3192,10 @@ static uint32_t deploy_frame(void)
                 back = rx.prev_key;             /* BLUETOOTH, BIG SCREEN, a stage: set up and started at boot (their RAM) */
                 restart_on = 1;
             }
-            if (st_ == D_OK && restart_on) {    /* written where code ran: started after a restart, not now (ran_map) */
-                hb_log("deploy: code ran from that flash: restarting");
+            if ((st_ == D_OK && restart_on) || boot_stopped) {   /* written where code ran: started after a restart, not
+                                                                 * now (ran_map); or a boot add-on stopped for it */
+                hb_log(st_ == D_OK ? "deploy: code ran from that flash: restarting" : "deploy: failed, restarting");
+                boot_stopped = 0;
                 st.sel_key = back;              /* (an effect: the module before it) */
                 store_flush();
                 rx_draw("RESTARTING", C_WHITE);
@@ -3229,13 +3252,8 @@ static uint32_t deploy_frame(void)
             uint32_t m, keep = mods[cur].key;
             for (i = m = 0; i < dt.n; i++)
                 if (i != k) e[m++] = dt.s[i];
-            int ble = (((const hb_file_t *)dt.s[k].at)->flags & (HB_F_BLE | HB_F_MIRROR | HB_F_STAGE)) != 0;
-            if (((const hb_file_t *)dt.s[k].at)->flags & HB_F_BLE)
-                ble_stop();                     /* (BLUETOOTH: nothing of it runs from that flash again) */
-            if (((const hb_file_t *)dt.s[k].at)->flags & HB_F_MIRROR)
-                lcd_mi = mi = 0;                /* (BIG SCREEN: the same) */
-            if (((const hb_file_t *)dt.s[k].at)->flags & HB_F_STAGE)
-                in_stage_off();                 /* (a stage: what it plays ends; none of its code runs again) */
+            int ble = (((const hb_file_t *)dt.s[k].at)->flags & BOOT_KINDS) != 0;
+            boot_addon_stop(((const hb_file_t *)dt.s[k].at)->flags);   /* (nothing of it runs from that flash again) */
             stop_module();
             r[0] = (uint8_t)dt_write(e, m);
             hb_log("deploy: deleted");
