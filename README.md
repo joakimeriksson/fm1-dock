@@ -75,7 +75,11 @@ python3 tools/fm1_install.py fm1-dock-1.0.0.fwsc   # asks before it writes, rest
 its own package; the installers refuse an FM-1 package on an SMK-37, and the other way round.
 
 Back to any other firmware, or the official one, with the [FM-1 Firmware Hub](https://fm1.designburgapps.com) in
-Chrome or Edge: fm1-dock answers the hub's updater like every firmware there. Installing firmware is at your own risk.
+Chrome or Edge: fm1-dock answers the hub's updater like every firmware there, but it refuses any install over its
+add-ons (the Hub says *bad request f2000000*, M-Upgrade *Firmware request out of bounds*, the FM-1 *ADD-ONS WHERE IT
+GOES*; nothing is written). Remove them first: step 4 on [the page](https://joakimeriksson.github.io/fm1-dock/#leave)
+takes them all out, and [its list of what to try](https://joakimeriksson.github.io/fm1-dock/#help) helps when the page
+cannot reach the unit. Installing firmware is at your own risk.
 
 ## New in 1.1.2
 
@@ -346,7 +350,7 @@ power-off instead of crashing again.
 | | |
 | --- | --- |
 | **OCT+ at power-on** | safe start: the sine only, and the radio not started |
-| **OCT− at power-on** | the USB rescue: no sound, only the updater, for any install |
+| **OCT− at power-on** | the USB rescue: no sound, only the updater, for any install that does not reach an add-on (fm1-dock refuses those there too, and cannot remove add-ons there: start normally, or with OCT+, to remove them) |
 
 Hold the keys from before you switch on until the screen shows something. A module that crashes twice in a row is
 skipped at boot until you pick it again. One that renders slower than real time is stopped and the sine plays, so

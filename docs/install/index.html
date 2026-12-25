@@ -34,7 +34,9 @@
   <p class="sub">Over USB, from this page, in Chrome or Edge. Each is its latest release, checked against GitHub's
     SHA-256 of it and its own checksums before anything is sent. Each is a whole firmware: installing one replaces the
     one on the FM-1. Back to any other, or to the official one, with the
-    <a href="https://thefirmwarehub.com">FM-1 Firmware Hub</a>.</p>
+    <a href="https://thefirmwarehub.com">FM-1 Firmware Hub</a>. fm1-dock never installs over an add-on, not even another
+    firmware: remove them first (the Install box here offers to, step 4 on <a href="../#leave">fm1-dock's page</a> takes them
+    all out). Stuck? <a href="../#help">What to try</a>.</p>
 </section>
 
 <section>
@@ -66,9 +68,16 @@
   <div data-fm1-install="scintilla"></div>
 </section>
 
+<section>
+  <h2>Stuck?</h2>
+  <p>FM-1 not found, the install refused, or a unit that will not answer: <a href="../#help">what to try</a>, in order (the
+    cable, the browser, MIDI permission, OCT+ for the safe start, OCT− for the USB rescue). To go back to M-VAVE's firmware,
+    take fm1-dock's add-ons out first: <a href="../#leave">step 4 on fm1-dock's page</a>.</p>
+</section>
+
 <footer>
   <p class="dim">GPL-3.0-only. Not affiliated with M-VAVE. Installing firmware is at your own risk; the USB rescue
-    (OCT− held at power-on) and the Firmware Hub take the FM-1 back. The update over WebMIDI is Felucca's
+    (OCT− held at power-on) and the Firmware Hub take the FM-1 back, once fm1-dock's add-ons are out of the way. The update over WebMIDI is Felucca's
     (Leo Kuroshita, Hügelton Instruments).</p>
 </footer>
 </main>

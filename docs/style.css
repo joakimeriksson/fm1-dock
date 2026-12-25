@@ -172,10 +172,11 @@ main section { max-width: 1180px; margin: 0 auto; padding: 72px 24px 24px; }
 .device { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 20px 24px; box-shadow: var(--shadow);
   position: relative; }
 @media (min-width: 901px) {
-  .steps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr); grid-template-areas: "c i" "a i";
-    grid-template-rows: auto 1fr; }
+  .steps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr); grid-template-areas: "c i" "a i" "l i";
+    grid-template-rows: auto auto 1fr; }
   .step:nth-child(1) { grid-area: c; padding-right: 32px; }
   .step:nth-child(3) { grid-area: a; padding-right: 32px; }
+  .step:nth-child(4) { grid-area: l; padding-right: 32px; }
   .step:nth-child(2) { grid-area: i; border-top: 0; padding: 8px 0 16px 32px; border-left: 1px solid var(--line); }
   .device .fm1-packs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .device .fm1-pack:last-of-type:nth-of-type(odd), .device .fm1-pack-more { grid-column: 1 / -1; }
@@ -191,6 +192,10 @@ main section { max-width: 1180px; margin: 0 auto; padding: 72px 24px 24px; }
 .step .fm1-install { margin-top: 4px; }
 .step .fm1-install button { width: 100%; }
 .dev-info { margin-top: 12px; font-size: 0.9rem; }
+.leave-act { display: grid; gap: 8px; margin: 0 0 4px; font-size: 0.9rem; }
+.leave-act:empty { display: none; }
+.fm1-install .fm1-fix:not([hidden]) { display: block; margin-top: 10px; }
+@media (min-width: 1100px) { .help-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .dev-info:empty { display: none; }
 .dev-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 .dev-table th { text-align: left; font-weight: 400; color: var(--muted); padding: 5px 10px 5px 0; vertical-align: top; width: 34%; }

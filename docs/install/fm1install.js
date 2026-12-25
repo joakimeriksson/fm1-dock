@@ -216,31 +216,85 @@ export function packageEnd(image) {
   return Math.min(top, ((0x4000 + blk + u32(c, 8) + 0xFFF) & ~0xFFF) >>> 0);
 }
 
+// the top of the image's room on each board (ota.c OTA_APP_HI): an update with M-VAVE's loader, or one whose end the
+// running fm1-dock cannot tell, is taken to write all of it, so fm1-dock refuses it over any add-on below
+export const ROOM_TOP = { fm1: 0x93000, smk37: 0x70000 };
+export const boardOfModel = (model) => (SMK_FAMILY.test(String(model || "").replace(/^ota-/i, "")) ? "smk37" : "fm1");
+const flashOf = (m) => m.at - 0x02000000 + 0x4000;        // (XIP -> flash, as ota.c ota_addons_below)
+// LIST's added modules (dock.js modules()) that an image ending at end (a flash offset) would write over
+export const addonsBelow = (mods, end) => mods.filter((m) => isAdded(m) && m.at && flashOf(m) >= 0x4000 && flashOf(m) < end);
+
 // the add-ons of the fm1-dock on midi that pkg's image would reach (their names); [] for none, or no fm1-dock answering,
 // or one with none in an image's room (0.9 and before). (A port that will not open: none; the FM-1 refuses such a
-// package itself too, ota.c ota_keep_check)
-export async function addonsInTheWay(midi, pkg) {
+// package itself too, ota.c ota_keep_check.) end: the image's end, if not pkg's own (ROOM_TOP: any other firmware)
+export async function addonsInTheWay(midi, pkg, end = null) {
   let found = null;
   try { found = await findDock(midi); } catch (_) { return []; }
   if (!found) return [];
-  const end = packageEnd(pkg.image);
   try {
-    return (await found.dock.modules()).filter((m) => isAdded(m) && m.at)
-      .filter((m) => { const off = m.at - 0x02000000 + 0x4000; return off >= 0x4000 && off < end; }).map((m) => m.name);
+    return addonsBelow(await found.dock.modules(), end || packageEnd(pkg.image)).map((m) => m.name);
   } finally { found.dock.close(); }
+}
+
+// add-ons out of the fm1-dock on midi, by name (the caller has asked first): DELETE each, as removeModule does, the data
+// packs last. One whose removal restarts the unit (BLUETOOTH, BIG SCREEN, PLAY) is waited for. The presets in the banks
+// stay. progress(done, of, name). -> the names still on the unit afterwards ([]: all gone)
+export async function removeAddons(midi, names, progress = () => {}) {
+  let found = await findDock(midi);
+  if (!found) throw fail("nodock", "");
+  const again = async () => {                  // (after a restart: its USB may go away for a moment)
+    for (let t = 0; t < 8 && !found; t++) { await sleep(1500); found = await findDock(midi); }
+    if (!found) throw fail("nodock", "");
+  };
+  try {
+    const todo = (await found.dock.modules()).filter((m) => isAdded(m) && names.includes(m.name))
+      .sort((a, b) => (a.kind === "pack") - (b.kind === "pack"));
+    for (let i = 0; i < todo.length; i++) {
+      const m = todo[i];
+      progress(i, todo.length, m.name);
+      if (!found) await again();
+      const st = await found.dock.command(CMD.DELETE, m.name);
+      if (st !== "done" && st !== "not found") throw fail("remove", `${m.name}: ${st}.`);
+      if (m.kind === "bluetooth" || m.kind === "big screen" || m.kind === "play") {   // (D_DELETE: the unit restarts without it)
+        found.dock.close();
+        found = null;
+        await sleep(3500);
+      }
+    }
+    progress(todo.length, todo.length, "");
+    if (!found) await again();
+    return (await found.dock.modules()).filter((m) => isAdded(m) && names.includes(m.name)).map((m) => m.name);
+  } finally { if (found) found.dock.close(); }
 }
 
 // the whole update on the FM-1 found on midi: a running firmware is updated (ask(text) confirms it first), an
 // FM-1 left in update mode by an install that was cut off is finished. step(kind, value) as fm1ota.js's.
+// Add-ons in the way: an error "addons" with names (what to remove; the page offers to) and board; "addonsnodock" when
+// the FM-1 refused it but fm1-dock did not answer the page (the USB rescue), so nothing can be listed or removed here.
 export async function installOn(midi, pkg, name, ask, step) {
   const up = new Updater(midi);
   const dev = await up.find((id) => !IS_OTA(id));
   if (dev) {
     dev.link.close();
+    const board = boardOfModel(dev.id.model);
     const inWay = await addonsInTheWay(midi, pkg);
-    if (inWay.length) throw fail("addons", `${inWay.join(", ")}.`);
+    if (inWay.length) throw inTheWay(inWay, board);
     if (!await ask(`Install ${name} on the FM-1? It runs ${dev.id.text} now.`)) return null;
-    return up.install(pkg.image, pkg.product, step);
+    try {
+      return await up.install(pkg.image, pkg.product, step);
+    } catch (e) {
+      if (e.code !== "addons") throw e;
+      // the FM-1 refused it itself (its own check: one whose end it cannot tell takes all of the image's room): what to
+      // remove is then every add-on there, if fm1-dock answers; it does not in the USB rescue (OCT− at power-on)
+      await sleep(1500);
+      let found = null;
+      try { found = await findDock(midi); } catch (_) { /* (none) */ }
+      if (!found) throw fail("addonsnodock", "");
+      let all;
+      try { all = addonsBelow(await found.dock.modules(), ROOM_TOP[board]).map((m) => m.name); } finally { found.dock.close(); }
+      if (all.length) throw inTheWay(all, board);
+      throw fail("addonshidden", "");            // (its table has one in the way that it does not list: a damaged one)
+    }
   }
   const ota = await up.find(IS_OTA);
   if (!ota) throw up.missing("FM-1 not found");
@@ -252,10 +306,18 @@ export async function installOn(midi, pkg, name, ask, step) {
   return pkg.product;
 }
 
+function inTheWay(names, board) {
+  const e = fail("addons", `${names.join(", ")}.`);
+  return Object.assign(e, { names, board });
+}
+
 // the FM-1 on midi that runs fm1-dock (it answers HELLO): { dock, hello } or null; its ports paired as ports.js does
-// (Windows may name its input and output apart), MIDI ports of other names left alone
-export async function findDock(midi) {
-  for (const p of pairPorts(midi.inputs, midi.outputs).filter(looksOurs).slice(0, 6)) {   // (paired names first)
+// (Windows may name its input and output apart), MIDI ports of other names left alone; prefer: the { input, output }
+// that answered the updater's handshake, asked first whatever its name (a name of no FM-1's, as macOS may keep)
+export async function findDock(midi, prefer = null) {
+  const pairs = pairPorts(midi.inputs, midi.outputs).filter(looksOurs).slice(0, 6);   // (paired names first)
+  if (prefer && !pairs.some((p) => p.input === prefer.input && p.output === prefer.output)) pairs.unshift(prefer);
+  for (const p of pairs) {
     const dock = new Dock(p.input, p.output);
     try { return { dock, hello: await dock.hello() }; } catch (_) { dock.close(); }
   }
@@ -447,7 +509,7 @@ export async function inspectDevice(midi, opts = {}) {
     ota: !!dev && IS_OTA(dev.id), dock: null };
   if (out.ota) return out;
   if (!dev && up.busy.size) throw up.missing("FM-1 not found");   // (its port is another program's: HELLO would not get through)
-  const found = await findDock(midi);
+  const found = await findDock(midi, dev ? { input: dev.link.input, output: dev.link.output } : null);
   if (!found) return out;
   const { dock, hello } = found;
   try {
@@ -565,11 +627,12 @@ export async function importFile(midi, name, bytes, ask, progress = () => {}, wa
   } finally { dock.close(); }
 }
 
+const HELP = "fm1-dock's page has a list of what to try, joakimeriksson.github.io/fm1-dock/#help";
 const SAY = {
   import: "Not imported: ",
   nomidi: "This browser has no Web MIDI, so it cannot reach the FM-1: open the page in Chrome or Edge on a computer, or Chrome on Android (not on an iPhone or iPad: no browser there has it).",
   denied: "MIDI (SysEx) was not allowed. Allow MIDI in the site settings (the icon at the left of the address bar), reload the page and press again.",
-  notfound: "FM-1 not found. Plug it in with a USB data cable (a charge-only cable powers it but carries no data), switch it on, close other programs and tabs that use MIDI, and press again.",
+  notfound: "FM-1 not found. Plug it in with a USB data cable (a charge-only cable powers it but carries no data), switch it on, close other programs and tabs that use MIDI, and press again. Still nothing: " + HELP + ".",
   inuse: "The FM-1 is there, but another program or browser tab is using its MIDI port, and Windows lets only one at a time have it. Close the Firmware Hub's tab, a DAW, M-VAVE's app or any other MIDI program, then press again. Ports that would not open: ",
   model: "The connected device is not the one this package is for: nothing was written.",
   nosmk: "There is no SMK-37 package of this firmware on this site: it runs on the FM-1 only.",
@@ -582,14 +645,17 @@ const SAY = {
   badpkg: "The package on this page failed its check, nothing was written. Reload the page. ",
   badreq: "The FM-1 asked for something outside the package; nothing more was sent. ",
   addonsota: "The FM-1 is in update mode, and synths you added sit where this package goes: nothing was written. Finish the install with the package you started it with (it keeps them), then remove those synths before you install this one.",
-  addons: "This package's synths need the room where some of your added synths are: nothing was written. Remove them first (Remove in the meter below; add them again afterwards if they fit), or pick a package with fewer built-in synths. ",
+  addons: "Some of your add-ons sit where this firmware goes, and fm1-dock never installs over an add-on: nothing was written. Remove them first, then install again. In the way: ",
+  addonsnodock: "fm1-dock refused it: add-ons sit where it goes, and nothing was written. The page cannot remove them now, because fm1-dock did not answer it (in the USB rescue, OCT− held at power-on, it never does). Switch the FM-1 off, then on without holding a key (or with OCT+ held: the safe start, the sine only), and press Install again: the page then offers to remove them.",
+  addonshidden: "fm1-dock refused it for an add-on where it goes, but lists none there: nothing was written. Switch the FM-1 off and on, press Connect, remove what the meter shows (a damaged add-on shows as SLOT ?) and install again. Still refused: open an issue on fm1-dock's GitHub with what the page says.",
+  remove: "An add-on could not be removed, so nothing was installed: ",
   nofx: "This fm1-dock cannot take effects yet: they come with fm1-dock 0.10. Install the latest fm1-dock first.",
   nobanks: "This fm1-dock cannot back up presets yet: that comes with fm1-dock 0.10. Install the latest fm1-dock first.",
   nopresets: "No saved presets found on the device.",
   badhbk: "That file could not be used: ",
   nosynth: "None of the file's synths are on the device. Add the synth first, then restore: ",
   bank: "The presets could not be written: ",
-  nodock: "No FM-1 running fm1-dock found. Install fm1-dock first (above), plug the FM-1 in with a USB data cable, close other apps that use MIDI, and press again.",
+  nodock: "No FM-1 running fm1-dock found. Install fm1-dock first (above), plug the FM-1 in with a USB data cable, close other apps that use MIDI, and press again. If it runs fm1-dock and still does not answer, switch it on with OCT+ held (the safe start) and press again.",
   notadded: "fm1-dock has no added module of that name: ",
   half: "Not added: ",
   abi: "This fm1-dock is too old or too new for the module: install the latest fm1-dock first. ",
@@ -602,17 +668,29 @@ const SAY = {
   write: "Writing: do not unplug the FM-1", reboot: "Restarting",
 };
 
-const DETAIL = ["badpkg", "badreq", "abi", "space", "half", "select", "refused", "hvsc", "notadded", "addons", "badhbk", "nosynth", "bank", "import"];
+const DETAIL = ["badpkg", "badreq", "abi", "space", "half", "select", "refused", "hvsc", "notadded", "addons", "badhbk", "nosynth", "bank", "import", "remove"];
 // an error of the functions above in words for the page
 export function explain(e) {
   if (!SAY[e.code]) return `Error: ${e.message}`;
-  return SAY[e.code] + (e.code === "mismatch" || e.code === "inuse" ? e.detail || "" : DETAIL.includes(e.code) ? e.message : "");
+  return SAY[e.code] + (e.code === "mismatch" || e.code === "inuse" || e.code === "notfound" ? e.detail || "" : DETAIL.includes(e.code) ? e.message : "");
 }
 
 const confirmAsk = async (q) => confirm(q);
+const yes = async () => true;
+const names = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a.at(-1)}` : a[0] || "");
+
+// the MIDI ports this browser sees, in words for "not found": none at all is the cable, the USB port or the operating
+// system; some, none of them the FM-1's, another program holding it or a firmware that does not answer
+export function portsSeen(midi) {
+  const seen = new Set();
+  for (const ports of [midi.inputs, midi.outputs]) ports.forEach((p) => { if (p.state !== "disconnected") seen.add(p.name || "?"); });
+  return seen.size ? ` This browser sees these MIDI ports, and none answered as an FM-1: ${[...seen].join(", ")}.`
+    : " This browser sees no MIDI port at all: try another cable and USB port (no hub), and reload the page after plugging it in.";
+}
 
 // a button, a progress bar and a status line in el, for the firmware id (FIRMWARES); opts.buttonClass, opts.ask,
-// opts.onDone(product)
+// opts.onDone(product), opts.onChange() (add-ons were removed, whatever came after). When add-ons stand in the way, a
+// second button removes them (after one question) and installs.
 export function installButton(el, id, opts = {}) {
   const fw = FIRMWARES[id];
   if (!fw) throw new Error(`fm1install: no firmware ${id}`);
@@ -629,9 +707,12 @@ export function installButton(el, id, opts = {}) {
   note.textContent = "Over USB, in Chrome or Edge. Do not unplug the device while it writes. " +
     (fw.keeps ? fw.keeps + " " : "") + "Installing firmware is at your own risk; OCT− held at power-on is the USB rescue.";
   const picker = Object.assign(document.createElement("fieldset"), { className: "fm1-packs", hidden: true });
-  el.append(picker, btn, bar, status, note);
+  const fix = Object.assign(document.createElement("button"), { type: "button", hidden: true,
+    className: `fm1-fix${/\bbtn\b/.test(opts.buttonClass || "") ? " btn danger" : ""}` });
+  el.append(picker, btn, bar, status, fix, note);
   const say = (text) => { status.textContent = text; };
   let entry = null, pkg = null, writing = false;   // (pkg: the last package loaded, by its file)
+  let inWay = null;                                // the add-ons the last try found in the way (fix removes them)
   let packId = "";                                 // the package picked ("" the standard one)
   const KEY = `fm1-pack:${id}`;
   const packOf = (pid) => (fw.packs || []).find((p) => p.id === pid);
@@ -663,7 +744,7 @@ export function installButton(el, id, opts = {}) {
       r.addEventListener("change", () => {
         packId = p.id;
         try { localStorage.setItem(KEY, packId); } catch (_) { /* fine */ }
-        say(""); setBtn();
+        say(""); setBtn(); inWay = null; fix.hidden = true;
       });
       const txt = document.createElement("span");
       const h = Object.assign(document.createElement("b"), { textContent: p.label });
@@ -677,7 +758,7 @@ export function installButton(el, id, opts = {}) {
     const more = Object.assign(document.createElement("p"), { className: "fm1-pack-more", textContent:
       "Every package is the same fm1-dock; only the synths built into it differ; from 0.10 the fewer it has, the more room " +
       "for added ones. Switch any time: the synths you added, your settings and presets stay. From 0.10 a package with " +
-      "more built-in synths may need the room of some you added: the install then names them to remove first." });
+      "more built-in synths may need the room of some you added: the install then names them and offers to remove them first." });
     picker.append(more);
     picker.hidden = false;
   };
@@ -694,9 +775,11 @@ export function installButton(el, id, opts = {}) {
   }).catch((e) => say(`Could not load the list of packages (${e.message}).`));
 
   addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault(); e.returnValue = ""; } });
-  btn.addEventListener("click", async () => {
+  // the install; removeFirst: the add-ons in the way, asked about first and removed before it
+  const run = async (removeFirst) => {
     if (writing || !entry) return;
-    writing = true; btn.disabled = true; el.dataset.busy = "1";
+    writing = true; btn.disabled = true; fix.disabled = true; el.dataset.busy = "1";
+    let removed = false;
     try {
       let midi;
       try { midi = await navigator.requestMIDIAccess({ sysex: true }); } catch (_) { throw fail("denied", ""); }
@@ -706,9 +789,30 @@ export function installButton(el, id, opts = {}) {
       try { want = await entryFor(midi, pick); }      // (the FM-1's package, or the SMK-37 model's)
       catch (e) {
         if (e.code === "nosmk" && packId) throw new Error(`The ${packOf(packId).label} is for the FM-1 only; pick another package for the SMK-37 (and add its synths from the catalog).`);
+        if (e.code === "notfound") e.detail = portsSeen(midi);
         throw e;
       }
       if (!pkg || pkg.file !== want.file) pkg = { ...await loadPackage(want), file: want.file };
+      let ask = opts.ask || confirmAsk;
+      if (removeFirst) {                              // (after the package passed its checks: nothing removed for nothing)
+        const n = removeFirst.length, them = n > 1 ? "them" : "it";
+        const q = fw.keeps
+          ? `Remove ${names(removeFirst)} from the fm1-dock on the FM-1, then install ${label()}? ${n > 1 ? "Their" : "Its"} presets stay on the unit; add ${them} again from the catalog afterwards if ${n > 1 ? "they fit" : "it fits"}.`
+          : `${fw.name} replaces fm1-dock and its add-ons. Remove ${names(removeFirst)} from the fm1-dock on the FM-1, then install ${label()}? Back up your presets on fm1-dock's page first if you want to keep them.`;
+        if (!await ask(q)) { say("Cancelled: nothing was removed or written."); return; }
+        fix.hidden = true;
+        bar.hidden = false; bar.value = 0;
+        removed = true;                               // (set first: a removal that fails part-way still refreshes the page)
+        const left = await removeAddons(midi, removeFirst, (i, of, name) => {
+          bar.value = Math.round((100 * i) / Math.max(1, of));
+          if (name) say(`Removing ${name} (${i + 1} of ${of}) …`);
+        });
+        if (left.length) throw fail("remove", `${names(left)} ${left.length > 1 ? "are" : "is"} still on the unit.`);
+        say("Removed. Starting the install …");
+        bar.value = 0;
+        ask = yes;                                    // (asked once, for both)
+        inWay = null;
+      }
       const reads = Math.ceil(pkg.image.length / 512);
       const step = (k, n) => {
         if (k === "verify") { bar.hidden = false; bar.value = Math.min(10, n / 8); }
@@ -716,16 +820,33 @@ export function installButton(el, id, opts = {}) {
         if (k === "done") { bar.value = 100; return; }
         if (SAY[k]) say(SAY[k] + (k === "write" ? ` (${Math.round(bar.value)} %)` : ""));
       };
-      const got = await installOn(midi, pkg, label(), opts.ask || confirmAsk, step);
+      const got = await installOn(midi, pkg, label(), ask, step);
       if (got === null) say("Cancelled: nothing was written.");
       else { say(`Done: the FM-1 runs ${label()} (${got}).`); if (opts.onDone) opts.onDone(got); }
     } catch (e) {
-      say(SAY[e.code] ? SAY[e.code] + (e.code === "mismatch" || e.code === "inuse" ? e.detail : e.code === "badpkg" || e.code === "badreq" || e.code === "addons" ? e.message : "")
-        : `Error: ${e.message}`);
+      if (e.code === "addons" && e.names && e.names.length) {
+        inWay = e.names;
+        const n = e.names.length, list = names(e.names);
+        say(fw.keeps
+          ? `Not installed: ${list} ${n > 1 ? "sit" : "sits"} where ${label()} goes, and fm1-dock never installs over an add-on. Nothing was written. Remove ${n > 1 ? "them" : "it"} first with the button below (presets stay; add ${n > 1 ? "them" : "it"} again afterwards if there is room), or pick a package with fewer built-in synths.`
+          : `Not installed: ${fw.name} would write over ${list}, and fm1-dock never installs over an add-on. Nothing was written. ${fw.name} replaces fm1-dock and its add-ons anyway: remove ${n > 1 ? "them" : "it"} with the button below, and it installs.`);
+        fix.textContent = n > 1 ? `Remove these ${n} add-ons and install` : `Remove ${e.names[0]} and install`;
+        bar.hidden = true;
+        fix.hidden = false;
+      } else {
+        say(SAY[e.code] ? SAY[e.code] + (e.code === "mismatch" || e.code === "inuse" || e.code === "notfound" ? e.detail || "" : DETAIL.includes(e.code) ? e.message : "")
+          : `Error: ${e.message}`);
+        if (e.code !== "remove") { inWay = null; fix.hidden = true; }
+        if (/^addons|^remove/.test(e.code || "")) bar.hidden = true;   // (nothing was written: no bar part-way)
+      }
       console.error(e);
+    } finally {
+      writing = false; btn.disabled = false; fix.disabled = false; delete el.dataset.busy;
+      if (removed && opts.onChange) opts.onChange();
     }
-    writing = false; btn.disabled = false; delete el.dataset.busy;
-  });
+  };
+  btn.addEventListener("click", () => run(null));
+  fix.addEventListener("click", () => { if (inWay) run(inWay); });
 }
 
 // "Add FM-1 SID to my fm1-dock": a button, a progress bar and a status line in el, for the module id (index.json's

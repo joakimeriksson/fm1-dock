@@ -9,10 +9,15 @@
 //   ?demo=smk          an SMK-37 Pro running fm1-dock, FM-1 SID and AMB-1 added
 //   ?demo=presets      an FM-1 running fm1-dock 1.0 with saved presets: the page's Presets (the bank commands)
 //   ?demo=room         an FM-1 running fm1-dock 1.0 with Standard's room (472 KiB: the image's room too), nothing added
+//   ?demo=empty        an FM-1 running fm1-dock 1.1 Empty dock, its synths added in the image's room (#201): an install
+//                      of another package or firmware is refused over them, as dock.c / ota.c ota_keep_check does
+//   ?demo=rescue       the same FM-1 in the USB rescue (OCT− at power-on): the updater answers, fm1-dock does not
 //   ?demo=stock        an FM-1 with M-VAVE's firmware: no fm1-dock
 //   ?demo=none         nothing plugged in
+// (A module's place is its flash offset; LIST gives it as fm1-dock does, its XIP address 0x02000000 + flash - 0x4000.)
 import { frame, parse, crc32, CMD } from "./dock.js";
 import { pack7, unpack7 } from "./install/fm1ota.js";
+import { packageEnd } from "./install/fm1install.js";
 
 const HS = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
 const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
@@ -25,6 +30,13 @@ const SCENES = {
   presets: { model: "FM-1", identity: "FM-1_921", dock: "1.0", added: [["FM-106", 110000], ["FM6", 43000]],
     banks: [["CS-1", 0, 4096], ["FM-106", 1, 8176], ["FM-106", 2, 3000], ["B3 ORGAN", 0, 200]] },
   room: { model: "FM-1", identity: "FM-1_921", dock: "1.0", added: [], areas: [[0x96000, 0xE0000], [0x67000, 0x93000]] },
+  // (areas: the image's room first, so the add-ons go there first; imageEnd: where it starts, for HELLO)
+  empty: { model: "FM-1", identity: "FM-1_921", dock: "1.1.2", package: [["SINE", 0, 0]], imageEnd: 0x1A000,
+    areas: [[0x1A000, 0x93000], [0x96000, 0xE0000]], banks: [["CS-1", 0, 4096], ["FM-106", 1, 2048]],
+    added: [["CS-1", 55676], ["SCINTILLA", 67540], ["OBERVAVE", 154416], ["FM-106", 102788], ["MINIMOOG", 17932],
+      ["JT-80X0", 245048], ["FLAT20", 59616], ["FM6", 45692]] },
+  rescue: { model: "FM-1", identity: "FM-1_921", dock: null, rescue: true, package: [["SINE", 0, 0]], imageEnd: 0x1A000,
+    areas: [[0x1A000, 0x93000], [0x96000, 0xE0000]], added: [["CS-1", 55676], ["FM6", 45692]] },
   stock: { model: "FM-1", identity: "FM-1_015", dock: null, added: [] },
   none: null,
 };
@@ -105,8 +117,8 @@ class Device {
   }
 
   modules() {
-    return [...PACKAGE.map(([name, kind, size], i) => ({ name, kind, size, at: kind ? 0x02035000 + i * 0x10000 : 0 })),
-      ...this.deployed.map((m) => ({ name: m.name, kind: m.kind || 2, size: m.size, at: 0x02000000 + m.at }))];
+    return [...(this.scene.package || PACKAGE).map(([name, kind, size], i) => ({ name, kind, size, at: kind ? 0x02035000 + i * 0x10000 : 0 })),
+      ...this.deployed.map((m) => ({ name: m.name, kind: m.kind || 2, size: m.size, at: 0x02000000 + m.at - 0x4000 }))];
   }
 
   gaps() {                                      // dock.c's dp_place: the free pieces of the deploy areas
@@ -136,11 +148,39 @@ class Device {
   // reads the whole image and starts the new firmware
   upgrade() {
     const ota = this.identity.startsWith("ota-");
-    const len = this.imageLen;
+    const len = this.pkgLen || this.imageLen;   // (step 2: the length the package's file list gave in step 1)
+    this.seen = new Uint8Array(len + 0x1000);  // (what the page served in step 1: the package's head and its JLFS)
     this.queue = ota
       ? [...Array.from({ length: Math.ceil(len / 512) }, (_, k) => [k * 512, Math.min(512, len - k * 512)]), [0xF0000000, 8]]
-      : [[0, 64], [0x40, 160], [0x1000, 512], [0xE0000000, 8]];
+      : !this.scene.dock && !this.scene.rescue ? [[0, 64], [0x40, 160], [0x1000, 512], [0xE0000000, 8]]   // (no fm1-dock: no room check)
+      : [[0, 64], [0x40, 0x50 * 4]];             // (then keep(): the room check, as ota.c ota_keep_check)
     later(50, () => this.next());
+  }
+  // step 1 after the header and file list: flash.bin's JLFS (its end), and the add-ons below it -> refused, or go on
+  keep(step) {
+    const enc = (b) => { const o = Uint8Array.from(b); let k = 0xFFFF; for (let i = 0; i < o.length; i++) { o[i] ^= k & 255; k = ((k << 1) ^ (k & 0x8000 ? 0x1021 : 0)) & 0xFFFF; } return o; };
+    const sfc = (b, base) => { const o = Uint8Array.from(b); for (let i = 0; i < o.length; i += 32) { let k = (0x980F ^ ((base + i) >>> 2)) & 0xFFFF; for (let j = i; j < Math.min(i + 32, o.length); j++) { o[j] ^= k & 255; k = ((k << 1) ^ (k & 0x8000 ? 0x1021 : 0)) & 0xFFFF; } } return o; };
+    const S = this.seen;
+    if (step === 0) {
+      let fl = 0, n = (enc(S.subarray(0, 0x40))[8]) || 0, end = 0;
+      for (let i = 0; i < Math.min(n, 4); i++) {
+        const e = enc(S.subarray(0x40 + i * 0x50, 0x90 + i * 0x50));
+        if (!(e[0] | e[1])) fl = rd32(e, 8);
+        end = Math.max(end, rd32(e, 8) + rd32(e, 12));
+      }
+      this.fl = fl;
+      if (end > 0x1000 && end <= this.imageLen) this.pkgLen = end;   // (a smaller package than fm1-dock's: FM-1 SID's)
+      return fl && fl + 0x4120 <= this.imageLen ? [[fl + 0x4000, 0x120, 1]] : [];
+    }
+    if (step === 1) {
+      const blk = rd32(sfc(S.subarray(this.fl + 0x4000, this.fl + 0x4020), 0), 8) & ~31;
+      return blk && this.fl + 0x4000 + blk + 64 <= this.imageLen ? [[this.fl + 0x4000 + blk, 64, 2]] : [];
+    }
+    return [];
+  }
+  check() {                                     // (the end the page's own packageEnd finds in the same bytes)
+    const end = this.fl ? packageEnd(this.seen.subarray(0, this.pkgLen || this.imageLen)) : 0x93000;
+    return this.deployed.some((m) => m.at >= 0x4000 && m.at < end);
   }
   next() {
     const r = this.queue.shift();
@@ -156,9 +196,22 @@ class Device {
   served(d) {
     const u = unpack7(d.slice(1, -1));
     if (u[1] !== 0x59 || u[2] !== 0x30) return;
-    const [addr] = this.waiting;
+    const [addr, len, step] = this.waiting;
     this.waiting = null;
     const model = this.scene.model;
+    if (this.seen && addr < 0xE0000000 && !this.identity.startsWith("ota-") && (this.scene.dock || this.scene.rescue)) {
+      if (addr < this.seen.length) this.seen.set(u.slice(14, 14 + len).slice(0, this.seen.length - addr), addr);
+      if (addr === 0x40 || step) {                // the room check's reads, then its answer
+        const more = this.keep(addr === 0x40 ? 0 : step);
+        if (more.length) { this.queue.unshift(...more); return this.next(); }
+        this.queue = this.check() ? [[0xF2000000, 8, 9]] : [[0x1000, 512], [0xE0000000, 8]];
+        return this.next();
+      }
+    }
+    if (addr === 0xF2000000) {                    // refused: nothing staged, fm1-dock (or the rescue) goes on
+      this.log("ota: add-ons where it goes, refused");
+      return;
+    }
     if (addr === 0xE0000000) later(400, () => this.boot(`ota-${model}_900`, null));
     else if (addr === 0xF0000000) {
       later(600, () => {
@@ -179,7 +232,7 @@ class Device {
         const logW = this.logBase + this.logText.length;
         this.reply(cmd, seq, [0, 1, 2, mods.length, this.cur, this.rxd ? 1 : 0, 0, 0, ...u32(largest), ...u32(free), ...u32(272 * 1024),
           ...u32(0), ...u32(0), ...u32(61000), ...u32(0), ...u32(logW), ...u32(139296), ...new Array(16).fill(0),
-          ...(this.scene.areas ? [...u32(this.areas.reduce((n, [lo, hi]) => n + hi - lo, 0)), ...u32(this.areas[1][0])] : [])]);
+          ...(this.scene.areas ? [...u32(this.areas.reduce((n, [lo, hi]) => n + hi - lo, 0)), ...u32(this.scene.imageEnd || this.areas[1][0])] : [])]);
         break;
       }
       case CMD.LIST:
@@ -292,7 +345,7 @@ export async function start(scene) {
   const sc = SCENES[scene || "fm1"] === undefined ? SCENES.fm1 : SCENES[scene || "fm1"];
   let imageLen = 0x2400, latest = null, product = null;
   try {                                         // the image the update reads: the size of the package on this site
-    const idx = await (await fetch("fw/index.json", { cache: "no-cache" })).json();
+    const idx = await (await fetch(new URL("fw/index.json", import.meta.url), { cache: "no-cache" })).json();
     const e = idx.firmwares["fm1-dock"];
     latest = e.version;
     const v = sc && /^SMK/.test(sc.model) ? (e.variants || {})[sc.model] : e;

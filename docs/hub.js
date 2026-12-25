@@ -23,7 +23,7 @@
 //   their own): Add sends those not on the device with it, Remove takes them out with it unless another synth on the
 //   device lists them too, and the room it needs is the synth's and theirs.
 import { catalog, installButton, tuneButtons, inspectDevice, addModule, removeModule, loadModule, explain,
-  backupPresets, restorePresets, deletePresets, importFile } from "./install/fm1install.js";
+  backupPresets, restorePresets, deletePresets, importFile, removeAddons, portsSeen } from "./install/fm1install.js";
 import { moduleInfo, isAdded } from "./dock.js";
 import { tryIndex, emulatorUrl, tryOutNews } from "./tryit.js";
 
@@ -213,6 +213,7 @@ async function connect({ log = true } = {}) {
     S.devErr = null;
   } catch (e) {
     S.dev = null;
+    if (e.code === "notfound" && S.midi) e.detail = portsSeen(S.midi);
     S.devErr = ACCESS[e.code] || explain(e);
     console.error(e);
   }
@@ -241,6 +242,7 @@ function renderDevice() {
   btn.disabled = S.connecting || !!S.busy;
   btn.textContent = S.dev ? "Check again" : "Connect over USB";
   emphasis();
+  renderLeave();
   if (S.connecting) {
     pill.textContent = "asking…"; pill.className = "pill";
     info.innerHTML = `<p class="say">Asking the device what it runs…</p>`;
@@ -248,7 +250,7 @@ function renderDevice() {
   }
   if (S.devErr) {
     pill.textContent = "not connected"; pill.className = "pill bad";
-    info.innerHTML = `<p class="say bad">${esc(S.devErr)}</p>`;
+    info.innerHTML = `<p class="say bad">${esc(S.devErr)}</p>${HELP_LINK}`;
     return;
   }
   const dv = S.dev;
@@ -258,8 +260,8 @@ function renderDevice() {
     pill.textContent = "no device"; pill.className = "pill bad";
     info.innerHTML = `<p class="say bad">No FM-1 or SMK-37 answered. Switch it on and plug it in with a USB data cable (a
       charge-only cable powers it but carries no data). Close other programs and tabs that use MIDI (the Firmware Hub, a
-      DAW, M-VAVE's app): on Windows only one at a time can have the FM-1. Then press Check again.</p>
-      <p class="dim small">The MIDI ports this browser pairs: the <a href="midi.html">Test MIDI</a> page lists them.</p>`;
+      DAW, M-VAVE's app): on Windows only one at a time can have the FM-1. Then press Check again.${S.midi ? esc(portsSeen(S.midi)) : ""}</p>
+      ${HELP_LINK}`;
     return;
   }
   const name = devName();
@@ -270,11 +272,16 @@ function renderDevice() {
     return;
   }
   if (!dv.dock) {
-    pill.textContent = `${name}, no fm1-dock`; pill.className = "pill";
+    const ours = /_921$/.test(dv.identity || "");      // (fm1-dock's identity, on the FM-1 and the SMK-37)
+    pill.textContent = ours ? `${name}, fm1-dock not answering` : `${name}, no fm1-dock`; pill.className = ours ? "pill bad" : "pill";
     info.innerHTML = `${gone}<table class="dev-table"><tr><th>Device</th><td>${esc(name)} <span class="dim mono">${esc(dv.identity)}</span></td></tr>
-      <tr><th>Firmware</th><td>${/_921$/.test(dv.identity || "") ? "fm1-dock's identity, but it did not answer: an old fm1-dock?" : "not fm1-dock"}</td></tr></table>
-      <p class="dim small" style="margin:10px 0 0">Install fm1-dock below. Its own firmware, or any other, is one install away
-      on the <a href="https://thefirmwarehub.com">FM-1 Firmware Hub</a>.</p>`;
+      <tr><th>Firmware</th><td>${ours ? "fm1-dock's identity, but fm1-dock did not answer" : "not fm1-dock"}</td></tr></table>
+      ${ours ? `<p class="say bad" style="margin-top:10px">Its updater answers, fm1-dock does not. If its screen says
+      <b>USB RESCUE</b> (OCT− held at power-on), that is why: there it can only be installed on, and its add-ons cannot be
+      listed or removed. Switch it off, then on without holding a key (or with OCT+ held: the safe start, the sine only),
+      and press Check again.</p>${HELP_LINK}`
+      : `<p class="dim small" style="margin:10px 0 0">Install fm1-dock below. Its own firmware, or any other, is one install away
+      on the <a href="https://thefirmwarehub.com">FM-1 Firmware Hub</a>.</p>`}`;
     return;
   }
   const d = dv.dock, rel = latest(), i = d.info;      // (i: INFO's record; null from an fm1-dock before it)
@@ -298,6 +305,67 @@ function renderDevice() {
     <tr><th>Room for add-ons</th><td>${kib(d.hello.free)} free of ${kib(roomOf(d))}${i ? `, the largest piece ${kib(i.largest)}` : ""}</td></tr></table>
     ${i && i.bleOn && i.bleAdded === false ? `<p class="say">Bluetooth is ON on this ${esc(name)}, but from fm1-dock 1.1 it is an
       add-on: add <a href="#mod-ble"><b>BLUETOOTH</b></a> from the catalog to have Bluetooth MIDI again.</p>` : ""}`;
+}
+
+const HELP_LINK = `<p class="dim small" style="margin:10px 0 0">Still stuck? <a href="#help">When the page cannot reach the
+  device</a>: the cable, the browser, MIDI permission, the safe start and the USB rescue.</p>`;
+
+// ------------------------------------------------------------------ back to another firmware ---
+// fm1-dock refuses an install over its add-ons (ota.c ota_keep_check), also one of another firmware, which replaces them
+// anyway: step 4 takes them all out, the presets offered to a file first (the Presets box), then the Hub installs.
+
+function renderLeave() {
+  const el = $("#leave-act");
+  if (!el) return;
+  const d = dock(), added = d ? d.modules.filter(isAdded) : [];
+  const off = !!S.busy || S.connecting;
+  let html;
+  if (S.leaveMsg && S.leaveMsg.cls === "ok" && !added.length) {
+    html = "";                                  // (its Done says it)
+  } else if (!d) {
+    const id = S.dev && S.dev.identity;
+    html = `<p class="say">${!id ? "Connect first (step 1): the page then shows what stands in the way."
+      : S.dev.ota ? `This ${esc(devName())} is in update mode: finish that install first (step 2).`
+      : /_921$/.test(id) ? `fm1-dock does not answer (the USB rescue?): switch the ${esc(devName())} on without holding a key and press Check again; the page then shows its add-ons.`
+      : `This ${esc(devName())} does not run fm1-dock now: nothing of fm1-dock stands in the way.`}</p>`;
+  } else if (!added.length) {
+    html = `<p class="say ok">Nothing added: nothing stands in the way. Install the other firmware with the
+      <a href="https://thefirmwarehub.com">FM-1 Firmware Hub</a> or M-VAVE's M-Upgrade.</p>`;
+  } else {
+    const n = added.length;
+    html = `<p class="say">${n} add-on${n > 1 ? "s" : ""} on this ${esc(devName())}: ${esc(list(added.map((m) => m.name)))}.
+      fm1-dock refuses another firmware over ${n > 1 ? "them" : "it"}.</p>
+      <div class="dev-row"><button type="button" class="btn small" id="leave-backup"${off || !(d.banks && d.banks.banks.some((b) => b.name)) ? " disabled" : ""}>Back up presets</button>
+      <button type="button" class="btn small danger" id="leave-go"${off ? " disabled" : ""}>${S.busy === "leave" ? "Removing…" : `Remove all ${n} add-on${n > 1 ? "s" : ""}`}</button></div>`;
+  }
+  if (S.leaveMsg) html += `<p class="say ${S.leaveMsg.cls || ""}" role="status">${esc(S.leaveMsg.text)}</p>`;
+  el.innerHTML = html;
+}
+
+async function leave() {
+  const d = dock();
+  if (S.busy || !d) return;
+  const added = d.modules.filter(isAdded).map((m) => m.name);
+  if (!added.length) return;
+  const n = added.length;
+  if (!await ask(`Remove all ${n} add-on${n > 1 ? "s" : ""} (${list(added)}) from the fm1-dock on the ${devName()}? Then any other firmware installs.
+    Coming back to fm1-dock later, add them again from the catalog. Their presets stay on the unit until another firmware
+    overwrites them: Back up presets first if you want them.`.replace(/\s+/g, " "), "Remove all")) return;
+  S.busy = "leave";
+  S.leaveMsg = { text: "Removing…" };
+  renderDevice(); renderCatalog();
+  try {
+    const left = await removeAddons(await midiAccess(), added, (i, of, name) => {
+      if (name) { S.leaveMsg = { text: `Removing ${name} (${i + 1} of ${of})…` }; renderLeave(); }
+    });
+    S.leaveMsg = left.length ? { text: `Still on the device: ${list(left)}. Press Remove all again, or remove ${left.length > 1 ? "them" : "it"} in the meter below.`, cls: "bad" }
+      : { text: `Done: no add-ons left. Install the other firmware with the FM-1 Firmware Hub or M-Upgrade now; fm1-dock no longer stands in the way.`, cls: "ok" };
+  } catch (e) {
+    S.leaveMsg = { text: ACCESS[e.code] || explain(e), cls: "bad" };
+    console.error(e);
+  }
+  S.busy = null;
+  await connect({ log: !(dock() && dock().version) });
 }
 
 function renderRelease() {
@@ -807,7 +875,13 @@ addEventListener("message", (e) => {
 
 // ------------------------------------------------------------------ start ---
 
-$("#dev-connect").addEventListener("click", () => connect());
+$("#dev-connect").addEventListener("click", () => { S.leaveMsg = null; connect(); });
+$("#leave-act").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || S.busy) return;
+  if (b.id === "leave-go") leave();
+  else if (b.id === "leave-backup") backup(null).then(() => { S.leaveMsg = S.presetMsg; renderLeave(); });
+});
 $("#meter").addEventListener("click", (e) => {      // Remove beside each add-on in the meter's legend
   const b = e.target.closest("[data-remove]");
   if (!b || S.busy) return;
@@ -847,8 +921,8 @@ if (!navigator.requestMIDIAccess) {
 }
 
 for (const el of document.querySelectorAll("[data-fm1-install]"))
-  installButton(el, el.dataset.fm1Install, { buttonClass: "btn primary big", ask: (q) => ask(q, "Install"),
-    onDone: () => setTimeout(() => connect(), 2500) });
+  installButton(el, el.dataset.fm1Install, { buttonClass: "btn primary big", ask: (q) => ask(q, /^Remove/.test(q) ? "Remove and install" : "Install"),
+    onDone: () => setTimeout(() => connect(), 2500), onChange: () => setTimeout(() => connect(), 2500) });
 for (const el of document.querySelectorAll("[data-fm1-tunes]")) tuneButtons(el, VIDEO, { buttonClass: "btn" });
 
 renderDevice();

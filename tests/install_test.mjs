@@ -5,7 +5,8 @@
 //   node tests/install_test.mjs [DIR [TRYIT_DIR]]      (TRYIT_DIR: tools/tryit.py's OUT)
 import { readFileSync, existsSync } from "node:fs";
 import { checkPackage, packageDamage, logicalImage, productOf, installOn, entryFor, addModule, playTune, tuneSteps,
-  inspectDevice, removeModule, packageEnd, backupPresets, restorePresets, deletePresets, importFile } from "../docs/install/fm1install.js";
+  inspectDevice, removeModule, packageEnd, backupPresets, restorePresets, deletePresets, importFile, removeAddons, addonsBelow,
+  ROOM_TOP, boardOfModel, portsSeen } from "../docs/install/fm1install.js";
 import { pack7, unpack7, Updater, sameKeyboard } from "../docs/install/fm1ota.js";
 import { Dock, frame, parse, moduleInfo, crc32, CMD, hbkPack, hbkUnpack } from "../docs/dock.js";
 
@@ -34,6 +35,16 @@ if (dir && existsSync(`${dir}/index.json`)) {
     ok(e && e.code === "badpkg", `${id}: ... and refused (${e && e.message})`);
     const e2 = await reject(checkPackage(raw, { ...entry, product: "FM-1_999" }));
     ok(e2 && e2.code === "badpkg", `${id}: another identity than the list's is refused`);
+  }
+  // the Empty dock with its synths in the image's room (#201, docs/demo.js ?demo=empty): Standard names those below its end
+  const std = index.firmwares["fm1-dock"];
+  if (std && existsSync(`${dir}/${std.file}`)) {
+    const { Device, SCENES } = await import("../docs/demo.js");
+    const p = await checkPackage(new Uint8Array(readFileSync(`${dir}/${std.file}`)), std);
+    const dev = new Device(SCENES.empty, p.image.length, std.version, std.product);
+    const e = await reject(installOn(dev.access, p, "fm1-dock", async () => true, () => {}));
+    ok(e && e.code === "addons" && e.names.join() === "CS-1,SCINTILLA,OBERVAVE",
+      `the Empty dock's add-ons below Standard's end (${packageEnd(p.image).toString(16)}): named, nothing sent (${e && e.names})`);
   }
 } else console.log("(no package dir: the package checks are skipped)");
 
@@ -146,7 +157,8 @@ ok(productOf(new Uint8Array(0x400).fill(0x7D)) === "", "productOf: no marker byt
   const dev = new FakeFM1(image, "FM-1_921", "FM-1_922");
   dev.refuseAt = true;
   const e = await reject(installOn(dev.access, pkg, "fm1-dock", yes, () => {}));
-  ok(e && e.code === "addons" && dev.served === 1, "the FM-1 refuses the package (add-ons where it goes, its read of 0xF2000000): addons");
+  ok(e && e.code === "addonsnodock" && dev.upgrades === 1 && dev.served <= 2,
+    "the FM-1 refuses the package (add-ons where it goes, its read of 0xF2000000), fm1-dock not answering (the USB rescue): addonsnodock");
 }
 
 // ------------------------------------------------------------------ the SMK-37 ---
@@ -354,6 +366,24 @@ function withDock(fm1, dock) {
   const e = await reject(installOn(access, pkg, "fm1-dock", yes, () => {}));
   ok(e && e.code === "addons" && e.message === "PROPHET." && dev.upgrades === 0,
     `an add-on in the image's room where the package goes: refused before anything is sent (${e && e.message})`);
+  ok(e && e.names && e.names.join() === "PROPHET" && e.board === "fm1", "... its names, for the page's Remove them and install");
+  {   // the FM-1 refuses what the page let through (its check takes all of the image's room): every add-on there is named
+    const d3 = new FakeFM1(image, "FM-1_921", "FM-1_922");
+    const fd = new FakeDock({ modules: ["SINE", "B3 ORGAN", "FM6"], at: { "B3 ORGAN": XIP(0x96000) } });
+    const a3 = withDock(d3, fd);
+    d3.refuseAt = true;
+    const rx = d3.rx.bind(d3);
+    d3.rx = (d) => { if (eq(d, UPGRADE)) fd.at = { "B3 ORGAN": XIP(0x96000), FM6: XIP(0x80000) }; rx(d); };
+    const e3 = await reject(installOn(a3, pkg, "fm1-dock", yes, () => {}));
+    ok(e3 && e3.code === "addons" && e3.names && e3.names.join() === "FM6" && d3.upgrades === 1 && d3.served <= 2,
+      `the FM-1 refuses it itself: the add-ons in all of its image's room are named (${e3 && e3.code} ${e3 && e3.names})`);
+    fd.at = { "B3 ORGAN": XIP(0x96000) };
+    const d4 = new FakeFM1(image, "FM-1_921", "FM-1_922");
+    const a4 = withDock(d4, fd);
+    d4.refuseAt = true;
+    const e4 = await reject(installOn(a4, pkg, "fm1-dock", yes, () => {}));
+    ok(e4 && e4.code === "addonshidden", "the FM-1 refuses it, fm1-dock lists nothing in the way: addonshidden (a damaged one)");
+  }
   const dev2 = new FakeFM1(image, "FM-1_921", "FM-1_922");
   const access2 = withDock(dev2, new FakeDock({ modules: ["SINE", "B3 ORGAN"], at: { "B3 ORGAN": XIP(0x96000) } }));
   const got = await installOn(access2, pkg, "fm1-dock", yes, () => {});
@@ -502,6 +532,17 @@ for (const [f, want] of (process.env.FM1_ROOM_PKGS || "").split(",").filter(Bool
     "removeModule: DELETE, the module is gone");
   const e = await reject(removeModule(dev.access, "CS-1", yes));
   ok(e && e.code === "notadded", "removeModule: a name fm1-dock has not added: refused, nothing sent");
+  {
+    const many = new FakeDock({ modules: ["SINE", "CS-1", "FM6", "MINIMOOG"], at: { "CS-1": 0x02020000, FM6: 0x02030000, MINIMOOG: 0x02040000 } });
+    const seen = [];
+    const left = await removeAddons(many.access, ["CS-1", "MINIMOOG", "NOT-THERE"], (i, of, n) => seen.push(`${i}/${of} ${n}`));
+    ok(left.length === 0 && many.mods.join() === "SINE,FM6" && seen.join() === "0/2 CS-1,1/2 MINIMOOG,2/2 ",
+      `removeAddons: each named add-on DELETEd, one not there skipped, none left (${seen.join("; ")})`);
+    const sel = addonsBelow([{ name: "A", kind: "deployed", at: 0x02000000 + 0x60000 - 0x4000 }, { name: "B", kind: "deployed", at: 0x02000000 + 0x96000 - 0x4000 },
+      { name: "C", kind: "image", at: 0x02000000 + 0x30000 }, { name: "D", kind: "pack", at: 0x02000000 + 0x20000 - 0x4000 }], ROOM_TOP.fm1).map((m) => m.name);
+    ok(sel.join() === "A,D", `addonsBelow: the added ones in the image's room (any kind), not the plain area's nor the image's own (${sel})`);
+    ok(boardOfModel("ota-SMK-37 Elite") === "smk37" && boardOfModel("FM-1") === "fm1" && ROOM_TOP.smk37 === 0x70000, "boardOfModel and ROOM_TOP");
+  }
   const v = await inspectDevice(new FakeDock().access, { log: false });
   ok(v.dock && v.dock.version === null, "inspectDevice { log: false }: no log read");
   ok(got.dock.info === null, "inspectDevice: an fm1-dock that does not answer INFO (0.8 and before): no info, the log's version");
