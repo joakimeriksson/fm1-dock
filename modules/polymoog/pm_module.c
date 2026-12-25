@@ -2,7 +2,7 @@
 /* POLYMOOG: KLINGKLANG's Polymoog 203a as a fm1-dock module (pm_engine.c, pm_presets.h).
  *
  *   Keys          play, six notes at once, velocity sensitive (the keys' force where the board senses it)
- *   PRESETS       the patch (eight, then USER 1-4)
+ *   PRESETS       the patch (factory 1-12, USER 1-4, then factory 13-14)
  *   EDIT          OSCILLATORS, FILTER, MODULATION in turn; ENV: LOUDNESS, FILTER CONTOUR; GLO: RESONATORS;
  *                 FX: ENSEMBLE. KNOB1..4 turn the page's four values
  *   OCT- / OCT+   the keys' octave; SAVE: the patch into a USER slot; ARP: all notes off
@@ -19,6 +19,7 @@
 
 static const hb_host_t *H;
 static pm_t pm;
+#include "pm_hold.h"
 static uint8_t echo[3] = {0, 122, 45};          /* CC 91, 92, 95: off until a song sets it */
 static struct { uint32_t magic; uint8_t patch, oct, page, spare; pm_patch_t p; } set;
 static struct { uint32_t magic; pm_patch_t p[N_USER]; } bank;
@@ -27,12 +28,12 @@ static uint32_t drawn_vals[4] = {~0u, ~0u, ~0u, ~0u};
 static uint32_t keys_down;                      /* the panel's keys held (the screen) */
 
 enum { PG_OSC, PG_VCF, PG_MOD, PG_AENV, PG_FENV, PG_RES, PG_ENS, N_PAGES };
-static const char *const WAVE_N[] = {"SAW", "PULSE", "OFF"};
+static const char *const WAVE_N[] = {"SAW", "PULSE", "OFF", "RING", "FIX RING"};
 static const char *const OCT_N[] = {"-1", "0", "+1"};
 #define P(f) KK_OFF(pm_patch_t, f)
 static const kk_prm_t PRM[N_PAGES][4] = {
-    { {"WAVE 1", P(wave1), 0, 2, KK_NAMES, WAVE_N, 0}, {"WAVE 2", P(wave2), 0, 2, KK_NAMES, WAVE_N, 0},
-      {"DETUNE", P(detune), 0, 100, KK_NUM, 0, 0}, {"WIDTH", P(pw), 5, 50, KK_NUM, 0, 0} },
+    { {"WAVE 1", P(wave1), 0, 2, KK_NAMES, WAVE_N, 0}, {"WAVE 2", P(wave2), 0, PM_RING_FIXED, KK_NAMES, WAVE_N, 0},
+      {"TUNE", P(detune), 0, 100, KK_NUM, 0, 0}, {"WIDTH", P(pw), 5, 50, KK_NUM, 0, 0} },
     { {"CUTOFF", P(cutoff), 0, 100, KK_NUM, 0, 0}, {"RESON", P(reso), 0, 100, KK_NUM, 0, 0},
       {"CONTOUR", P(env_amt), 0, 100, KK_NUM, 0, 0}, {"KEYBD", P(kbd), 0, 100, KK_NUM, 0, 0} },
     { {"VIB RATE", P(vib_rate), 0, 100, KK_NUM, 0, 0}, {"VIBRATO", P(vib_depth), 0, 100, KK_NUM, 0, 0},
@@ -57,10 +58,14 @@ static const uint8_t KEY_LIT[N_PAGES] = {1, 1, 1, 2, 2, 4, 8};
 
 static void touched(void) { dirty = 1; t_save = H->ms(); }
 static void apply_patch(void) { pm_set_patch(&pm, &set.p); touched(); }
+/* Keep the original user programs at MIDI 12..15 as the factory bank grows. */
+#define PM_USER_PC 12u
+static int is_user(uint32_t i) { return i >= PM_USER_PC && i < PM_USER_PC + N_USER; }
+static uint32_t factory_index(uint32_t i) { return i < PM_USER_PC ? i : i - N_USER; }
 static void load_patch(uint32_t i)
 {
     set.patch = (uint8_t)i;
-    set.p = i < PM_N_PATCHES ? PM_PATCHES[i] : bank.p[(i - PM_N_PATCHES) % N_USER];
+    set.p = is_user(i) ? bank.p[i - PM_USER_PC] : PM_PATCHES[factory_index(i)];
     apply_patch();
     drawn_page = ~0u;
 }
@@ -72,8 +77,8 @@ static void draw(uint32_t full)
     if (full || set.page != drawn_page) {
         char slot[8], *p;
         H->fill(0, 0, 240, 240, KK_BLACK);
-        p = kk_put_s(slot, set.patch < PM_N_PATCHES ? "P" : "U");
-        kk_put_u(p, set.patch < PM_N_PATCHES ? set.patch + 1u : set.patch - PM_N_PATCHES + 1u);
+        p = kk_put_s(slot, is_user(set.patch) ? "U" : "P");
+        kk_put_u(p, is_user(set.patch) ? set.patch - PM_USER_PC + 1u : factory_index(set.patch) + 1u);
         kk_head(H, "POLYMOOG", set.p.name, slot, PAGE_N[set.page]);
         drawn_page = set.page;
         for (k = 0; k < 4u; k++) drawn_vals[k] = ~0u;
@@ -149,14 +154,14 @@ static void ui(uint32_t ev, int32_t arg)
         case HB_BTN_ENV: cycle(ENV_PG, 2); break;
         case HB_BTN_GLO: set.page = PG_RES; touched(); break;
         case HB_BTN_FX: set.page = PG_ENS; touched(); break;
-        case HB_BTN_ARP: pm_all_off(&pm); keys_down = 0; break;
+        case HB_BTN_ARP: { pm_all_off(&pm); pad_end(); } keys_down = 0; break;
         case HB_BTN_OCT_DOWN: if (set.oct > 0) { set.oct--; touched(); } break;
         case HB_BTN_OCT_UP: if (set.oct < 4u) { set.oct++; touched(); } break;
         case HB_BTN_SAVE: {
-            uint32_t u = set.patch >= PM_N_PATCHES ? set.patch - PM_N_PATCHES : 0;
+            uint32_t u = is_user(set.patch) ? set.patch - PM_USER_PC : 0;
             bank.p[u] = set.p;
             bank.magic = BANK_MAGIC;
-            set.patch = (uint8_t)(PM_N_PATCHES + u);
+            set.patch = (uint8_t)(PM_USER_PC + u);
             H->log(H->bank_save(&bank, sizeof bank) == 0 ? "polymoog: saved" : "polymoog: save failed");
             touched();
             drawn_page = ~0u;
@@ -176,12 +181,15 @@ static void ui(uint32_t ev, int32_t arg)
 }
 static void midi(uint32_t st, uint32_t d1, uint32_t d2)
 {
+    if (st == 0xF8u) { pad_clock(); return; }
+    if (st == 0xFCu || st == 0xFAu) pad_end();
     switch (st & 0xF0u) {
     case 0x90: pm_note(&pm, d1, d2); break;
     case 0x80: pm_note(&pm, d1, 0); break;
     case 0xC0: if (d1 < PM_N_PATCHES + N_USER) load_patch(d1); break;
     case 0xB0:
-        if (d1 == 7u) pm.ch_vol = (int32_t)(d2 * 65536u / 100u);   /* the channel's volume: 100 as the patch */
+        if (d1 >= 102u && d1 <= 115u) pad_cc(d1, d2);
+        else if (d1 == 7u) pm.ch_vol = (int32_t)(d2 * 65536u / 100u);   /* the channel's volume: 100 as the patch */
         else if (d1 == 74u) { set.p.cutoff = (uint8_t)(d2 * 100u / 127u); apply_patch(); }
         else if (d1 == 1u) { set.p.vib_depth = (uint8_t)(d2 * 100u / 127u); apply_patch(); }
         else if (d1 == 93u) { set.p.ens_mix = (uint8_t)(d2 * 100u / 127u); apply_patch(); }
@@ -189,14 +197,14 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
             echo[d1 == 91u ? 0 : d1 == 92u ? 1 : 2] = (uint8_t)d2;
             pm_set_echo(&pm, echo[0] * 100u / 127u, echo[2] * 100u / 127u, echo[1] * 3u);
         }
-        else if (d1 == 123u || d1 == 120u) pm_all_off(&pm);
+        else if (d1 == 123u || d1 == 120u) { pm_all_off(&pm); pad_end(); }
         break;
     default: break;
     }
 }
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { (void)ch; pm_note(&pm, key, vel); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | ch, num, val); }
-static void render(int32_t *out, uint32_t n) { pm_render(&pm, out, n); }
+static void render(int32_t *out, uint32_t n) { pm_render(&pm, out, n); pad_render(out, n); }
 
 static int init(const hb_host_t *h)
 {
@@ -204,6 +212,7 @@ static int init(const hb_host_t *h)
     H = h;
     hb_play_entry(H, key_play);                 /* PLAY's arpeggio and steps play as the keys do */
     pm_init(&pm);
+    pad = (pm_hold_t){0};
     if (H->bank_load(&bank, sizeof bank) || bank.magic != BANK_MAGIC) {
         for (i = 0; i < N_USER; i++) bank.p[i] = PM_PATCHES[0];
         bank.magic = BANK_MAGIC;
@@ -215,6 +224,7 @@ static int init(const hb_host_t *h)
         set.patch = 0;
         set.p = PM_PATCHES[0];
     }
+    if (set.patch >= PM_N_PATCHES + N_USER) set.patch = 0;
     if (set.page >= N_PAGES) set.page = PG_OSC;
     if (set.oct > 4u) set.oct = 1;
     pm_set_patch(&pm, &set.p);
@@ -224,6 +234,6 @@ static int init(const hb_host_t *h)
     H->log("polymoog: ready");
     return 0;
 }
-static void release(void) { pm_all_off(&pm); }
+static void release(void) { pm_all_off(&pm); pad_end(); }
 
-HB_DESC = {HB_ABI, "POLYMOOG", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "POLYMOOG", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_MIDI_RT, midi};

@@ -28,6 +28,22 @@ static const pm_patch_t PM_PATCHES[] = {
     /* a choir as on a tape-replay Orchestron: slow, breathy, its formants on the resonators */
     { PM_PULSE, PM_PULSE, 20, 30, 40, 15, 5, 50,    62, 60, 100, 70,  60, 60, 90, 60,
       50, 10, 80, 1,              32, 52, 72, 70,   40, 70, 85, 78, "ORCHESTRON" },
+    /* A ~1.53 kHz pulse carrier in flutter mode, ~1.48 kHz for the chirps. The chirps use
+     * modulators near 233, 740 and 140 Hz. Only the sidebands sound. */
+    { PM_PULSE, PM_RING_FIXED, 90, 23,  74, 15, 4, 0,  10, 44, 43, 35,  0, 39, 0, 34,
+      0, 0, 60, 1,                      64, 76, 82, 28,  0, 0, 0, 51, "ROBO BEEP" },
+    /* A narrow pulse through the voice filter at ~1.6 kHz with some resonance and lifted 2.5 to 5 kHz (play D3). */
+    { PM_PULSE, PM_OFF, 0, 10,    62, 45, 0, 0,     22, 60, 100, 35,  0, 50, 100, 30,
+      0, 0, 0, 1,                 79, 87, 96, 60,   0, 0, 0, 35, "ROBO BUZZ" },
+    /* a lead to play over a groove (the play-along's): two pulses a little apart, its filter snapping open on each
+     * note and closing in ~150 ms, a little vibrato; with a song's echo an eighth behind */
+    { PM_PULSE, PM_PULSE, 30, 35, 58, 35, 45, 50,   0, 45, 70, 20,    0, 32, 15, 20,
+      55, 12, 30, 1,              0, 0, 0, 0,       0, 0, 0, 70, "ROBO LEAD" },
+    /* A single pulse with three resonators, programmed for a short attack and decay. */
+    { PM_PULSE, PM_OFF, 0, 19,    85, 76, 25, 34,   8, 58, 0, 50,     0, 60, 20, 50,
+      50, 0, 40, 1,               85, 82, 93, 96,    50, 30, 1, 55, "GLASS LEAD" },
+    /* Long resonant sweep with the cutoff under tracker control. */
+    { 1, 2, 0, 5, 39, 100, 35, 0, 99, 80, 98, 77, 100, 85, 100, 98, 0, 0, 0, 1, 87, 94, 98, 25, 30, 30, 12, 6, "SLOW RISE" },
 };
 #define PM_N_PATCHES ((uint32_t)(sizeof PM_PATCHES / sizeof PM_PATCHES[0]))
 

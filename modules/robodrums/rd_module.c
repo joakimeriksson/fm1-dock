@@ -23,6 +23,7 @@
 
 static const hb_host_t *H;
 static rd_t rd;
+#include "rd_strike.h"
 static struct { uint32_t magic; uint8_t kit, pat, page, voice; rd_kit_t k; rd_pat_t p; } set;   /* 148 bytes */
 static struct { uint32_t magic; rd_kit_t k[N_USER]; rd_pat_t p[N_USER]; } bank;
 static uint32_t rec, cursor, drawn_page = ~0u, drawn_state = ~0u, drawn_pos = ~0u, t_save, dirty, grid_dirty = 1;
@@ -239,13 +240,17 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
     switch (st & 0xF0u) {
     case 0x90:
         if (!d2) break;
+        if (d1 == 38u) ring_hit(d2);
         for (k = 0; k < RD_VOICES; k++) if (GM[k] == d1) { rd_hit(&rd, k, d2); break; }
         if (d1 == 37u || d1 == 40u) rd_hit(&rd, RD_SNARE, d2);   /* (side stick, electric snare) */
         if (d1 == 44u) rd_hit(&rd, RD_HATC, d2);
         break;
-    case 0xC0: if (d1 < RD_N_KITS + N_USER) load_kit(d1); break;
+    case 0xC0: if (d1 < RD_N_KITS + N_USER) { rd.sweep_mode = 0; ring.level = 0; load_kit(d1); } break;
     case 0xB0:
         if (d1 == 80u) rd_run(&rd, d2 >= 64u);  /* the pattern run / stopped (a pack's tracker) */
+        else if (d1 == 86u) ring.level = d2;
+        else if (d1 == 87u) ring.key = d2 > 107u ? 107u : d2;
+        else if (d1 == 85u) rd.sweep_mode = d2 >= 64u;
         else if (d1 == 7u) rd.ch_vol = (int32_t)(d2 * 65536u / 100u);   /* the channel's volume: 100 as the kit */
         break;
     case 0xF0: rd_midi_rt(&rd, st); break;   /* F8 FA FB FC, in the audio interrupt (HB_F_MIDI_RT) */
@@ -254,13 +259,14 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
 }
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { midi(0x90u | ch, key, vel); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | ch, num, val); }
-static void render(int32_t *out, uint32_t n) { rd_render(&rd, out, n); }
+static void render(int32_t *out, uint32_t n) { rd_render(&rd, out, n); ring_render(out, n); }
 
 static int init(const hb_host_t *h)
 {
     uint32_t i;
     H = h;
     rd_init(&rd);
+    ring.key = 69; ring.level = ring.gain = 0;
     if (H->bank_load(&bank, sizeof bank) || bank.magic != BANK_MAGIC) {
         for (i = 0; i < N_USER; i++) { bank.k[i] = RD_KITS[0]; bank.p[i] = RD_PATS[0]; }
         bank.magic = BANK_MAGIC;
