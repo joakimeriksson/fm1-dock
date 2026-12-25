@@ -244,6 +244,84 @@ def brightness(s, t0, t1):
     return (sum(v * v for v in d) / max(1, len(d))) ** 0.5 / max(1.0, (sum(v * v for v in x) / max(1, len(x))) ** 0.5)
 
 
+def flat_tops(s, t0, t1, at=32000):
+    """runs of three or more equal samples at |x| >= at in one channel between t0 and t1 s: a clipped top"""
+    n = 0
+    for c in (0, 1):
+        x = s[int(t0 * 44100) * 2 + c:int(t1 * 44100) * 2:2]
+        n += sum(1 for i in range(len(x) - 2) if abs(x[i]) >= at and x[i] == x[i + 1] == x[i + 2] and
+                 (i == 0 or x[i - 1] != x[i]))
+    return n
+
+
+def loop_err(s, t0, t1, lag):
+    """how far the left channel between t0 and t1 s is from repeating itself after lag frames: the RMS of the
+    difference over the RMS (0: an exact loop of that length)"""
+    x = s[int(t0 * 44100) * 2:int(t1 * 44100) * 2:2]
+    d = [b - a for a, b in zip(x, x[lag:])]
+    return (sum(v * v for v in d) / max(1, len(d))) ** 0.5 / max(1.0, (sum(v * v for v in x) / max(1, len(x))) ** 0.5)
+
+
+def hyp_cases():
+    # HYP-1 plays by itself once its boot cards are over (~3.2 s); PRESETS a click each 3 s takes every piece in turn
+    # (the tenth back to the first), PLAY rests it at the end (its echo and plate ring on a while). Generative, so the
+    # level check is the module's own: each piece's peak and its clipped tops (runs of equal samples at full scale)
+    k = pick("HYP-1") + "".join(f",{5000 + 3000 * i}:e6:1" for i in range(10)) + ",35000:12,35100:12^"
+    s, log = run("hyp", k, 40000)
+    worst = float(log.split("worst ")[1].split("(")[1].split(" %")[0])
+    pk = [peak(s, 5.5 + 3 * i, 7.8 + 3 * i) for i in range(10)]
+    clip = [flat_tops(s, 5.5 + 3 * i, 7.8 + 3 * i) for i in range(10)]
+    check("hyp", "hyp: HYP-1" in log and peak(s, 0.0, 1.0) == 0 and
+          min(peak(s, t, t + 1.0) for t in range(4, 34)) > 1000 and peak(s, 38.5, 39.5) < peak(s, 30.0, 34.0) // 4
+          and " 0 overruns" in log and worst < 75 and max(pk) < 32767 and sum(clip) == 0,
+          f"HYP-1 plays its ten pieces by itself (peaks {min(pk)}..{max(pk)}, {sum(clip)} clipped tops), PLAY rests "
+          f"it; worst {worst} % of a block")
+    # HOME held: the module list; HOME again: back to HYP-1 as it was (stopped with PLAY first: it stays stopped, no
+    # boot cards again, which would start the music when they end)
+    k = pick("HYP-1") + ",4500:12,4600:12^,6000:8,7700:8^,8200:8,8300:8^"
+    s, log = run("hyp_home", k, 14000)
+    check("hyp_home", "FAULT" not in log and peak(s, 3.0, 4.2) > 1000 and peak(s, 12.5, 13.8) < peak(s, 3.0, 4.2) // 8,
+          f"HYP-1: HOME to the module list and back, stopped it stays stopped (peak {peak(s, 12.5, 13.8)} after, "
+          f"{peak(s, 3.0, 4.2)} playing)")
+    # MIDI in the DIN jack: a channel 1 note takes its note out of the scale (the line changes from then on); clock
+    # stop rests it; start and 24 ticks a beat at 100 BPM take it on that clock
+    k = pick("HYP-1")
+    a, _ = run("hyp_plain", k, 9000)
+    for case, more in (("hyp_midi_note", ",6000:m904364,6100:m804300"), ("hyp_midi_stop", ",6000:mfc"),
+                       ("hyp_midi_clock", ",6000:mfa" + "".join(f",{6000 + 25 * i}:mf8" for i in range(120)))):
+        b, log = run(case, k + more, 9000)
+        n = int(5.6 * 44100) * 2
+        first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), len(a)) / 88200
+        after = peak(b, 8.0, 8.8) < peak(a, 8.0, 8.8) // 4 if case == "hyp_midi_stop" else peak(b, 8.0, 8.8) > 1000
+        check(case, "FAULT" not in log and a[:n] == b[:n] and 5.6 < first < 6.6 and after,
+              f"HYP-1: MIDI {case[9:]} changes it from {first:.2f} s (peak {peak(b, 8.0, 8.8)} after, "
+              f"{peak(a, 8.0, 8.8)} without)")
+    # FX, F3 held: Rpt 1/2, too long for the module's 0.5 s ring at any tempo it has (70..190 BPM), so it loops the
+    # last quarter beat and keeps looping it; it used to engage again each sixteenth (take.py's fix). The loop's
+    # length found in the sound (the piece the power-on picked sets the tempo), then a sixteenth's must not loop
+    s, _ = run("hyp_rpt", k + ",5000:2,5100:2^,5500:14,7500:14^", 8000)
+    lag = min(range(13900, 37900, 25), key=lambda n: loop_err(s, 5.6, 7.0, n))
+    lag = min(range(lag - 25, lag + 26), key=lambda n: loop_err(s, 5.6, 7.0, n))
+    q, x16 = loop_err(s, 5.6, 7.0, lag), loop_err(s, 5.6, 7.0, lag // 4)
+    check("hyp_rpt", q < 0.1 and x16 > 0.5, f"HYP-1's Rpt 1/2 loops a quarter beat at {44100 * 60 / lag:.0f} BPM "
+          f"({q:.2f} from that loop, {x16:.2f} from a sixteenth's)")
+    # Global (GLO), SAVE: the piece playing stored in its bank (project.c bank_t: "HYP2", format, npar, saved bits)
+    # in the module's flash bank; at the next power-on (HYP-1 again, the last module) it loads back
+    flash = OUT / "hyp_flash.bin"
+    flash.unlink(missing_ok=True)
+    fw = ("--fwsc", str(SRC / "build" / "fm1-dock.fwsc"), "--flash", str(flash))
+    run("hyp_fresh", pick("HYP-1"), 4500, extra=fw)
+    fresh = (OUT / "hyp_fresh" / "ram.bin").read_bytes()
+    run("hyp_save", "4500:7,4600:7^,5500:9,5600:9^", 9000, extra=fw)
+    _, log = run("hyp_saved", "", 4000, extra=fw)
+    ram = (OUT / "hyp_saved" / "ram.bin").read_bytes()
+    at = fresh.find(b"HYP2")
+    saved = lambda r: struct.unpack_from("<H", r, at + 10)[0] if at >= 0 else 0
+    check("hyp_saved", "hyp: HYP-1" in log and at >= 0 and saved(fresh) == 0 and saved(ram) != 0 and
+          b"HYP2" in flash.read_bytes(), f"HYP-1's Global SAVE: the piece in its bank after a power-off "
+          f"(saved {saved(ram):#x})")
+
+
 def prophet_cases():
     """PROPHET: Melodee's Prophet-5 engine (modules/prophet)"""
     import hbdeploy
@@ -778,6 +856,9 @@ def main():
               peak(s, 8.5, 9.2) < peak(s, 3.0, 5.5) // 20 and piece == 1 and pool == 0x1AD and " 0 overruns" in log
               and worst < 75, f"DUB-1 plays by itself, a key changes its scale (pool {pool:#x}), PLAY rests it; "
               f"worst {worst} % of a block")
+
+    if "HYP-1" in names:
+        hyp_cases()
 
     if "PROPHET" in names:
         prophet_cases()
