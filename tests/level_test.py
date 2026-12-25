@@ -35,7 +35,8 @@ PROGRAMS = {
     "FMINI-1": [0, 1, 2, 71, 3],                # ... PIPE ORGAN
     "KEYS": [0, 4, 5, 6, 7],                    # a clavinet, the electric pianos, a piano (PRESETS: 0..3, 4..6, 7..9)
     "PROPHET": [0, 1, 2, 3, 4],
-    "S1VAVE": [0, 3, 4, 6, 11, 12, 15],          # POLY SAW, PWM PAD, BRASS, CHORD STAB, STRINGS, SYNTH KEYS, LOFI PLUCK
+    "S1VAVE": [0, 3, 4, 6, 10, 11, 12, 15],     # POLY SAW, PWM PAD, BRASS, CHORD STAB, NOISE SWP, STRINGS,
+                                                # SYNTH KEYS, LOFI PLUCK
     "BARK-EP": [*range(12), *range(32, 47)],    # every factory sound: F01..F12 (PC 0..11), F17..F31 (32..46); not
                                                 # F99 CONTROLLER (47), silent on purpose (a MIDI controller, LEVEL MUTE)
 }
