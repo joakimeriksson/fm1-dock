@@ -251,6 +251,7 @@ RAM needs it. The originals are linked; their manuals apply.
 | **FiMba-1** | Adam Sowers | 16 tines | 85 KiB | A kalimba by modal synthesis: tines on the white keys, thumb-roll chords on the black; its body, buzzers, the sound hole's wah under the keys' pressure, delay, plate reverb and tape. [The original](https://jadamsowers.github.io/fm1-fimba/), its screen drawn in strips. |
 | **GATOR** | npi3pak | 1 (mono) | 185 KiB | A macro oscillator on Emilie Gillet's Plaits DSP: 24 models in 3 banks, a low-pass gate, two LFOs, an 8-slot modulation matrix and 16 presets. Not affiliated with Mutable Instruments. [The original](https://npi3pak.github.io/fm1-gator/). |
 | **DUB-1** | sbegueria | 4 chord voices, 6 pings, a bass, 5 drums | 265 KiB | A generative dub techno machine, AMB-1's fork: chord stabs in a tape echo over a steady kick, eight pieces it plays by itself. [The original](https://sbegueria.github.io/fm1-dub/), its tape loop (4.2 s) and plate (16 bits) made to fit. |
+| **HYP-1** | RedtailWorks | 4 pads, a drone, a 303 line, grain, 6 drums | 152 KiB | A hypnotic techno and acid machine, AMB-1's fork: a breathing pad, a deep drone, a generative 303 line and grain over drums you sequence, ten pieces it plays by itself. [The original](https://rustypawz.github.io/fm1-HYP1/hyp/), its plate (16 bits) and its FX ring (0.5 s) made to fit. |
 | **FM-1 SID** | Joakim Eriksson | 3, the SID's | 266 KiB | C64 music: a cycle-exact 6510 and reSID, GoatTracker 2 songs and their editor; any `.sid` from [its page](https://joakimeriksson.github.io/fm1-emu/fm1-sid/) plays at once. [Write your first chiptune](https://github.com/joakimeriksson/fm1-sid#your-first-chiptune-step-by-step). |
 | **AMB-1** | Charles Vestal | 4 pads, 6 bells, a bass, 3 drums | 76 KiB | A generative ambient machine after *Music for Airports*: it plays itself while you tend it. [The original](https://charlesvestal.github.io/fm1-amb/), its code unchanged. |
 | **FoMni** | Charles Vestal | 16 strings, a 3-note chord, a bass | 139 KiB | A chord harp after the Omnichord: chords on the black keys, strummed on the white ones, with a rhythm box. [The original](https://charlesvestal.github.io/fm1-fomni/), its code unchanged. |
@@ -450,7 +451,7 @@ Not Track is respected. Installs made with `tools/dock.py` are not counted, so t
 - **The modules**: CS-1, twochannels. OberVave, zvenson. FM-106, PatttF (its DSP after
   [ultramaster_kr106](https://github.com/kayrockscreenprinting/ultramaster_kr106)). AMB-1, FoMni and MONK-1, Charles
   Vestal (MONK-1's voice: Jonathan Taylor's MonkSynth). FiMba-1, Adam Sowers. GATOR, npi3pak (Plaits and stmlib:
-  Emilie Gillet). DUB-1, sbegueria (after AMB-1). ARTIHIVE, KHAV. KEYS, Joakim Eriksson (its string's excitation, filter
+  Emilie Gillet). DUB-1, sbegueria (after AMB-1). HYP-1, RedtailWorks (after AMB-1). ARTIHIVE, KHAV. KEYS, Joakim Eriksson (its string's excitation, filter
   and generator after Plaits and stmlib: Emilie Gillet; its piano's string, bridge and hammer values by key from Shuichi
   Takano's pico_piano, after Clayton Otey's waveguide piano). VECTOR37, M. Geisler (genkigenki). reSID: Dag Lem.
 - **The base**: [Dinghy](https://github.com/zvenson/dinghy) (zvenson), on the platform of
