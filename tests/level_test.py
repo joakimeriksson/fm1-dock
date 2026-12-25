@@ -48,6 +48,8 @@ ENC_PRESETS = {
 PACKS = {"VECTOR37": "v37-wt.dock"}
 PANEL = {"ARTIHIVE": "8"}                       # played on the FM-1's own keys (its MIDI notes gate fixed voices),
                                                 # after this key (ARTIHIVE: POLY)
+PANEL["XCHORD"] = "21"                          # a MIDI controller (it takes no notes in): its preview sound on its
+PRE = {"XCHORD": ["2", "2", "2", "e2:1"]}       # keys, after these (FX three times: SOUND, KNOB1: EPIANO; OFF by default)
 SKIP = {"NIAGARA": "two drones, from scene keys: no chords to play"}
 PANEL_CHORD = (14, 16, 18, 21, 23, 25, 28, 30)  # eight of the FM-1's keys (tests/emu_test.py's numbers)
 CHORD = (36, 48, 55, 60, 64, 67, 71, 76)        # C2 C3 G3 C4 E4 G4 B4 E5
@@ -59,8 +61,11 @@ LOUD = 2000                                     # ... and this level: a quiet wa
 LIMIT = 0.002                                   # the chord's flat share allowed over the note's (0.2 %)
 
 
-def script(progs, t0, panel=None, enc=False):
+def script(progs, t0, panel=None, enc=False, pre=()):
     k, at = [], 0
+    for j, a in enumerate(pre):                 # (PRE: from 1.5 s before the first patch)
+        t = t0 - 1500 + 200 * j
+        k += [f"{t}:{a}"] if a.startswith("e") else [f"{t}:{a}", f"{t + 50}:{a}^"]
     for i, p in enumerate(progs):
         b = t0 + i * STEP
         if enc:                                 # the PRESETS encoder to place p (6: PRESETS)
@@ -148,7 +153,7 @@ def measure(fwsc, dock, out):
         t0 = int(t2) + 4500                     # (the module starts again with its pack: its boot's 3 s)
     else:
         t0 = 1000 + int(len(raw) * DEPLOY_MS) + 3000
-    keys, ms = script(progs, t0, PANEL.get(name), enc)
+    keys, ms = script(progs, t0, PANEL.get(name), enc, PRE.get(name, ()))
     keys = ",".join(pre + [keys]) if pre else keys
     o = out / Path(dock).stem
     r = subprocess.run([sys.executable, str(SRC / "tools" / "dock.py"), "emu", "--fwsc", str(fwsc),

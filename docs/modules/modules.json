@@ -1314,5 +1314,43 @@
   "screenshot": "media/screen_barkep.png",
   "accent": "#f6384a",
   "alt": "BARK-EP's PERFORM page: the sound F01 STAGE 77, its tempo, and the knobs DRIVE, FILTER, DELAY and REVERB"
+ },
+ "xchord": {
+  "file": "xchord.dock",
+  "version": "404",
+  "source": "modules/xchord: xrcstrecords/fm1-xchord 74f5305 (v0.4.3: its core and dock glue, unchanged), fm1-dock",
+  "by": "XRCST",
+  "songs": "",
+  "title": "XCHORD",
+  "module": "XCHORD",
+  "author_url": "https://github.com/xrcstrecords",
+  "original": "https://xrcstrecords.github.io/fm1-xchord/",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/xrcstrecords/fm1-xchord"
+   },
+   {
+    "label": "manual",
+    "url": "https://xrcstrecords.github.io/fm1-xchord/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "MIDI chords and a sequencer: not a synth",
+  "description": "A chord and scale MIDI controller: the keys light the scale, and every key plays a chord or a single note over USB-MIDI, with a 16-step sequencer and strum.",
+  "more": "Per key: complexity, inversion, octave and sus; SCALE, WHITE KEY and NOTES modes, sixteen scales. The sequencer has chords or notes, length, velocity and a CC per step, on its own tempo or MIDI clock. Velocity modes, two CC knob banks, 16 presets, and a preview sound (EPIANO, DUBSTAB, PAD; OFF by default). Bluetooth MIDI goes out through the dock's BLUETOOTH add-on. Leave LOCAL ON: with it OFF the keys send single notes.",
+  "save": "Press SAVE: the state goes into the preset slot shown (SELECT picks one of 16). Settings and the sequence are kept by themselves.",
+  "tags": [
+   "controller",
+   "chords",
+   "sequencer",
+   "midi",
+   "scale"
+  ],
+  "kind": "play",
+  "untested": false,
+  "screenshot": "media/screen_xchord.png",
+  "accent": "#00e0f0",
+  "alt": "XCHORD's screen: the chord Am7 (vi) in C major, its notes lit on the keyboard and the CC knobs"
  }
 }
