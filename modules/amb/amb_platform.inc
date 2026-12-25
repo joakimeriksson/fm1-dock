@@ -3,7 +3,8 @@
  * (modules/lib/hb_fm1.h, the panel in fm1-base's own order: B_* and EN_*), the lights (lit, and the glow of the unlit
  * buttons), the screen (fm1-base's gfx.c onto the host's fill and blit), the store (the project in the module's first
  * bank) and the audio load (the render timed here). What a module has not: the screen reader over USB (its ann_*
- * calls do nothing), Bluetooth, the second core, the flash's data area. */
+ * calls do nothing), the battery's reading (none: the header's gauge hidden), Bluetooth, the second core, the flash's
+ * data area. */
 #include <stdint.h>
 #include "hb_fm1.h"
 #include "app.h"                                /* (plat.h, and the store objects: OBJ_PROJ) */
@@ -95,6 +96,9 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len)
 /* ---- the audio load: the render's own time against its block's (256 frames at 44.1 kHz: 5805 us) */
 static volatile uint32_t amb_load;
 uint32_t plat_cpu_pct(void) { return amb_load; }
+
+/* ---- what the FM-1 has and a module not: the battery's reading (none: the header's gauge hidden) */
+int plat_battery(void) { return -1; }
 
 /* ---- the screen: gfx.c's canvas onto the host's (the colours as RGB565 to fill, the canvas already as the panel
  * takes it to blit) */

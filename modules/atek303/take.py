@@ -5,15 +5,15 @@ app (app.c, app.h, the factory presets and the splash), its voice, pattern gener
 and from fm1-base the platform interface (plat.h), its maths (fastmath.h), its drawing (gfx.c) and its fonts
 (felucca_font.h, made by fm1-base's tools/gen_font.py: Pillow). The platform under it is fm1-dock's:
 atek303_platform.inc. Run it again on a new ATEK303:
-    modules/atek303/take.py ~/src/FM1-Animatek [FONT_H]        (FM1-Animatek 564b7a0: ATEK303 1.2, fm1-base e07ebca)
-FONT_H: gen_font.py's output made elsewhere when this Python's Pillow has no libraqm (see modules/amb/take.py).
+    modules/atek303/take.py ~/src/FM1-Animatek [FONT_H]        (FM1-Animatek 3eaf19b: ATEK303 1.6.1, fm1-base e07ebca)
+Its fm1-base is a submodule (atek303/base: git submodule update --init). FONT_H: gen_font.py's output made elsewhere when this Python's Pillow has no libraqm (see modules/amb/take.py).
 
 ATEK303 on fm1-base has 370 KiB of RAM (40 KiB and a 330 KiB pool), a module 272 KiB. What changes, all settable in
 ATEK303's own sources and off in its own build (its package stays byte for byte the same), set in module.cfg:
   - no .pool section (a module's RAM is one region, cleared by the host);
   - the plate reverb's lines in 16 bits (FX_RV_Q: a float's 4 bytes to 2, as its delay already keeps them);
-  - the screen's canvas 240 x 124 instead of 240 x 144 (APP_CANVAS_PX: the tallest band ATEK303 draws but its splash,
-    which a module does not show).
+  - the screen's canvas 240 x 128 instead of 240 x 144 (APP_CANVAS_PX: the tallest band ATEK303 draws, the dials and
+    the pages under the ride since 1.5, but its splash, which a module does not show).
 And for fm1-dock's PLAY (hb_module.h "Keys and notes"), in app.c's input(): a key of the play layer asks the host for
 its note (TRANSPOSE, PLAY's scale lock; none: it plays nothing), and a key's key up ends the note its key down played
 (it was worked out again at the octave of the moment)."""
@@ -48,6 +48,16 @@ def sub(name, old, new, count=1):
 
 
 POOL = '__attribute__((section(".pool")))'
+# OPTIONS saved by fm1-dock's ATEK303 1.2 are OPT1 records (no CLK OFFSET): moved over as OPT2 with the offset at 0 ms,
+# as 1.2 played (upstream reads only OPT2 and OPT3, older ones going back to the defaults)
+sub("app.c", "    if (n > 0 && opt.magic == OPT2_MAGIC) {",
+    "    if (n > 0 && opt.magic == 0x4F505431u) {   /* fm1-dock: an OPT1 record (its 1.2): CLK OFFSET in, at 0 ms (take.py) */\n"
+    "        for (i = OP_N - 3; i > OP_CLK_OFS; i--)\n"
+    "            opt.v[i] = opt.v[i - 1];\n"
+    "        opt.v[OP_CLK_OFS] = CLK_OFS_MAX;\n"
+    "        opt.magic = OPT2_MAGIC;\n"
+    "    }\n"
+    "    if (n > 0 && opt.magic == OPT2_MAGIC) {")
 sub("plat.h", "#define PLAT_POOL " + POOL, "#define PLAT_POOL                      /* fm1-dock: one RAM region (take.py) */")
 sub("dsp/fx.c", "#define FX_POOL " + POOL, "#define FX_POOL                        /* fm1-dock: one RAM region (take.py) */")
 sub("gfx.c", "static uint16_t cv_px[CV_MAX] " + POOL + ";", "static uint16_t cv_px[CV_MAX];   /* fm1-dock: one RAM region (take.py) */")

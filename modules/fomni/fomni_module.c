@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* FOMNI: Charles Vestal's FoMni (github.com/charlesvestal/fm1-fomni, 7e7547f; its files in fomni/ unchanged, see
+/* FOMNI: Charles Vestal's FoMni (github.com/charlesvestal/fm1-fomni, 0.5.1 ba47976; its files in fomni/ unchanged, see
  * take.py), a chord harp after the Omnichord, as a fm1-dock module: chords on the black keys, strummed on the white
  * ones, a chord section, a bass and a rhythm box, through a plate. Its app on fm1-dock's host (fomni_platform.inc: its
  * platform calls); its engine renders in the host's audio interrupt, as on its own firmware (one core), with the FPU
@@ -31,8 +31,16 @@ static void fomni_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u |
 static uint32_t om_last_frame;
 static void fomni_draw(uint32_t full)
 {
-    if (full) {                             /* (back from the module list: the whole screen and the lights again) */
+    if (full) {                             /* (back from the module list: the whole screen and the lights again; the
+                                             * page, the chord and the unsaved dot kept: SAVE is the only save) */
+        uint8_t view = ui.view, sel = ui.pad_sel, root = ui.root, type = ui.type, dirty = ui.dirty;
         ui_init();
+        ui.view = view;
+        ui.pad_sel = sel;
+        ui.root = root;
+        ui.type = type;
+        ui.dirty = dirty;
+        sound_chord();
         om_lights(1);
     }
     if (H->ms() - om_last_frame >= 16u) {   /* ~60 frames a second at most, input in between (its main loop) */
@@ -51,7 +59,7 @@ static int fomni_init(const hb_host_t *h)
     project_apply();
     ui_init();
     om_lights(1);
-    H->log("fomni: FoMni (charlesvestal/fm1-fomni 7e7547f)");
+    H->log("fomni: FoMni (charlesvestal/fm1-fomni 0.5.1)");
     return 0;
 }
 

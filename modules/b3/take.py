@@ -15,7 +15,7 @@ One b3/ serves both keyboards: dinghy.c has the FM-1's and the SMK-37's code, an
 (what dinghy.c's #if BOARD_SMK37 chose at build time, a run-time test here: one .dock for the FM-1 and the SMK-37).
 
 Run it again on a new B3 ORGAN:
-    modules/b3/take.py ~/src/setBfree-fm1        (B3 ORGAN v0.7.4, ec1dc71)
+    modules/b3/take.py ~/src/setBfree-fm1        (B3 ORGAN v0.8.1, e4b0d92)
 The whole refresh (this, the version, the build, the catalog, the checks) is modules/b3/refresh.py; REFRESH.md
 has the steps, what stops them, and what is left to a person."""
 import shutil
@@ -156,6 +156,20 @@ typedef uint64_t keys_t;
 sub("#if BOARD_SMK37\n/* ---- the SMK-37's own controls", "/* ---- the SMK-37's own controls")
 sub("#endif\n\n#if BOARD_SMK37\n#define SV_BTN BTN_REC                          /* SEQ REC (the SMK has no SAVE) */\n#else\n#define SV_BTN BTN_SAVE\n#endif\n",
     "\n#define SV_BTN (b3_smk ? BTN_REC : BTN_SAVE)    /* SEQ REC on the SMK (it has no SAVE), SAVE on the FM-1 */\n")
+sub('''#if BOARD_SMK37
+#define GM_BTN SMK_B_GLOBE                      /* the GLO menu: GLOBE; < > set its row too */
+#define GM_LR (1u << BTN_LEFT | 1u << BTN_RIGHT)
+#define GM_R (1u << BTN_RIGHT)
+#else
+#define GM_BTN BTN_GLO
+#define GM_LR 0u
+#define GM_R 0u
+#endif
+''', '''#define GM_BTN BTN_GLO                          /* the GLO menu: GLO, the SMK's GLOBE (SMK_B_GLOBE is BTN_GLO); < > set its row too (SMK-37) */
+typedef char b3_gm_globe[SMK_B_GLOBE == BTN_GLO ? 1 : -1];
+#define GM_LR (b3_smk ? 1u << BTN_LEFT | 1u << BTN_RIGHT : 0u)
+#define GM_R (1u << BTN_RIGHT)
+''')
 sub("#if BOARD_SMK37\nstatic uint8_t heldx[NKEYS];                    /* the note each key sent to MIDI out */\n#endif\n",
     "static uint8_t heldx[NKEYS];                    /* the note each key sent to MIDI out (SMK-37) */\n")
 sub("#if BOARD_SMK37\n    smk_pad_events = 1;                         /* the pads are ours (events), not white keys */\n#endif\n",

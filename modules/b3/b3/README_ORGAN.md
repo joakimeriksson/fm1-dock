@@ -21,14 +21,15 @@ keys (F3..G5, OCT-/OCT+) | SELECT drawbar, ALGORITHM level 0..8 | PRESETS steps 
 (default.pgm: 57 of them, e.g. 5 Standard B, 11 Brian Auger 3rd, 15 Booker T, 104 Jimmy Smith) |
 KNOB1 screen (upper, lower, pedal, test values) | KNOB2 vibrato V1 C1 V2 C2 V3 C3 | KNOB3 overdrive drive 0..20 | KNOB4 reverb amount (0, 1, 2, 4, 8, 16, 32, 64, 127) |
 FX vibrato on/off of the screen's manual | LFO Leslie cycle | SEL overdrive on/off | REC the FM-1's keys play upper/lower/pedal |
-screen 1 only: ENV percussion | ARP 2nd/3rd | SEQ fast/slow | PLAY soft/normal. EDIT and SAVE are free.
+screen 1 only: ENV percussion | ARP 2nd/3rd | SEQ fast/slow | PLAY soft/normal. On every screen: GLO a menu, VOICE (organ type)
+Default / Vintage B3 and EXP PEDAL (the swell's floor) -20 dB / silent, GLO the next row, ALGORITHM sets | SAVE your programs. EDIT is free.
 
 ## MIDI (USB and the TRS jack)
 Channel 1 plays the upper manual, 2 the lower one, 3 the pedal (setBfree's `midi.upper/lower/pedals.channel` defaults); other channels play
 the upper one. Notes fold into C2..C7 (pedal: C1..G3, MIDI 24 to 55). The drawbars 70..78 follow the channel; the pedal has 16' (70) and 8' (72). **Program change** n selects setBfree program n+1 (its `pgm.controller.offset` default), all 110
 programs of `default.pgm` are in; a program only changes what it names. Programs for the lower manual, pedals, key
 splits are kept but have no effect here (programs set the upper manual). **Controllers** as setBfree's defaults:
-1 Leslie slow/stop/fast (0..42 slow, 43..85 stop, 86..127 fast), 7 and 11 swell (0 still about 10 %, -20 dB, as a B3's pedal; setBfree goes to silence), 30 vibrato on (lower), 31 (upper), 95 routing (off, lower, upper, both), 64 rotary toggle, 65 overdrive on,
+1 Leslie slow/stop/fast (0..42 slow, 43..85 stop, 86..127 fast), 7 and 11 swell (0 still about 10 %, -20 dB, as a B3's pedal; setBfree goes to silence; NRPN 3/4 sets this floor), 30 vibrato on (lower), 31 (upper), 95 routing (off, lower, upper, both), 64 rotary toggle, 65 overdrive on,
 66 and 80 percussion on, 81 soft, 82 fast, 83 2nd harmonic (64 and up), 92 vibrato knob, 93 overdrive drive (0..20), **91 reverb mix** (setBfree's `reverb.mix`, 0..127, default 12),
 70..78 drawbars **inverted as in setBfree** (127 = pushed in, 0 = fully out), 120 and 123 notes off.
 Not used: 94 convolution. As in setBfree, a program that sets the vibrato knob does not
@@ -44,7 +45,8 @@ the settings). 2/0 to 2/7 with 14 bits (CC 6 = MSB, then CC 38 = LSB; the value 
 default: 2/0 horn slow, 2/1 horn fast, 2/2 drum slow, 2/3 drum fast in 0.1 rpm (403, 4234, 360, 3573); 2/4 horn acceleration, 2/5 horn
 deceleration, 2/6 drum acceleration, 2/7 drum deceleration as the time constant in ms (161, 321, 4127, 1371). Saved with the settings, for all
 programs. 3/0 setBfree's `osc.tuning` in 0.1 Hz (4400 = 440 Hz; rounded to whole Hz, 4300..4500), 3/1 `osc.attack.click.level` (the key click) in 0.1 %
-(500 = 0.5), 14 bits as well, saved with the settings. An RPN (CC 101 / 100) in between makes data entry go nowhere.
+(500 = 0.5), 14 bits as well, saved with the settings. 3/4 the swell's floor, how loud the swell pedal is when closed, 0..127 of full
+(13 = -20 dB as a B3's, the default; 0 = silence as setBfree), saved with the settings. An RPN (CC 101 / 100) in between makes data entry go nowhere.
 
 **SysEx (the web editor).** `F0 7D 42 33 CMD ... F7` (7D: the ID for non-commercial use, then "B3"), USB only:
 
@@ -141,6 +143,15 @@ table is the same, checked against setBfree's `keyContrib`), the pedal setBfree'
 pedal and the percussion never do (setBfree mixes the swell bus, the scanner's output and the percussion after it). Key compression counts every key
 down, the percussion's single trigger only the upper manual's. A wheel on both buses costs one sine and two products. Measured on the host, 10 + 10 + 4 keys
 with chorus, percussion, overdrive, Leslie and reverb take 6 % more than 10 upper keys; the extra wheels cost more on the FM-1.
+
+## Organ types
+
+The web editor (Tone and Reverb, Extended parameters) has an **Organ type**: *Default* is setBfree's own sound, unchanged; *Vintage B3*
+is voiced after recordings of a Synchronus 91 and a Hammond SK1: harmonics of the wheels, a level per wheel, a Hammond's 3 dB drawbar
+steps and a softer key compression. A **Crosstalk** slider (0 to 200 %, 100 % = setBfree's) sets the crosstalk between wheels. What is
+changed, with the numbers and how they were measured: [docs/ORGAN_TYPES.md](docs/ORGAN_TYPES.md). For a Raspberry Pi running setBfree
+the same voicing is in [data/vintage-b3.cfg](data/vintage-b3.cfg) (harmonics, tilt and crosstalk; the drawbar law and the key
+compression are compiled into setBfree).
 
 ## Not in it (yet)
 Tonewheel waveform colouring, setBfree's equalisation curve, the lower and pedal drawbars in programs, key splits.

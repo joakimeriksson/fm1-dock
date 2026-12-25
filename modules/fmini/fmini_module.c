@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* FMINI-1: FMini-1's FMINI engine (Ruppert, github.com/ruppert/fmini-1, 2.5.13) as a fm1-dock module: a monosynth in
+/* FMINI-1: FMini-1's FMINI engine (Ruppert, github.com/ruppert/fmini-1, 2.6.0) as a fm1-dock module: a monosynth in
  * the style of the classic three-oscillator Moogs (three polyBLEP oscillators and noise, the mixer's soft overload, the
  * Minimoog-style 24 dB ladder with its own contour), its 200 factory patches and its effects (FMini-1's own: DRIVE,
  * CHORUS, DELAY, REVERB; fx_taken.c), FMini-1's code (take.py). Under it the slice of FMini-1's host the engine reads
@@ -1087,7 +1087,7 @@ static int init(const hb_host_t *h)
         patch_select(0);
     }
     save_at = 0;
-    H->log_u32("fmini: FMini-1 2.5.13, patches", npatches());
+    H->log_u32("fmini: FMini-1 2.6.0, patches", npatches());
     return 0;
 }
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* B3 ORGAN: R-Jeb's tonewheel organ (github.com/R-Jeb/setBfree-fm1, B3 ORGAN 0.7.4), modelled on setBfree (91 wheels,
+/* B3 ORGAN: R-Jeb's tonewheel organ (github.com/R-Jeb/setBfree-fm1, B3 ORGAN 0.8.1), modelled on setBfree (91 wheels,
  * nine drawbars, setBfree's tapering and leakage, key click, vibrato and chorus, percussion, overdrive, reverb and a
  * Leslie; its 110 programs and default controllers; three manuals: upper, lower, pedal), as a fm1-dock module for the
  * FM-1 and SMK-37 alike (one .dock: init() reads the host's board into b3_smk): its own app (b3/b3.c, split by take.py:

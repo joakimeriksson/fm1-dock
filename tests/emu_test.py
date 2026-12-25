@@ -298,7 +298,7 @@ def fmini_cases():
     # MINI LEAD (F001, LEGATO): a key sounds, silent before, and stops
     s, log = run("fmini", pick("FMINI-1") + ",1800:21,2800:21^", 4200)
     worst = float(log.split("worst ")[1].split("(")[1].split(" %")[0])
-    check("fmini", "fmini: FMini-1 2.5.13, patches 000000c8" in log and peak(s, 0.0, 1.5) == 0 and
+    check("fmini", "fmini: FMini-1 2.6.0, patches 000000c8" in log and peak(s, 0.0, 1.5) == 0 and
           peak(s, 1.9, 2.7) > 1000 and peak(s, 3.9, 4.1) < peak(s, 1.9, 2.7) // 20 and " 0 overruns" in log,
           f"FMINI-1 plays MINI LEAD on a key and stops; worst {worst} % of a block")
 
@@ -337,11 +337,12 @@ def fmini_cases():
           f"ladder ({b[4]:.2f} -> {b[5]:.2f})")
 
     # the arpeggiator: SINE SOLO (its TEMPO 120), ARP on (the ARP button: UP, 1/16, one octave), C4 and G4 held: the two
-    # notes in turn, a step each 125 ms; with HOLD (CC 60) the arpeggio goes on after the keys are let go
+    # notes in turn, a step each 125 ms; with HOLD (CC 60) the arpeggio goes on after the keys are let go. Its sends at 0
+    # (CC 91, 94, 93): FMini-1 2.6.0's delay and reverb tail would be heard after the keys (about 11 % of the arpeggio)
     def steps(t, t0, t1):
         f = [upward(t, t0 + 0.125 * i + 0.02, t0 + 0.125 * i + 0.06) for i in range(int((t1 - t0) / 0.125))]
         return sum(1 for x in f if abs(x - 261.6) < 40), sum(1 for x in f if abs(x - 392) < 50), f
-    m = pick("FMINI-1") + ",1300:mc004,1500:10,1550:10^,1800:m903c64,1800:m904364,3300:m803c00,3300:m804300"
+    m = pick("FMINI-1") + ",1300:mc004,1400:mb05b00,1420:mb05e00,1440:mb05d00,1500:10,1550:10^,1800:m903c64,1800:m904364,3300:m803c00,3300:m804300"
     s, log = run("fmini_arp", m, 4200)
     lo, hi, f = steps(s, 1.9 - 0.2, 3.1 - 0.2)    # (the WAV starts ~0.2 s after boot)
     after = rms_left(s, 3.6 - 0.2, 4.0 - 0.2)
@@ -392,7 +393,7 @@ def atek_cases():
     """ATEK303: Animatek's acid machine (modules/atek303): its effects on the second core, on core 0 without it"""
     s, log = run("atek303", pick("ATEK303") + ",2000:12,2050:12^", 5000)
     worst = float(log.split("worst ")[1].split("(")[1].split(" %")[0])
-    check("atek303", "atek303: ATEK303 1.2" in log and peak(s, 0.0, 1.8) == 0 and peak(s, 2.5, 5.0) > 1000 and
+    check("atek303", "atek303: ATEK303 1.6.1" in log and peak(s, 0.0, 1.8) == 0 and peak(s, 2.5, 5.0) > 1000 and
           " 0 overruns" in log and worst < 85, f"ATEK303: PLAY starts its pattern; worst {worst} % of a block")
     s, log = run("atek303_key", pick("ATEK303") + ",2000:21,3500:21^", 4000)
     check("atek303_key", peak(s, 0.0, 1.8) == 0 and peak(s, 2.1, 3.4) > 1000 and " 0 overruns" in log,

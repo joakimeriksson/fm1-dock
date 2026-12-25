@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """modules/amb/amb/ from AMB-1's own tree (github.com/charlesvestal/fm1-amb, with its base/ submodule, fm1-base): its
-app, UI, pieces and engine unchanged (MPL-2.0, file by file), and from fm1-base the platform interface (plat.h), its
+app, UI, pieces and engine unchanged (MPL-2.0, file by file), and from fm1-base the platform interface (plat.h, plat_uid.h), its
 maths (fastmath.h), its drawing (gfx.c) and its fonts (felucca_font.h, made by fm1-base's tools/gen_font.py: Pillow).
 One change for a module's RAM: the .pool section (fm1-base's second RAM region) is gone, a module's RAM is one region
 the host clears. The platform under it is fm1-dock's: amb_platform.inc. Run it again on a new AMB-1:
-    modules/amb/take.py ~/src/fm1-amb [FONT_H]        (AMB-1 7797f4e, fm1-base 934e40d)
+    modules/amb/take.py ~/src/fm1-amb [FONT_H]        (AMB-1 1.3.3 b552bd0, fm1-base 97bb325)
 gen_font.py needs Pillow with libraqm (Debian's python3-pil and libraqm0 have it; macOS's wheels may not): FONT_H is
 its output made elsewhere, e.g.
     docker run --rm -v "$PWD:$PWD" -w ~/src/fm1-amb debian:bookworm-slim sh -c \
@@ -21,7 +21,7 @@ out = Path(__file__).resolve().parent / "amb"
 out.mkdir(exist_ok=True)
 for f in ["app/app.c", "app/app.h", "app/project.c", "app/ui.c", "app/dsp/amb.c", "app/dsp/amb.h"]:
     shutil.copy(src / f, out / Path(f).name)
-for f in ["include/plat.h", "include/fastmath.h", "device/gfx.c"]:
+for f in ["include/plat.h", "include/plat_uid.h", "include/fastmath.h", "device/gfx.c"]:
     shutil.copy(base / f, out / Path(f).name)
 for f, to in [("LICENSE", "LICENSE"), ("LICENSING.md", "LICENSING.md"),
               ("base/assets/fonts/Barlow-OFL.txt", "Barlow-OFL.txt"),

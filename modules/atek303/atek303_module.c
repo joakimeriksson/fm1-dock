@@ -113,7 +113,7 @@ static int atm_init(const hb_host_t *h)
     app_ui_init();
     atm_lights(1);
     hb_play_entry(H, atm_key_play);
-    H->log("atek303: ATEK303 1.2 (animatek/FM1-Animatek 564b7a0)");
+    H->log("atek303: ATEK303 1.6.1 (animatek/FM1-Animatek 3eaf19b)");
     return 0;
 }
 

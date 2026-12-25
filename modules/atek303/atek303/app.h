@@ -36,5 +36,11 @@ void app_frame(void);
 void app_input_only(void);
 void app_say(const char *a, const char *b);
 
+/* the web editor's SysEx (F0 7D 41 54 ..., app.c "the web editor's SysEx"): frames for the app, answers with
+ * plat_sysex_send; main loop */
+#define APP_SYSEX
+int app_sysex(const uint8_t *p, uint32_t n);
 #define APP_HOST_EXPECT
+#define APP_HOST_SPEAKDUMP
+void app_speak_dump(void);
 int app_expect(const char *what, int *got);

@@ -30,7 +30,7 @@
 #define APP_NAME "B3 ORGAN"
 #endif
 #ifndef APP_VER
-#define APP_VER "0.7.4"
+#define APP_VER "0.8.1"
 #endif
 #define FELUCCA_UART 0
 #define FS 44100u

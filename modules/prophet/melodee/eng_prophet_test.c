@@ -1,24 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kerem Kilic (Ellic Studio) */
 #include "performance_options.h"
+#include "p5_patch.h"   /* the part's patch: a Rev-4 program (where the firmware keeps it) */
+/* fm1-dock: no p5_presets.c (Sequential's programs, take.py) */
 /* Prophet prototype: native patches and five (experimental dual-core: eight) voices, with two provisional
  * filter characters. Stored engine ID 19 is independent of legacy ANALOG.
- * MELODEE_PROPHET_PROTOTYPE additionally aliases ID 0 for measurement rigs. */
+ * MELODEE_PROPHET_PROTOTYPE additionally aliases ID 0 for measurement rigs.
+ * The engine only (a synth module on the device: firmware/modules/prophet): the parts' programs, their format and
+ * the voice count are the firmware's (p5_parts.h), Sequential's programs and the presets made from them too
+ * (prophet_programs.c); the pitch wheel's range is the program's (p5_bend_range: voice.c sets its target) */
 #include "x0x/fastmath.h"
-#include "prophet_patch.c"
-#include "melodee_prophet_factory.h"   /* Sequential's 200 v1.03 programs (tools/gen_prophet_factory.py) */
-#if MELODEE_DUAL_CORE
-#define P5_POLY 8u
-#else
-#define P5_POLY 5u
-#endif
-static uint32_t p5_poly(void)
-{
-#if MELODEE_DUAL_CORE
-    if (audio_worker_online) return P5_POLY;
-#endif
-    return 5u;
-}
 typedef struct { float value; uint8_t stage; } p5_env_t;
 typedef struct {
     uint32_t phase[2];
@@ -39,18 +30,10 @@ typedef struct {
 } p5_render_params_t;
 typedef struct { p5_voice_t voice[P5_POLY]; uint32_t lfo; int32_t lfo_value, last_pitch, mod_noise, dc_x1, dc_y1; float wheel[CTL * P5_OVERSAMPLE], wheel_pitch[CTL * P5_OVERSAMPLE]; uint8_t value[56],input_key[56],base_valid; int16_t base_e[8]; int32_t coarse_a,coarse_b,fixed_b,fine_b; p5_render_params_t base; } p5_part_t;
 static p5_part_t *p5_part(uint32_t part);
-static p5_patch_t p5_patch[NPART];   /* fm1-dock: one RAM region (take.py) */
-static uint8_t p5_ready[NPART];
-static p5_patch_t *p5_patch_of(const track_t *t)
-{
-    uint32_t k = (uint32_t)(t - trk) % NPART;
-    if (!p5_ready[k]) { p5_patch_init(&p5_patch[k]); p5_ready[k] = 1; }
-    return &p5_patch[k];
-}
 static inline __attribute__((always_inline)) p5_voice_t *p5_voice(track_t *t, voice_t *v)
 {
-    p5_part_t *part = p5_part((uint32_t)(t - trk));
-    return part ? &part->voice[(uint32_t)(v - t->v) % P5_POLY] : 0;
+    p5_part_t *part = p5_part(trk_ix(t));
+    return part ? &part->voice[voice_ix(t, v) % P5_POLY] : 0;
 }
 /* Integer phase counters retain low-frequency tuning precision. Everything
  * after phase conversion is normalized fp32, including BLEP and saturation. */
@@ -126,13 +109,13 @@ static void p5_note_on(track_t *t, voice_t *v)
              * VCA. Seed that state when waking an otherwise silent voice. */
             s->z[0]=0.5f;s->z[2]=-0.5f;
         }
-        s->noise = (int32_t)(0x5A1793u + v->age * 17u + (uint32_t)(v-t->v) * 101u);
+        s->noise = (int32_t)(0x5A1793u + v->age * 17u + voice_ix(t, v) * 101u);
     }
     if (!voice_was) {
-        p5_part_t *part=p5_part((uint32_t)(t-trk));
+        p5_part_t *part=p5_part(trk_ix(t));
         s->glide_pitch=part->last_pitch ? part->last_pitch : v->pitch16;
     }
-    p5_part((uint32_t)(t-trk))->last_pitch=v->pitch16;
+    p5_part(trk_ix(t))->last_pitch=v->pitch16;
     s->filter.stage = s->amp.stage = 1;
     /* 0 is the stable Rev 4 position, 127 the loose Rev 1: most factory
      * programs use 0, many 42 (Rev 3), few 127. */
@@ -237,15 +220,16 @@ static __attribute__((noinline)) void p5_cache_update(track_t *t,p5_part_t *s,co
     c->lb=(float)(clamp(q[P5_LEVEL_B]+t->p[P_E7],0,127)*258)/32768.0f;c->ln=(float)(q[P5_NOISE]*258)/32768.0f;
     c->wheel=s->wheel;c->wheel_pitch=s->wheel_pitch;
 }
-static void p5_update_bend(track_t *t);
+/* the pitch wheel's range: the program's BEND (voice.c trk_bend_own sets the wheel's target from it before p5_block) */
+static int32_t p5_bend_range(const track_t *t) { return (clamp(p5_patch_of(t)->raw[P5_BEND],0,11)+1)*256; }
 static void p5_block(track_t *t)
 {
-    p5_part_t *s=p5_part((uint32_t)(t-trk));const uint8_t *p=p5_patch_of(t)->raw;
-    if(!s)return;p5_update_bend(t);
+    p5_part_t *s=p5_part(trk_ix(t));const uint8_t *p=p5_patch_of(t)->raw;
+    if(!s)return;
     /* Raw-to-DSP clamping is part-wide; envelopes and all voices share it. */
     p5_cache_update(t,s,p);
     uint32_t inc=P5_LFO_INC[p5_value(p,P5_LFO_RATE)]/P5_OVERSAMPLE;
-    uint32_t live=0;for(uint32_t i=0;i<NVOICE;i++)live|=t->v[i].active;
+    uint32_t live=0;for(uint32_t i=0;i<NVOICE;i++)live|=trk_voice(t, i)->active;
     if(!live){
         /* Keep the wheel clock and noise sequence exact while skipping
          * stateless modulation buffers that no voice can read. */
@@ -258,25 +242,9 @@ static void p5_block(track_t *t)
     void (*volatile run)(p5_part_t *,const uint8_t *,uint32_t,float,float)=p5_mod_samples_run;
     run(s,p,inc,amount,(float)p5_value(p,P5_WHEEL_MIX)*(1.0f/127.0f));
 }
-static uint32_t p5_cap(const track_t *t)
-{
-    const uint8_t *p=p5_patch_of(t)->raw;
-    return p[P5_UNISON] && t->p[P_VOICE]==V_UNISON ?
-        (uint32_t)clamp(p[P5_UNISON_COUNT]?p[P5_UNISON_COUNT]:5,1,(int32_t)p5_poly()) : p5_poly();
-}
 static void p5_legato(track_t *t,voice_t *v)
 {
     if(p5_patch_of(t)->raw[P5_RETRIGGER]&1u){p5_voice_t *s=p5_voice(t,v);if(s)s->filter.stage=s->amp.stage=1;}
-}
-/* Native performance controls become the track's allocator settings at load
- * or native edit. Afterwards Melodee's VOICE/PRIO/DETUNE pages can override. */
-static void p5_track_accept(track_t *t)
-{
-    const uint8_t *p=p5_patch_of(t)->raw;
-    t->p[P_VOICE]=p[P5_UNISON]?V_UNISON:V_POLY;
-    t->p[P_PRIO]=p[P5_RETRIGGER]<2u?1:0;
-    t->p[P_DETUNE]=clamp(p[P5_UNISON_DETUNE],0,7)*127/7;
-    t->p[P_ALLOC]=1; /* repeated keys reuse a voice, as the original does */
 }
 
 /* Four trapezoidal one-poles with an algebraic feedback solution. Curtis
@@ -399,7 +367,7 @@ static __attribute__((section(".ram_text.p5"))) void p5_samples(p5_voice_t *rest
         sum*=1.0f/P5_OVERSAMPLE;
         float gain=ae*c->amp_velocity*(1.0f+(float)s->amp_drift/32768.0f);
         float amp=((float)m->amp0+(float)(m->amp1-m->amp0)*time)*(1.0f/32768.0f);
-        last=(int32_t)(sum*gain*amp*(2.0f*VOICE_FS));out[i]+=last;
+        last=dith_cutf(sum*gain*amp*(2.0f*VOICE_FS),i+(uint32_t)m->amp1);out[i]+=last;
     }
     s->last_pcm=last;
 }
@@ -466,7 +434,7 @@ static void p5_post(track_t *t,int32_t *out,uint32_t n,uint32_t nr)
 #if MELODEE_DUAL_CORE
     p5_join();
 #endif
-    p5_part_t *P=p5_part((uint32_t)(t-trk)%NPART);
+    p5_part_t *P=p5_part(trk_ix(t)%NPART);
     if(!P)return;
     if(!nr){P->dc_x1=P->dc_y1=0;return;}
     void (*volatile run)(p5_part_t *,int32_t *,uint32_t)=p5_dc_samples;
@@ -478,7 +446,7 @@ static void p5_post(track_t *t,int32_t *out,uint32_t n,uint32_t nr)
 static void p5_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
     p5_voice_t *s=p5_voice(t,v);
-    p5_part_t *part=p5_part((uint32_t)(t-trk)%NPART);
+    p5_part_t *part=p5_part(trk_ix(t)%NPART);
     const uint8_t *p=p5_patch_of(t)->raw;
     if (!s || !part) return;
     /* A budget victim is already inactive when the common renderer delivers
@@ -500,8 +468,8 @@ static void p5_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     const uint8_t *q=part->value;
     float f0=s->filter_prev, a0=s->amp_prev;
     int curtis=!!p[P5_FILTER_REV];
-    float f1=p5_env_tick(&s->filter,v->gate,p,P5_ATTACK_FILTER,P5_DECAY_FILTER,P5_SUSTAIN_FILTER,P5_RELEASE_FILTER,s->env_drift,q,!curtis,midi_verb[t-trk]);
-    float a1=p5_env_tick(&s->amp,v->gate,p,P5_ATTACK_AMP,P5_DECAY_AMP,P5_SUSTAIN_AMP,P5_RELEASE_AMP,s->env_drift,q,0,midi_verb[t-trk]);
+    float f1=p5_env_tick(&s->filter,v->gate,p,P5_ATTACK_FILTER,P5_DECAY_FILTER,P5_SUSTAIN_FILTER,P5_RELEASE_FILTER,s->env_drift,q,!curtis,midi_verb[trk_ix(t)]);
+    float a1=p5_env_tick(&s->amp,v->gate,p,P5_ATTACK_AMP,P5_DECAY_AMP,P5_SUSTAIN_AMP,P5_RELEASE_AMP,s->env_drift,q,0,midi_verb[trk_ix(t)]);
     s->filter_prev=f1; s->amp_prev=a1;
     int32_t glide=0;
     if(p[P5_GLIDE]){
@@ -542,8 +510,8 @@ static void p5_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     /* An indirect call crosses the XIP/RAM distance beyond direct branch range. */
     void (*volatile run)(p5_voice_t *,const uint8_t *,int32_t *,uint32_t,const vmod_t *,const p5_render_params_t *)=p5_samples;
 #if MELODEE_DUAL_CORE
-    uint32_t next=(uint32_t)(v-t->v)+1u;
-    while(next<NVOICE && !t->v[next].active)next++;
+    uint32_t next=voice_ix(t, v)+1u;
+    while(next<NVOICE && !trk_voice(t, next)->active)next++;
     if(!p5_pending && audio_worker_online && n<=CTL && next<NVOICE){
         p5_job.voice=s;p5_job.patch=p;p5_job.params=c;p5_job.modulation=*m;p5_job.n=n;
         if(audio_worker_submit(p5_worker_kernel,0)){
@@ -564,47 +532,25 @@ static void p5_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     run(s,p,out,n,m,&c);
 }
 
-/* Sequential's factory program k (0..P5_FACTORY_N-1), unpacked (tools/gen_prophet_factory.py pack) */
-static void p5_factory(uint32_t k,p5_patch_t *p)
-{
-    if(!RES_OK()){p5_patch_init(p);return;}         /* (res.c: the factory programs not installed) */
-    const uint8_t *b=P5_FPACK+k*P5_FACTORY_BYTES;
-    uint32_t pos=0;
-    for(uint32_t i=0;i<P5_RAW_MAX;i++){
-        uint32_t v=0;
-        for(uint32_t j=0;j<P5_FWIDTH[i];j++,pos++)v|=(uint32_t)(b[pos>>3]>>(pos&7u)&1u)<<j;
-        p->raw[i]=(uint8_t)(P5_FBASE[i]+v);
-    }
-    p->size=P5_RAW_MAX;p->model=0x32;p->command=2;p->group=(uint8_t)(k/40u);p->program=(uint8_t)(k%40u);
-}
-/* INIT, then Sequential's factory programs in their order (111..588 on the
- * Prophet: preset k is program k-1 of the v1.03 bank), named as the programs are. Dry, as the Prophet. */
-static void p5_preset_make(uint32_t k,preset_t *pr,char *name)
-{
-    p5_patch_t p;
-    pr->env[2]=127;
-    if(!k){str_cpy(name,"INIT PROPHET",21);return;}
-    p5_factory(k-1u,&p);p5_patch_name(name,&p);
-}
-/* A factory preset's native program; preset 0 is INIT. */
-static void p5_preset_loaded(track_t *t,uint32_t pi)
-{
-    p5_patch_t *p=p5_patch_of(t);
-    if(pi && pi<=P5_FACTORY_N)p5_factory(pi-1u,p);else p5_patch_init(p);
-    p5_track_accept(t);
-}
 /* Serial hardware measurements justify three units per voice. The opt-in
  * paired path provisionally charges two: eight voices fill the same sixteen
  * units, so adding another track still steals voices. Validate on hardware. */
 static uint32_t p5_units(const track_t *t) { (void)t; return p5_poly()>5u?2u:3u; }
+static uint32_t p5_state(const track_t *t) { (void)t; return sizeof(p5_part_t); }   /* (engine_t.state) */
+/* fm1-dock: no p5_ui.c, p5_sysex.c (take.py) */
 static const engine_t ENG_P5_TEST = {
     .name="PROPHET", .page_title={"FILTER/TUNE","PW/MIX"},
     .edit={{"CUT",F_INT,-63,63,0,0,0},{"RES",F_INT,-63,63,0,0,0},
            {"TUNA",F_SEMI,-24,24,0,0,0},{"TUNB",F_SEMI,-24,24,0,0,0},
            {"PWA",F_INT,-63,63,0,0,0},{"PWB",F_INT,-63,63,0,0,0},
            {"MIXA",F_INT,-63,63,0,0,0},{"MIXB",F_INT,-63,63,0,0,0}},
-    .preset_make=p5_preset_make,.npresets=P5_FACTORY_N+1u,.poly=P5_POLY,.ownenv=1,
+    .npresets=P5_FACTORY_N+1u,.poly=P5_POLY,.ownenv=1,
     .note_on=p5_note_on,.render=p5_render,.done=p5_done,.block=p5_block,.units=p5_units,.cap=p5_cap,.legato=p5_legato,
     .post=p5_post,
-    .knob={P_E0,P_E1,P_RESERVED34,P_RESERVED36}
+    .knob={P_E0,P_E1,P_RESERVED34,P_RESERVED36},
+    .state=p5_state,
+    .wclass=1,
+    .menv=p5_env_source,           /* (the matrix's ENV: the amp envelope as it was last rendered) */
+    .caps=MOD3_CAP_WHEEL,          /* (its LFO amount and Poly-Mod read the wheel: no SMK-37 vibrato) */
+    .bend_range=p5_bend_range,
 };

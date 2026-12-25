@@ -58,6 +58,7 @@ typedef struct {
 
     /* Open303 state */
     float tuning, cutoff, env_mod, accent, normal_decay, accent_decay;
+    float cut_lo;                     /* CUTOFF's bottom, Hz (AT_OPT_CUT_MIN): its top stays 2394 Hz */
     float env_scaler, env_offset, accent_gain, osc_freq, pitch_wheel, amp_scaler;
     int note_list;                    /* Open303's note list, as the module uses it: empty or not */
     int idle;
@@ -112,10 +113,13 @@ enum {
     AT_OPT_SAT,         /* output saturation: none soft hard  [1] */
     AT_OPT_DRIFT,       /* analogue drift: none subtle marked heavy  [1] */
     AT_OPT_UNIT,        /* unit (the DAC's error pattern): 1..4  [0] */
+    AT_OPT_CUT_MIN,     /* CUTOFF's bottom: 314 Hz (the 303's), 60 Hz or 30 Hz (with ENV MOD at 0, closed it is almost
+                           silent, -45 dB, as on a TD-3: the 303's envelope still opens it a little)  [0] */
     AT_NOPTS
 };
 extern const uint8_t AT_OPT_N[AT_NOPTS];      /* how many choices each */
 extern const uint8_t AT_OPT_DEFAULT[AT_NOPTS];
+extern const float AT_CUT_MIN_HZ[3];           /* AT_OPT_CUT_MIN's choices, Hz */
 void at_option(at_voice_t *v, int opt, int idx);   /* between blocks */
 void at_set(at_voice_t *v, int param, float value);   /* 0..1 */
 

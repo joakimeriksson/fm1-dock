@@ -6,7 +6,7 @@
  * render timed here). As modules/fomni/fomni_platform.inc, which FiMba-1's grew from. */
 #include <stdint.h>
 #include "hb_fm1.h"
-#define OM_VERSION "0.6.1"                      /* (FiMba-1's VERSION, on its Setup page) */
+#define OM_VERSION "0.7.0"                      /* (FiMba-1's VERSION, on its Setup page) */
 #include "app.h"                                /* (plat.h: the panel, the store objects) */
 
 void *memcpy(void *d, const void *s, unsigned n);   /* (modules/lib/hb_lib.c) */
@@ -129,6 +129,16 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 #define FIMBA_CV_ROWS 8u                        /* the canvas: 240 x 8 (FiMba-1's 240 x 144, 68 KiB, does not fit
                                                  * beside its engine's 266 KiB) */
 #include "gfx.c"
+
+/* ---- the screen reader (FiMba-1's announce.c, over USB, 0.7.0): not in a module */
+#define ANN_MAX 240u
+#define ANN_NOW 1u
+#define ANN_KEEP 2u
+static int ann_on(void) { return 0; }
+static void ann_say(const char *a, const char *b, uint32_t flags) { (void)a; (void)b; (void)flags; }
+static void ann_later(const char *s, uint32_t flags, uint32_t quiet_ms, uint32_t now) { (void)s; (void)flags; (void)quiet_ms; (void)now; }
+static int ann_where(void) { return 0; }
+static void ann_tick(uint32_t now) { (void)now; }
 
 /* ---- the bands in strips: FiMba-1 draws a band (the header's 28 rows, the kalimba's 144, the knobs' 68) into a canvas
  * as tall; here fimba_frame() has it drawn once a strip, cv_top rows down, all of it clipped to the strip (gfx.c's
