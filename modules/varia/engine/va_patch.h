@@ -28,7 +28,7 @@ typedef struct { char magic[4]; char name[16]; int16_t c[VC_N]; int16_t p[4][VP_
     {{"RATE", 0, 127, 24, MU_RATE}, {"DEPTH", 0, 127, 80, MU_INT}, {"FEEDBK", -63, 63, 40, MU_SIGN}, {"SYNC", 0, 23, 0, MU_SYNC}, {"MANUAL", 0, 127, 30, MU_FMS}, {"MIX", 0, 127, 64, MU_PCT}}, \
     {{"RATE", 0, 127, 96, MU_RATE}, {"DEPTH", 0, 127, 80, MU_INT}, {"SHAPE", 0, 3, 0, MU_SHAPE}, {"SYNC", 0, 23, 0, MU_SYNC}, {"", 0, 0, 0, MU_INT}, {"", 0, 0, 0, MU_INT}}, \
     {{"RATE", 0, 127, 64, MU_RATE}, {"DEPTH", 0, 127, 100, MU_INT}, {"SHAPE", 0, 3, 0, MU_SHAPE}, {"SYNC", 0, 23, 0, MU_SYNC}, {"", 0, 0, 0, MU_INT}, {"", 0, 0, 0, MU_INT}}, \
-    {{"BITS", 1, 16, 8, MU_BITS}, {"DOWN", 1, 48, 4, MU_SRATE}, {"MIX", 0, 127, 127, MU_PCT}, {"TONE", 0, 127, 127, MU_INT}, {"", 0, 0, 0, MU_INT}, {"", 0, 0, 0, MU_INT}}, \
+    {{"BITS", 3, 16, 8, MU_BITS}, {"DOWN", 1, 48, 4, MU_SRATE}, {"MIX", 0, 127, 127, MU_PCT}, {"TONE", 0, 127, 127, MU_INT}, {"", 0, 0, 0, MU_INT}, {"", 0, 0, 0, MU_INT}}, \
     {{"FREQ", 0, 127, 64, MU_RFREQ}, {"MIX", 0, 127, 100, MU_PCT}, {"TRACK", 0, 1, 0, MU_ONOFF}, {"", 0, 0, 0, MU_INT}, {"", 0, 0, 0, MU_INT}, {"", 0, 0, 0, MU_INT}}}
 
 #endif

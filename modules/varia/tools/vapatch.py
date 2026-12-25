@@ -87,7 +87,7 @@ MFX_TYPES = [
                  ("SYNC", 0, 23, 0, "SYNC")]),
     ("AUTOPAN", [("RATE", 0, 127, 64, "RATE"), ("DEPTH", 0, 127, 100, "INT"), ("SHAPE", 0, 3, 0, "SHAPE"),
                  ("SYNC", 0, 23, 0, "SYNC")]),
-    ("CRUSH", [("BITS", 1, 16, 8, "BITS"), ("DOWN", 1, 48, 4, "SRATE"), ("MIX", 0, 127, 127, "PCT"),
+    ("CRUSH", [("BITS", 3, 16, 8, "BITS"), ("DOWN", 1, 48, 4, "SRATE"), ("MIX", 0, 127, 127, "PCT"),
                ("TONE", 0, 127, 127, "INT")]),
     ("RINGMOD", [("FREQ", 0, 127, 64, "RFREQ"), ("MIX", 0, 127, 100, "PCT"), ("TRACK", 0, 1, 0, "ONOFF")]),
 ]

@@ -67,7 +67,7 @@ export const MFX_TYPES = [
   ["FLANGER", [["RATE", 0, 127, 24, "RATE"], ["DEPTH", 0, 127, 80, "INT"], ["FEEDBK", -63, 63, 40, "SIGN"], ["SYNC", 0, 23, 0, "SYNC"], ["MANUAL", 0, 127, 30, "FMS"], ["MIX", 0, 127, 64, "PCT"]]],
   ["TREMOLO", [["RATE", 0, 127, 96, "RATE"], ["DEPTH", 0, 127, 80, "INT"], ["SHAPE", 0, 3, 0, "SHAPE"], ["SYNC", 0, 23, 0, "SYNC"]]],
   ["AUTOPAN", [["RATE", 0, 127, 64, "RATE"], ["DEPTH", 0, 127, 100, "INT"], ["SHAPE", 0, 3, 0, "SHAPE"], ["SYNC", 0, 23, 0, "SYNC"]]],
-  ["CRUSH", [["BITS", 1, 16, 8, "BITS"], ["DOWN", 1, 48, 4, "SRATE"], ["MIX", 0, 127, 127, "PCT"], ["TONE", 0, 127, 127, "INT"]]],
+  ["CRUSH", [["BITS", 3, 16, 8, "BITS"], ["DOWN", 1, 48, 4, "SRATE"], ["MIX", 0, 127, 127, "PCT"], ["TONE", 0, 127, 127, "INT"]]],
   ["RINGMOD", [["FREQ", 0, 127, 64, "RFREQ"], ["MIX", 0, 127, 100, "PCT"], ["TRACK", 0, 1, 0, "ONOFF"]]]];
 export const MAGIC = "VAP3";                      // "VAP2": the same without the MFX fields (MFX off)
 export const SIZE = 4 + 16 + 2 * (COMMON.length + 4 * PARTIAL.length + MFX.length);

@@ -84,8 +84,13 @@ void va_mfx_reset(va_mfx_t *m)
 void va_mfx_set(va_mfx_t *m, const int16_t *x)
 {
     int t = x[VX_MFX_TYPE] > 0 && x[VX_MFX_TYPE] < VA_MFX_N ? x[VX_MFX_TYPE] : 0, newt = t != m->type;
-    const int16_t *p = &x[VX_MFX_P1];
+    int16_t p[6];                               /* each in its range: a received or hand-made patch's are as they come
+                                                 * (BITS -128 would be NaN, a negative DELAY reads behind the line) */
     for (int i = 0; i < VX_N; i++) m->x[i] = x[i];
+    for (int i = 0; i < 6; i++) {
+        int v = x[VX_MFX_P1 + i], lo = va_mfx_prm[t][i].lo, hi = va_mfx_prm[t][i].hi;
+        p[i] = (int16_t)(v < lo ? lo : v > hi ? hi : v);   /* (m->x keeps the patch's own: render's compare) */
+    }
     if (!ws_made) ws_make();
     m->type = t;
     m->sync = 0;
@@ -330,7 +335,8 @@ void va_mfx_run(va_mfx_t *m, float *L, float *R, int n, float note_hz)
         break;
     }
     case MFX_RINGMOD: {                         /* a sine carrier (a phasor turned a step a frame), the sound times it */
-        int v = m->x[VX_MFX_P1];
+        int v = m->x[VX_MFX_P1], lo = va_mfx_prm[MFX_RINGMOD][0].lo, hi = va_mfx_prm[MFX_RINGMOD][0].hi;
+        v = v < lo ? lo : v > hi ? hi : v;
         float hz = m->track && note_hz > 0.0f ? note_hz * va_mfx_ring_ratio(v) : va_mfx_ring_hz(v);
         if (hz > 18000.0f) hz = 18000.0f;
         float wr = va_cos(VA_TAU * hz / SR), wi = va_sin(VA_TAU * hz / SR), cr = m->cr, ci = m->ci, w = m->mix;

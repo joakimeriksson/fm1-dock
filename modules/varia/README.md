@@ -78,7 +78,7 @@ does (the LFO's shape and depth, the drive's curve, the crushed wave). Every par
 | FLANGER | RATE, DEPTH (up to 5 ms), FEEDBK (-63..63) | SYNC, MANUAL (0.1 .. 4.9 ms), MIX |
 | TREMOLO | RATE, DEPTH, SHAPE (SIN, TRI, SQR, SAW) | SYNC |
 | AUTOPAN | RATE, DEPTH, SHAPE | SYNC |
-| CRUSH | BITS (1 .. 16), DOWN (44.1 kHz / 1 .. 48), MIX | TONE |
+| CRUSH | BITS (3 .. 16), DOWN (44.1 kHz / 1 .. 48), MIX | TONE |
 | RINGMOD | FREQ (20 Hz .. 5 kHz; TRACK on: x 0.125 .. x 7.7 the note), MIX, TRACK | |
 
 RATE is 0.05 .. 20 Hz; SYNC (OFF, 1/64T .. 4 bars) ties it to the tempo instead (GLO's TEMPO; the screen then says

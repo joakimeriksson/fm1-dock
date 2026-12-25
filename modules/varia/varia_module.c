@@ -2535,7 +2535,7 @@ static void draw_step_page(void)
 /* PLAY: a splash while VARIA starts (its wordmark, its version, the tables' build as a bar), then the patch: its
  * label and number, its name, its partials as waveform icons (the pairs' link between), the voices and both cores as
  * bars (at most every 200 ms: draw()), the four knobs' values */
-#define VARIA_VERSION "0.3.0"
+#define VARIA_VERSION "0.3.1"
 static uint32_t t_start;
 static uint32_t played;                         /* VARIA has played since it started (a patch change: no splash) */
 static int splash(void)
