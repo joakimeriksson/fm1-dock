@@ -1352,5 +1352,44 @@
   "screenshot": "media/screen_xchord.png",
   "accent": "#00e0f0",
   "alt": "XCHORD's screen: the chord Am7 (vi) in C major, its notes lit on the keyboard and the CC knobs"
+ },
+ "kr-1": {
+  "file": "kr-1.dock",
+  "version": "2",
+  "source": "modules/kr-1: cmatsuoka/fm1-dock-module-kr-1 72d767f (v2) with cmatsuoka/libkrypton 25c03f8 (0.4.3) (modules/kr-1/take.py), fm1-dock",
+  "by": "Claudio Matsuoka",
+  "songs": "",
+  "title": "KR-1",
+  "module": "KR-1",
+  "author_url": "https://github.com/cmatsuoka",
+  "original": "https://github.com/cmatsuoka/fm1-dock-module-kr-1",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/cmatsuoka/fm1-dock-module-kr-1"
+   },
+   {
+    "label": "libkrypton",
+    "url": "https://github.com/cmatsuoka/libkrypton"
+   },
+   {
+    "label": "demo",
+    "url": "https://cmatsuoka.github.io/kr-79"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "12 drum sounds",
+  "description": "The Korg KR-55 rhythm machine reconstructed: twelve analog drum voices, 16 groups with A/B/C variations (48 rhythms), intro/fill-in, swing and a six-group volume/pan mixer.",
+  "more": "Its sounds are libkrypton's, an integer-only reconstruction of the KR-55's twelve voices and rhythm sequencer. The white keys pick the groups (held together they combine, as on the panel), the black keys A/B/C and the swing switch; PLAY starts, SEQ plays the intro or a fill-in, KNOB4 sets the tempo (38 to 380 BPM). It follows a MIDI clock (GLO: MIDI, SYNC).",
+  "save": "No sounds to save: SAVE (while stopped) keeps the rhythm, tempo and swing; the mixer is kept by itself. Not listed under Presets.",
+  "tags": [
+   "rhythm",
+   "vintage",
+   "drums"
+  ],
+  "kind": "analog",
+  "screenshot": "media/screen_kr-1.png",
+  "accent": "#e76900",
+  "alt": "KR-1's screen: the rhythm playing, its tempo and the sixteen rhythm keys"
  }
 }
