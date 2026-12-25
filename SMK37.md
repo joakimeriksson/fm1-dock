@@ -77,11 +77,13 @@ SMK-37, OPTIONS, and how to start each synth.
 | **4 faders** | | CC 70 .. 73 on the keys' channel |
 | **Mod wheel** | | CC 1 |
 | **Pitch wheel** | | the pitch bend |
-| **Pedal jack** | | **OPTIONS > PEDAL**: SUSTAIN (the default): a switch pedal as the sustain, CC 64 on the keys' channel, either polarity (learnt at power-on: plug the pedal in before switching on), tried on an SMK-37 Elite (BARK EP); EXPRESSION (or EXPR REV, the other way): an expression pedal as CC 11, toe down = full, sweep it heel to toe once; out always, to the synth only if it asks (`HB_F_EXPR`: B3 ORGAN's swell); OFF |
+| **Pedal jack** | | **OPTIONS > PEDAL**: SUSTAIN (the default): a switch pedal as the sustain, CC 64 on the keys' channel, either polarity (learnt at power-on: plug the pedal in before switching on), tried on an SMK-37 Elite (BARK EP); EXPRESSION (or EXPR REV, the other way): an expression pedal as CC 11, toe down = full, sweep it heel to toe once (plugged in before or after switching on); out always, to the synth only if it asks (`HB_F_EXPR`: B3 ORGAN's swell); OFF |
 | **KNOB BANK · FADER BANK · < · >** | | to a module that asks for them (`HB_F_XBTN`), with their LEDs: Scintilla's (below) |
 
 The outer keys, pads, faders and wheels go to the module running as MIDI, and out over USB-MIDI too: the keyboard
-is a controller for your computer as well. A module's own manual applies to the rest (CS-1's pages, FM-1 SID's
+is a controller for your computer as well. The outer keys play on from the middle ones: in a synth with no panel of
+its own they go in as the middle keys do (its patch's octave on them too); in one that has its own OCTAVE buttons
+they follow its octave, which it tells the host (or which the host takes from the notes its keys ask for). A module's own manual applies to the rest (CS-1's pages, FM-1 SID's
 editor, ...): where it says KNOB1..4, those are K5..K8 here.
 
 A module can use the pad lights as a beat indicator. The module chooses which pads to light, and a pad still
