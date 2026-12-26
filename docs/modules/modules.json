@@ -364,6 +364,44 @@
   "accent": "#e8913a",
   "alt": "Niagara Drift's screen: PLAY 1, SWELL, the two drones' waves, their pitch and cutoff"
  },
+ "nastro": {
+  "file": "nastro.dock",
+  "version": "4",
+  "source": "modules/nastro: Santein/emuwave 791f7b6 (instruments/nastro), fm1-dock",
+  "by": "Santein",
+  "songs": "",
+  "title": "NASTRO",
+  "module": "NASTRO",
+  "author_url": "https://github.com/Santein",
+  "original": "https://github.com/Santein/emuwave/tree/main/instruments/nastro",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/Santein/emuwave/tree/main/instruments/nastro"
+   },
+   {
+    "label": "Emuwave",
+    "url": "https://santein.github.io/emuwave/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "6 (poly), and the tape loop",
+  "description": "A tape-loop instrument: a 1970s reel-to-reel that records what you play into a 7.3-second loop and plays it round while you layer more on, wearing the tape every pass.",
+  "more": "It records an FM piano, a felt piano, an organ, tape strings or a music-box bell. WEAR ages the tape every pass: the top end goes, hiss creeps in, the sound drops out here and there. FREEZE, REVERSE, HALF SPEED, wow and flutter, a tape echo; the joystick runs the tape faster or slower. It boots with the deck in the afternoon sun.",
+  "save": "Press SAVE: the sound goes into a USER slot (PRESETS past the twelve). The loop itself is not kept.",
+  "tags": [
+   "tape",
+   "looper",
+   "lo-fi",
+   "ambient",
+   "electric piano"
+  ],
+  "kind": "ambient",
+  "untested": true,
+  "screenshot": "media/screen_nastro.png",
+  "accent": "#e27a3a",
+  "alt": "NASTRO's screen: a reel-to-reel tape deck, its loop turning"
+ },
  "artihive": {
   "hub": "artihive",
   "file": "artihive.dock",
