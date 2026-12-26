@@ -541,6 +541,45 @@
   "accent": "#ffaa28",
   "alt": "KEYS' screen: the preset EP BARK, E.PIANO 2 of 3, the three families, Tone, Decay, Pickup and Volume"
  },
+ "citypop": {
+  "file": "citypop.dock",
+  "version": "4",
+  "source": "modules/citypop: Santein/emuwave 791f7b6 (instruments/citypop), fm1-dock",
+  "by": "Santein",
+  "songs": "",
+  "title": "TOKYO TWILIGHT",
+  "module": "TOKYO TWILIGHT",
+  "author_url": "https://github.com/Santein",
+  "original": "https://github.com/Santein/emuwave/tree/main/instruments/citypop",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/Santein/emuwave/tree/main/instruments/citypop"
+   },
+   {
+    "label": "Emuwave",
+    "url": "https://santein.github.io/emuwave/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "8 (poly), and the auto bass",
+  "description": "A Japanese City Pop machine: an FM electric piano with a brass and string layer, one-key 9th and 13th chords, an auto bass that slaps and walks, and LinnDrum-style drums.",
+  "more": "The electric piano is eight voices in the DX manner, with its tine ping; its analog layer makes brass, strings and pads. CHORD strums the 9ths and 13ths lightly; the AUTO BASS is FM, under the lowest key you hold. The drums swing and have a half-time shuffle; chorus and a ping-pong echo. It boots with a resort at sunset panning across the bay to the city.",
+  "save": "Press SAVE: the sound goes into a USER slot (PRESETS past the twelve). Edits are kept by themselves.",
+  "tags": [
+   "fm",
+   "electric piano",
+   "city pop",
+   "chords",
+   "bass line",
+   "drums"
+  ],
+  "kind": "keys",
+  "untested": true,
+  "screenshot": "media/screen_citypop.png",
+  "accent": "#3cdcd7",
+  "alt": "TOKYO TWILIGHT's screen: its title over a resort bay at sunset, the city across the water"
+ },
  "esq1": {
   "file": "esq1.dock",
   "version": "0.1.0",
