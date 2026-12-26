@@ -43,7 +43,10 @@ if (dir && existsSync(`${dir}/index.json`)) {
     const p = await checkPackage(new Uint8Array(readFileSync(`${dir}/${std.file}`)), std);
     const dev = new Device(SCENES.empty, p.image.length, std.version, std.product);
     const e = await reject(installOn(dev.access, p, "fm1-dock", async () => true, () => {}));
-    ok(e && e.code === "addons" && e.names.join() === "CS-1,SCINTILLA,OBERVAVE",
+    // (the scene's add-ons lie in its order from the image's end up: those below Standard's end, at least the first
+    // three, one more as Standard grows: 1.2.0's reaches FM-106)
+    const order = SCENES.empty.added.map(([n]) => n);
+    ok(e && e.code === "addons" && e.names.length >= 3 && e.names.join() === order.slice(0, e.names.length).join(),
       `the Empty dock's add-ons below Standard's end (${packageEnd(p.image).toString(16)}): named, nothing sent (${e && e.names})`);
   }
 } else console.log("(no package dir: the package checks are skipped)");
