@@ -1403,5 +1403,44 @@
   "screenshot": "media/screen_kr-1.png",
   "accent": "#e76900",
   "alt": "KR-1's screen: the rhythm playing, its tempo and the sixteen rhythm keys"
+ },
+ "kilt": {
+  "file": "kilt.dock",
+  "version": "4",
+  "source": "modules/kilt: Santein/emuwave 791f7b6 (instruments/kilt), fm1-dock",
+  "by": "Santein",
+  "songs": "",
+  "title": "KILT",
+  "module": "KILT",
+  "author_url": "https://github.com/Santein",
+  "original": "https://github.com/Santein/emuwave/tree/main/instruments/kilt",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/Santein/emuwave/tree/main/instruments/kilt"
+   },
+   {
+    "label": "Emuwave",
+    "url": "https://santein.github.io/emuwave/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "1 chanter (up to 4 pipers in unison), and 3 drones",
+  "description": "The Highland bagpipes: a bright chanter (or up to four pipers) over three drones, on the pipe scale, with gracenotes between notes and drones that groan in and moan out.",
+  "more": "Two tenor drones and a bass drone; the pipe scale is just against the drones, with the flat high G, or play it chromatic. Gracenotes: G, D, E, doublings, strikes, birls, or AUTO by the interval. WIND on ALGORITHM and the keys' pressure, gusts and a big gust on SELECT; a pipe band (snare rolls, tenor and bass drum) in march, jig, strathspey, reel, slow air and retreat; a glen's reverb. It opens with a red tartan kilt whose apron opens on its name, then the wind blows the kilt about in the glen, all the way up to the heart-print boxers. Twelve presets, twelve tartans.",
+  "save": "Press SAVE: the sound goes into a USER slot (PRESETS past the twelve). Edits are kept by themselves.",
+  "tags": [
+   "bagpipes",
+   "drone",
+   "gracenotes",
+   "pipe band",
+   "scottish",
+   "drums"
+  ],
+  "kind": "analog",
+  "untested": true,
+  "screenshot": "media/screen_kilt.png",
+  "accent": "#d0182c",
+  "alt": "KILT's screen: a big gust lifts the piper's kilt in a Highland glen, up to the heart-print boxers"
  }
 }
