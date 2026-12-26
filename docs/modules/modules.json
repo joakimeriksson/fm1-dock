@@ -474,6 +474,45 @@
   "accent": "#E69F00",
   "alt": "FLAT-20's screen: the modulation generator and envelope generator 1 with their knobs, and the graphs of the MG and EG 1"
  },
+ "gigique": {
+  "file": "gigique.dock",
+  "version": "4",
+  "source": "modules/gigique: Santein/emuwave 791f7b6 (instruments/gigique), fm1-dock",
+  "by": "Santein",
+  "songs": "",
+  "title": "LA DISCO GIGIQUE",
+  "module": "LA DISCO GIGIQUE",
+  "author_url": "https://github.com/Santein",
+  "original": "https://github.com/Santein/emuwave/tree/main/instruments/gigique",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/Santein/emuwave/tree/main/instruments/gigique"
+   },
+   {
+    "label": "Emuwave",
+    "url": "https://santein.github.io/emuwave/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "6 (poly), or 1 (mono with glide), and the auto bass",
+  "description": "An Italodisco machine: a six-voice supersaw polysynth, an auto bass with octave, gallop and Hi-NRG lines, an arpeggiator, LinnDrum and Simmons drums, chorus and echo.",
+  "more": "The AUTO BASS runs under the lowest key you hold; the snare is gated and SCL fires the syndrum laser; the chorus is Juno-style and the echo ping-pong. It boots with a seventies disco logo and a mirror ball.",
+  "save": "Press SAVE: the sound goes into a USER slot (PRESETS past the thirteen). Edits are kept by themselves.",
+  "tags": [
+   "synth",
+   "poly",
+   "italodisco",
+   "bass line",
+   "drums",
+   "arpeggiator"
+  ],
+  "kind": "analog",
+  "untested": true,
+  "screenshot": "media/screen_gigique.png",
+  "accent": "#ff3caa",
+  "alt": "LA DISCO GIGIQUE's screen: a mirror ball over the seventies disco logo and a lit dance floor"
+ },
  "jt80x0": {
   "file": "jt80x0.dock",
   "version": "3.0",
