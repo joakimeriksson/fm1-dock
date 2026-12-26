@@ -30,9 +30,9 @@ rainbow wave and the disco floor lights from the middle out, the whole picture h
 
 Thirteen sounds on PRESETS: FILTER DISCO, ROBOT VOX, TALK SOLO, ACID FUNK, OCTAVE DISCO, SEQUENCE 77, DIGI SOLO,
 HELMET BRASS, PHASE CHORDS, CRUNCH RIFF, STRINGS 79, PYRAMID, LA BOUCHE; then USER 1-4. SAVE on a factory sound
-goes to the first USER slot still untouched (once all four are used, to each in turn); on a USER sound, back to its own slot.
+goes to the first USER slot nothing was saved in (once all four are used, to each in turn, also after a restart); on a USER sound, back to its own slot.
 MIDI: CC 1 vowel, CC 74 cutoff, CC 71 reso, CC 64 the sustain pedal (REC's latch is separate), CC 7 volume, PC the sound; MIDI clock and start/stop run the beat.
 
-Build: `python3 tools/hbmod.py modules/robotique` (-> `build/modules/robotique.dock`). It takes up to 38% of the chip
+Build: `python3 tools/hbmod.py modules/robotique` (-> `build/modules/robotique.dock`). It takes up to 39% of the chip
 in render() (fm1-emu at 240 MHz with `FM1_STRICT=1`, six SUPER voices with every effect, the beat and the arpeggio). Made for
 [Emuwave](https://github.com/Santein/emuwave), where it also plays in the browser and as a Mac app.
