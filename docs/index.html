@@ -29,7 +29,7 @@
   <a class="brand" href="#top" aria-label="fm1-dock, to the top"><img class="logo-light" src="media/fm1-dock-light.svg" alt="fm1-dock"><img class="logo-dark" src="media/fm1-dock.svg" alt="fm1-dock"></a>
   <nav aria-label="Sections">
     <a href="#install">Install</a><a href="#new">New</a><a href="#modules">Modules</a><a href="#dock">In the dock</a><a href="#play">Play</a>
-    <a href="guide.html">Guide</a><a href="effects.html">Effects</a><a href="midi.html">Test MIDI</a><a href="#console">Console</a><a href="#emulator">Emulator</a><a href="#debug">Debug</a><a href="develop.html">Build a module</a><a href="#protocol">Protocol</a>
+    <a href="guide.html">Guide</a><a href="effects.html">Effects</a><a href="midi.html">Test MIDI</a><a href="#console">Console</a><a href="#emulator">Emulator</a><a href="#debug">Debug</a><a href="develop.html">Build a module</a><a href="#protocol">Protocol</a><a href="https://github.com/joakimeriksson/fm1-dock">GitHub</a>
   </nav>
 </header>
 
@@ -37,7 +37,7 @@
 <section class="hero" id="top">
   <div class="hero-text">
     <div class="hero-logo"><img class="logo-light" src="media/fm1-dock-light.svg" alt="fm1-dock"><img class="logo-dark" src="media/fm1-dock.svg" alt="fm1-dock"></div>
-    <a class="news" href="#new"><span class="news-tag">New in 1.1</span><span>KLINGKLANG, with a vocoder that sings</span><span aria-hidden="true">→</span></a>
+    <a class="news" href="#new"><span class="news-tag">New in 1.2</span><span>No more crackle, and synths from the community</span><span aria-hidden="true">→</span></a>
     <h1>One firmware.<br><span>Many synths.</span></h1>
     <p class="lede">fm1-dock is installed once on your M-VAVE FM-1 or SMK-37. The synths are modules in its flash: hold HOME and
       pick another one, no reinstall. Add the ones you want from this page and take them out again; your settings and presets stay.</p>
@@ -48,9 +48,9 @@
     <p class="cta-note" id="hero-nomidi" hidden>Installing needs Chrome or Edge on a computer; the modules and the rest of the page are here for any browser.</p>
     <p class="hero-links"><a href="#play">See it play</a><a href="#console">Open the console</a><a href="develop.html">Write a module</a>
       <a href="https://github.com/joakimeriksson/fm1-dock">Source on GitHub</a><a href="https://thefirmwarehub.com/#fw-fm1dock">On the Firmware Hub</a></p>
-    <ul class="glance" aria-label="fm1-dock 1.1 at a glance">
-      <li><a href="#modules"><b>30</b><span>synths to add, one click each</span></a></li>
-      <li><a href="effects.html"><b>8</b><span>effects to listen to, under any synth</span></a></li>
+    <ul class="glance" aria-label="fm1-dock 1.2 at a glance">
+      <li><a href="#modules"><b>38</b><span>synths to add, one click each</span></a></li>
+      <li><a href="effects.html"><b>9</b><span>effects to listen to, under any synth</span></a></li>
       <li><a href="#new"><b>460 KiB</b><span>room for add-ons on an FM-1 (780 with the Empty dock)</span></a></li>
     </ul>
   </div>
@@ -73,14 +73,14 @@
   <p class="screens-cap">CS-1, Scintilla, OberVave and a sine come with it. Prophet, B3 ORGAN, Niagara Drift, ARTIHIVE, FM-106,
     MONK-1, FiMba-1, GATOR, DUB-1, FM-1 SID, AMB-1 and FoMni go into its flash with one click, and your own module the same way.</p>
   <div class="hero-new">
-    <h2>New in 1.1</h2>
+    <h2>New in 1.2</h2>
     <ul>
-      <li><b>KLINGKLANG:</b> a MINIMOOG, a VOCODER that sings (and shows the words), a POLYMOOG and ROBODRUMS with a tracker and three songs. Pick its package at Install.</li>
-      <li><b>Packs and the tracker:</b> several synths in one module, each on its own MIDI channel, with songs.</li>
-      <li><b>BLUETOOTH is an add-on:</b> 36 KiB more room in every image; after an update, add it from the catalog.</li>
-      <li><b>BIG SCREEN</b> and <b>TRANSPOSE</b>; an SMK-37 plays an FM-1 over Bluetooth.</li>
+      <li><b>No more crackle:</b> the dock saves its settings only when you have stopped playing.</li>
+      <li><b>New from the community:</b> HYP-1, BARK-EP, XCHORD, KR-1, ROBOTIQUE 3 and FREEVERB in the catalog.</li>
+      <li><b>BLUETOOTH 2</b> works on every unit; add it again from the catalog.</li>
+      <li><b>The SMK-37:</b> the outer keys, the pedal jack, and OberVave with its own controls.</li>
     </ul>
-    <a href="#new">More about 1.1 and 1.0</a>
+    <a href="#new">More about 1.2 and 1.1</a>
   </div>
   </div>
 </section>
@@ -157,13 +157,21 @@
 </section>
 
 <section id="new" aria-labelledby="new-h">
+  <div class="sec-h"><h2 id="new12-h">New in 1.2</h2></div>
+  <div class="rn-grid">
+    <div class="rn"><h3>No more crackle</h3><p>The dock no longer writes its settings to flash while you play, which stopped the sound for a moment: the pops of #71 and the dropouts on a menu change with external MIDI (#154). It waits until no key is held, two seconds after the last note and with the sound quiet; the module list and OPTIONS are saved when you leave the list.</p></div>
+    <div class="rn"><h3>New from the community</h3><p><a href="#mod-hyp">HYP-1</a> (RedtailWorks), <a href="#mod-barkep">BARK-EP</a> electric pianos (Aaron Reichow), the <a href="#mod-xchord">XCHORD</a> chord controller (XRCST), the <a href="#mod-kr-1">KR-1</a> drum machine (Claudio Matsuoka), <a href="#mod-robotique">ROBOTIQUE 3</a> (Santein) and the <a href="#mod-freeverb">FREEVERB</a> effect (Jeremy-MW). Each was built from its author's source and played preset by preset in the emulator.</p></div>
+    <div class="rn"><h3>Bluetooth, stuck units, PROG CHG</h3><p><b>BLUETOOTH 2</b> starts the radio from the board's own trims, so it works on every unit: <a href="#mod-ble">add it again</a>. When added synths are in the way of an install, this page lists them, removes them and installs. <b>OPTIONS &gt; PROG CHG</b> OFF ignores program changes from MIDI in.</p></div>
+    <div class="rn"><h3>The SMK-37, and updates</h3><p>The outer keys play like the middle ones and OCT moves them all; the pedal jack is sustain or expression; <b>OberVave 4.0</b> has its own pads, faders and wheels. Updated: <b>KLINGKLANG 0.3.3</b> with a study of The Robots, ATEK303 1.6.1, B3 ORGAN, FMINI-1, FoMni, AMB-1, VARIA and S1Vave. <a href="https://github.com/joakimeriksson/fm1-dock/releases/tag/v1.2.0">The release notes</a>.</p></div>
+  </div>
   <div class="sec-h"><h2 id="new11-h">New in 1.1</h2></div>
   <div class="rn-grid">
     <div class="rn"><h3><a href="https://joakimeriksson.github.io/fm1-klingklang/">KLINGKLANG</a></h3><p>A MINIMOOG, a VOCODER that sings English words and shows them on its screen, a POLYMOOG and ROBODRUMS as one module, with fm1-dock's tracker playing all four and three songs of its own. Pick the <b>KLINGKLANG</b> package at <a href="#install">Install</a> and it starts in it: <kbd>SEL</kbd> four times, <kbd>GLO</kbd>, <kbd>PLAY</kbd>. Write your own words for it on <a href="https://joakimeriksson.github.io/fm1-klingklang/words.html">its song-words page</a>.</p></div>
     <div class="rn"><h3>1.1.1 and 1.1.2</h3><p>The TRS/DIN jack no longer crashes the FM-1 on a short SysEx that is not ours (an MPC or a KeyStep Pro sending clock, Start/Stop and an identity request, #132), and without a USB cable the main loop no longer stalls once a second (#161). <b>FM6</b> and <b>PROPHET</b> save sounds of your own (<kbd>SAVE</kbd>, USER 1 to 32), and <b>OberVave</b> keeps a save made just before a switch; on 1.1.0, update them from <a href="#modules">the catalog</a>. In 1.1.2, <b>Remove</b> on a <b>SLOT ?</b> entry (an added module whose header no longer checks out) takes every such entry out and gives its room back (#155).</p></div>
     <div class="rn"><h3>Also new</h3><p>Packs and the tracker (several synths in one module, songs, a MIX page), <b>BIG SCREEN</b>, <b>TRANSPOSE</b>, and an SMK-37 plays an FM-1 over Bluetooth. <b>BLUETOOTH is an add-on now</b>: after an update, add it from <a href="#mod-ble">the catalog</a> to have Bluetooth MIDI again; every image is 36 KiB smaller for it.</p></div>
   </div>
-  <div class="sec-h"><h2 id="new10-h">New in 1.0</h2></div>
+  <details class="older" style="margin-bottom: 44px">
+    <summary id="new10-h">Earlier: New in 1.0</summary>
   <div class="rn-grid">
     <div class="rn"><h3><a href="https://www.youtube.com/watch?v=pHscJCtCjJo">The 1.0 video</a> and 1.0.1</h3><p>Thirty synths and eight effects, one tune through them all, in the emulator. <b>1.0.1</b> fixes the TRS jack: after one stray byte (a cable plugged in, a unit starting) the FM-1 took its MIDI only in bursts, seconds apart. And the SMK-37's 3.5 mm jack is MIDI out now: a TRS cable into an FM-1 plays it.</p></div>
     <div class="rn"><h3>Room and effects</h3><p>Every synth is an add-on, the Empty dock carries only the sine, and the add-ons get the flash the built-ins leave: 472 KiB on an FM-1 with Standard (it was 296) and 744 KiB with the Empty dock. <a href="effects.html"><b>Effects</b></a> are add-ons too: one under whatever synth plays, picked in OPTIONS &gt; EFFECT. CHORUS, FLANGER, DELAY and TRIO, and new in 1.0 <b>PHASER</b>, <b>TREMOLO</b>, <b>DRIVE</b> and <b>CRUSH</b>, with <a href="effects.html">clips to listen to</a>.</p></div>
@@ -172,7 +180,24 @@
       with OPTIONS &gt; KNOBS CC on, the first turn of K1&ndash;K4 says that they send MIDI. The effects no longer flatten a big chord.</p></div>
     <div class="rn"><h3>Your sounds</h3><p>Back up, export, restore and delete presets over USB, on this page and with <code>dock.py</code>. FM6 and PROPHET take a <code>.syx</code> file. The SMK-37's own keys and pads, MIDI clock and transport, and a safer restart after a deploy. This page counts how many times each add-on is added (no cookies, nothing about you). <a href="https://github.com/joakimeriksson/fm1-dock/releases/tag/v1.0.0">The release and its notes</a>.</p></div>
   </div>
-  <div class="sec-h"><h2 id="new-h">New add-ons</h2><span class="pill">November 2026</span></div>
+  </details>
+  <div class="sec-h"><h2 id="new-h">New add-ons</h2><span class="pill">December 2026</span></div>
+  <p class="sub">From the community, with fm1-dock 1.2: add them from <a href="#modules">the catalog</a>. BARK-EP needs 260 KiB in one piece: with Standard, add it first, or use the Empty dock.</p>
+  <div class="new-synths">
+    <a class="synth" href="#mod-hyp"><img src="media/screen_hyp.png" width="480" height="480" alt="" loading="lazy">
+      <div><h3>HYP-1</h3><p class="by">RedtailWorks</p><p>A hypnotic techno and acid machine: pad, drone, a generative 303 line and grain over your drums.</p><span class="go">Try it or add it →</span></div></a>
+    <a class="synth" href="#mod-barkep"><img src="media/screen_barkep.png" width="480" height="480" alt="" loading="lazy">
+      <div><h3>BARK-EP</h3><p class="by">Aaron Reichow</p><p>Physically modelled electric pianos, no samples: four Rhodes, two Wurlitzers, effects and an arpeggiator.</p><span class="go">Try it or add it →</span></div></a>
+    <a class="synth" href="#mod-xchord"><img src="media/screen_xchord.png" width="480" height="480" alt="" loading="lazy">
+      <div><h3>XCHORD</h3><p class="by">XRCST</p><p>A chord and scale MIDI controller: every key a chord, a 16-step sequencer, strum and CC banks.</p><span class="go">Try it or add it →</span></div></a>
+    <a class="synth" href="#mod-kr-1"><img src="media/screen_kr-1.png" width="480" height="480" alt="" loading="lazy">
+      <div><h3>KR-1</h3><p class="by">Claudio Matsuoka</p><p>A drum machine after the Korg KR-55: twelve modelled voices, 48 rhythms, fills, swing, MIDI clock.</p><span class="go">Try it or add it →</span></div></a>
+    <a class="synth" href="#mod-robotique"><img src="media/screen_robotique.png" width="480" height="480" alt="" loading="lazy">
+      <div><h3>ROBOTIQUE</h3><p class="by">Santein</p><p>A French-touch robot synth: a Juno-style poly through one big filter, a talk box and a 909-style beat.</p><span class="go">Try it or add it →</span></div></a>
+    <a class="synth" href="#mod-freeverb"><img src="media/screen_freeverb.png" width="480" height="480" alt="" loading="lazy">
+      <div><h3>FREEVERB</h3><p class="by">Jeremy-MW</p><p>Freeverb as an effect under any synth (OPTIONS &gt; EFFECT), with FREEZE past ROOM 100.</p><span class="go">Try it or add it →</span></div></a>
+  </div>
+  <div class="sec-h" style="margin-top: 40px"><h2 id="new-nov-h">Added in November</h2><span class="pill">November 2026</span></div>
   <p class="sub">On the page now: add them to fm1-dock 1.0.0, no new firmware needed (most run on 0.8.2 and later too; FLAT-20 and JT-80X0 have been tried on 1.0 only; VECTOR37 needs 1.0, for its data pack).</p>
   <div class="new-synths">
     <a class="synth" href="#mod-vector37"><img src="media/screen_vector37.png" width="480" height="480" alt="" loading="lazy">
@@ -566,7 +591,8 @@ starts with a status byte (0 done). Little-endian words.</span></pre>
     <a href="https://github.com/hugelton/Felucca">Felucca</a> (Leo Kuroshita, Hügelton Instruments) as
     <a href="https://github.com/isod89/sloop-fm1">SLOOP</a> (isod89) carries it. reSID by Dag Lem; the SID tunes by their composers
     (Martin Galway, Rob Hubbard and friends). The keys' force sensing comes from Velo, by way of CS-1.</p>
-  <p class="dim">GPL-3.0-only. Not affiliated with M-VAVE. Installing firmware is at your own risk; the USB rescue (OCT− at power-on) is
+  <p class="dim">The source, the issues and the releases: <a href="https://github.com/joakimeriksson/fm1-dock">github.com/joakimeriksson/fm1-dock</a>.
+    GPL-3.0-only. Not affiliated with M-VAVE. Installing firmware is at your own risk; the USB rescue (OCT− at power-on) is
     always there.</p>
 </section>
 </main>
