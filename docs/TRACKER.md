@@ -13,7 +13,9 @@ channel.
   and the page follows it: the place, the pattern and the row playing (not while REC).
 - **A cell:** up to `TR_NOTES` notes (a chord), OFF, or nothing (the note before goes on); a velocity; and `TR_FX`
   FX slots, each a CC (1..127), a program change (`TR_PC`), given before the row's notes, or a repeat (`TR_RPT`):
-  the track's notes struck again every value clocks (6 a row) while they last, until the next note, OFF or RPT 0.
+  the track's notes struck again every value clocks (6 a row) while they last, until the next note, OFF or RPT 0;
+  or swing (`TR_SWG`, every track's, from that row): the odd rows late, the value the % of a row pair the even row
+  lasts (50 straight .. 75; on MIDI clock in whole clocks, 58 or 67). A song starts straight.
 - **Words** (`TR_WORDS` lines, 0 for none): text a pack hands to one part at its start (KLINGKLANG's VOCODER), and
   with `TR_TEXT` each line as written too, for that part's screen (data `'T'` index text after its `'W'`).
 - **Tempo:** 40..240 BPM, or MIDI clock (any input) while one comes: 6 clocks a row, Start and Stop too.
