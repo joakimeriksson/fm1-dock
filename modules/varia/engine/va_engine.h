@@ -33,15 +33,16 @@ typedef struct {
     float pw, fat_a, pm;
     int pw_locked, synced;
     /* SuperSAW */
-    uint32_t sph[14];
-    float samp[14], sdet, shpf, hs0, hs1, hg_hz, hg;
+    uint32_t sph[7];
+    float samp[7], sdet, shpf, hs0, hs1, hs2, hs3, hg_hz, hg;   /* (hs2, hs3: the side's highpass) */
+    float width;                        /* SuperSAW: how much of its side plays (0: mono) */
     int sdet_set;
     uint32_t *rng;
-    float hz_last, dt, h;               /* the increment while the pitch holds */
+    float hz_last, dt, iv;              /* the increment while the pitch holds; iv: 1 / inc */
     int over, warp_on;
     float sq_w, sw_r, sw_q, sw_c;       /* osc_pw_changed's */
-    uint32_t sinc[14];
-    float sratio[14], sdt[14];          /* SuperSAW: each saw's pitch ratio and increment (cycles a sample) */
+    uint32_t sinc[7];
+    float sratio[7];                    /* SuperSAW: each saw's pitch ratio */
     float jp[2], ja[2], kp[6], kd[6];   /* the form's jumps (phase, half the jump) and corners (phase, slope change) */
     int nj, nk;
     float tq, tiq, tiq1, rg, sync_pend; /* the triangle's peak and slopes, the form's gain, a sync jump's 2nd half */
@@ -88,6 +89,8 @@ typedef struct va_partial {
     float tlow[2], tband[2];            /* SVF states */
     float hp_s, hp_g, hp_leak, hp_gain;
     int has_hpf;
+    float side, pan_off;                /* the stereo image: a SuperSAW's side level (0: mono), the pan's offset (WIDTH) */
+    float ss[4], hp_ss;                 /* the side's filter states */
     float vcf_gc, cutoff, reso, cutoff_vsens, cutoff_kf, kf_base_hz, fenv_depth, penv_depth, pwm_depth, base_pw;
     float ssaw_detune, fat, wav_gain, att, coarse, fine, level_raw, level, pan, base_pan, static_pan, level_vsens;
     float pit_rnd, pan_rnd, rnd_cents, drift_cents, vel;
@@ -132,14 +135,15 @@ typedef struct {
     float ring[2], r1[2], r2[2], xdepth[2], x1[2], x2[2], x2pm[2];
     float clock_s;
     int interleave;                     /* per-sample random draws: render one sample at a time */
+    float width;                        /* the stereo image, 0 (as the patch pans) .. 1: set before note-on */
+    int spread;                         /* 1: its note placed across it too (a part that plays chords) */
     float glide;                        /* semitones added to the note (a module's portamento) */
     uint32_t *rng;
 } va_voice_t;
 
-/* a render lane's scratch: the voice bus and what modulators leave for their carriers (one per core) */
+/* a render lane's scratch: what modulators leave for their carriers (one per core) */
 #define VA_BLOCK 256
 typedef struct {
-    float bl[VA_BLOCK], br[VA_BLOCK];
     float y[2][VA_BLOCK], osc[2][VA_BLOCK];
     va_sync_t sync[2][VA_BLOCK];
 } va_scratch_t;

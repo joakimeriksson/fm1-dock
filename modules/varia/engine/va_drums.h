@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* VARIA DRUMS: a synthesized drum kit, 16 instruments, no samples. Each instrument has 2..5 TYPES (a recipe for one
- * of three generators) and 9 parameters; 7 preset kits set them all. One voice an instrument (a new hit retriggers
+ * of three generators) and 9 parameters; 8 preset kits set them all. One voice an instrument (a new hit retriggers
  * it, the old one faded out over ~1.5 ms: no click); the closed hat chokes the open one. Single precision,
- * va_math.h's functions, rendered a block at a time into a stereo bus through the kit's CHARACTER (a soft
- * saturation that is also the bus's limiter) and its LEVEL.
+ * va_math.h's functions, rendered a block at a time into a stereo bus through the kit's CHARACTER (a compressor that
+ * glues the hits, then a soft saturation that is also the bus's limiter) and its LEVEL.
  *
  * The generators (va_drums.c: what each type sets):
  *   DRUM   a sine with an exponential pitch sweep, an amp decay, a click, a band-passed noise layer, drive
@@ -28,7 +28,7 @@ enum { VD_KICK, VD_RIM, VD_SNARE, VD_CLAP, VD_CLAVE, VD_LTOM, VD_CHH, VD_CONGA,
        VD_SHAKER, VD_MTOM, VD_OHH, VD_COWBELL, VD_HTOM, VD_CRASH, VD_TAMB, VD_RIDE };
 enum { VD_TYPE, VD_TUNE, VD_DECAY, VD_CLICK, VD_TONE, VD_NOISE, VD_DRIVE, VD_LEVEL, VD_PAN, VD_NP };
 #define VD_MAGIC 0xD6u
-#define VD_NKITS 7
+#define VD_NKITS 8
 typedef struct { uint8_t p[VD_N][VD_NP]; uint8_t level, character, map, magic; } vd_cfg_t;   /* map: 0 PADS, 1 GM */
 
 typedef struct {
@@ -39,13 +39,14 @@ typedef struct {
     float gl, gr, dc, last, mix, aux, kb, pre, nrm;   /* pan gains; the retrigger's fade; the balance; the drive */
     const void *rc;                             /* the recipe */
     uint16_t cnt, wait;                         /* wait: frames into the next block before it starts */
-    uint8_t on, burst;
+    uint8_t on, burst, knee;                    /* knee: the tone's decay past its knee (1 the body, 2 a snare's bodies) */
 } vd_voice_t;
 
 typedef struct {
     vd_voice_t v[VD_N];
     const vd_cfg_t *cfg;
     uint32_t rng;
+    float genv;                                 /* the bus compressor's level */
     float bl[256], br[256];
 } vd_kit_t;
 

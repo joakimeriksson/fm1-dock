@@ -518,7 +518,7 @@ def ram(wd, name, n=4, fw="build/fm1-dock.fwsc"):
 
 
 FX4 = ["4000:2", "4200:2", "4400:2", "4600:2"]   # FX x4: MULTI's PATCHES, LEVELS, KEYS, then DRUMS (SOUND)
-SEC_DRUMS = 11
+SEC_DRUMS = 12
 
 
 def old_host(wd):
@@ -813,14 +813,11 @@ def seg_stats(x, a, b):
 
 
 def s_mfx_old(wd):
-    """a patch without an MFX plays as before the MFX, sample for sample: the public set in the banks of this build
-    and of the build before (build/fm1-dock-base.fwsc: VARIA 0.1's), the same keys, a run each (a program change to
-    OWN 6 and the set's #3 #11 #15 #25, a chord or a line; then the four parts at once), the audio compared. (In one
-    run the program changes would land a block apart in the two builds, their main loops' timing being another's, and a
-    release still sounding then fades at another sample: a run each keeps to what the patch plays.) A patch whose
-    sound draws on the engine's shared random stream (analog feel, random pitch or pan) may differ by a few LSB from its
-    first note, the two builds' main loops and render interleaving their draws differently (each build alone is
-    deterministic): that one passes level-identical, within 0.1 dB)"""
+    """a patch without an MFX keeps its level: the public set in the banks of this build and of VARIA 0.1
+    (build/fm1-dock-base.fwsc), the same keys, a run each (a program change to OWN 6 and the set's #3 #11 #15 #25, a
+    chord or a line; then the four parts at once), the mono sums' levels compared, within 0.5 dB. (Sample for sample
+    until the oscillators' 4-point step, exact pitch and stereo image replaced 0.1's; the sound itself is judged by
+    spectrograms and by ear.)"""
     base = ROOT / "build/fm1-dock-base.fwsc"
     if not base.exists():
         print("skip  mfxold  no build/fm1-dock-base.fwsc (VARIA 0.1: ./build.sh --modules varia --only at be8a324)")
@@ -858,10 +855,32 @@ def s_mfx_old(wd):
         lv = rms_db(a.mean(axis=1), 4.9, 7.5)
         dl = abs(lv - rms_db(b.mean(axis=1), 4.9, 7.5))
         exact += d == 0
-        ok &= lv > -60 and (d == 0 or dl < 0.1)
+        ok &= lv > -60 and dl < 0.5
         msg.append(f"{name} {'=' if d == 0 else f'{d:.0f} LSB, {dl:.2f} dB'}")
-    return check("mfxold", ok, f"VARIA 0.1 against this build, the public set: {exact} of {len(cases)} sample for sample "
+    return check("mfxold", ok, f"VARIA 0.1 against this build, the public set: the levels within 0.5 dB, {exact} of {len(cases)} sample for sample "
                  f"({', '.join(msg)})")
+
+
+def s_width(wd):
+    """MIX's WIDTH (CC 93): a chord on the set's Warm Pad (#11: two detuned saws) and Saw Anthem (#18: SuperSAW), at 0
+    in the middle (left = right), at 127 wide, the mono sum's level the same; a low note stays in the middle"""
+    ok = True
+    f = mfx_flash(wd, ROOT / "modules/varia/sets/varia-public-64.vaz")
+    img = f.read_bytes()
+    for pc, name in ((19, "Warm Pad"), (26, "Saw Anthem")):
+        r = {}
+        for w, notes in ((0, (48, 55, 60, 64)), (127, (48, 55, 60, 64)), (128, (28,))):
+            f.write_bytes(img)
+            run(list(PICK) + [f"3500:mc0{pc:02x}", f"4500:mb05d{min(w, 127):02x}"]
+                + [f"5000:m90{n:02x}64" for n in notes], 7500, wd, f)
+            x = stereo(wd)[int(5.5 * SR):int(7.4 * SR)]
+            m, s = x.mean(axis=1), (x[:, 0] - x[:, 1]) / 2
+            r[w] = [10 * np.log10(np.mean(v ** 2) + 1e-12) for v in (m, s)]
+        ok &= check("width", r[0][0] > -60 and r[0][1] < -90 and -14 < r[127][1] - r[127][0] < 0
+                    and abs(r[127][0] - r[0][0]) < 0.5 and r[128][1] < -90,
+                    f"{name}: WIDTH 0 side {r[0][1]:.0f} dB; 127 side {r[127][1] - r[127][0]:+.1f} dB of the middle, the mono "
+                    f"sum {r[127][0] - r[0][0]:+.2f} dB; E1's side {r[128][1]:.0f} dB")
+    return ok
 
 
 def s_mfx_types(wd):
@@ -983,7 +1002,7 @@ SCEN = {"tracker": s_tracker, "monomulti": s_mono_multi, "songstop": s_song_stop
         "fadpage": s_fad_page, "fadperf": s_fad_perf, "fadmix": s_fad_mix, "xbtn": s_xbtn,
         "arptime": s_arp_time, "arpmode": s_arp_modes, "arpswing": s_arp_swing, "arpclock": s_arp_clock,
         "arpsave": s_arp_save, "arpquant": s_arp_quant, "packs": s_packs, "multi": s_multi,
-        "keys": s_keys, "mfxold": s_mfx_old, "mfxtypes": s_mfx_types, "mfxpage": s_mfx_page}
+        "keys": s_keys, "mfxold": s_mfx_old, "width": s_width, "mfxtypes": s_mfx_types, "mfxpage": s_mfx_page}
 
 
 def main():

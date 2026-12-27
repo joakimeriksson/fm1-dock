@@ -186,10 +186,13 @@ every synth, the KEYS part included.
 
 ## VARIA DRUMS
 
-A synthesized drum kit beside the synth: 16 instruments, each with 2..4 **types** (different recipes) and 9
-parameters, 6 preset kits. No samples: every sound is computed (sines with pitch sweeps, tuned bodies, filtered noise,
+A synthesized drum kit beside the synth: 16 instruments, each with 2..6 **types** (different recipes) and 9
+parameters, 8 preset kits. No samples: every sound is computed (sines with pitch sweeps, tuned bodies, filtered noise,
 six-square metallic oscillators). It does not use VARIA's 12 voices: one voice an instrument, a new hit retriggers it
-(the old one fades out in ~1.5 ms, no click); the closed hat chokes the open one.
+(the old one fades out in ~1.5 ms, no click); the closed hat chokes the open one. The velocity is the tone as well as
+the level: a softer hit's noise band is lower and a kick's click and sweep smaller, so a ghost note is a darker hit,
+not a quieter copy. A tone's decay steepens 24 dB down (4 x faster from there): a long kick sounds as long but leaves
+no low tail under the next hits.
 
 **Playing it.** MIDI channel 10, and the SMK-37's pads (they send 36..51 on channel 10). Notes 36..51 are one
 instrument each, in the pads' order (bottom row 36..43, top row 44..51):
@@ -224,21 +227,55 @@ light as they are hit. REC is not VARIA's here: it stays the host's record (on t
 | --- | --- | --- | --- | --- |
 | SOUND | TYPE | TUNE (semitones) | DECAY | LEVEL |
 | SHAPE | CLICK (the click; on the metallic ones the attack) | TONE (the sweep, or the band) | NOISE (noise against tone) | DRIVE |
-| MIX | PAN | KIT LV (the kit's level) | CHAR (the kit's drive, also its limiter) | MAP (PADS / GM) |
+| MIX | PAN | KIT LV (the kit's level) | CHAR (the kit's bus: compression, then drive and its limiter) | MAP (PADS / GM) |
 | KIT | KIT (a preset kit) | LOAD (turn right: the kit over the one edited) | | |
 
 On an SMK-37 the faders (FADER BANK on PAGE) edit SHAPE while the knobs edit SOUND (and SOUND on the other pages):
 eight values at once.
 
-**Types:** KICK BOOM, PUNCH, TIGHT, DIST, EDM · RIM RIM, STICK · SNARE TONAL, SNAPPY, FAT · CLAP CLASSC, TIGHT, BIG ·
-CLAVE CLAVE, WOOD · the toms SINE, NOISY, SWEEP · the hats METAL, NOISE, BRIGHT · CONGA CONGA, BONGO · SHAKER
+**Types:** KICK BOOM, PUNCH, TIGHT, DIST, EDM, DNB · RIM RIM, STICK · SNARE TONAL, SNAPPY, FAT, BREAK, CRACK · CLAP
+CLASSC, TIGHT, BIG · CLAVE CLAVE, WOOD · the toms SINE, NOISY, SWEEP · the hats METAL, NOISE, BRIGHT, CRISP · CONGA
+CONGA, BONGO · SHAKER
 SHAKER, CABASA · COWBELL BELL, METAL · CRASH CRASH, SPLASH, NOISE · TAMB TAMB, JINGLE · RIDE RIDE, BELL.
 **Kits:** STANDRD, CLUB, BOOMY, TIGHT, LOFI, ELECTRO, EDM (the EDM kick: a sweep from ~2 kHz onto a
-driven sub at A, the big clap, bright hats).
+driven sub at A, the big clap, bright hats), DNB (for breaks at 160..180 BPM: the DNB kick, a 2 ms click and a fast
+drop onto a short sub; the BREAK snare, short bodies and wide noise; CRISP hats).
+
+**CHARACTER** is the kit's bus: a compressor first (it lets each hit's first milliseconds through, then holds the
+bodies down: the glue; strongest about 64, easing above where the drive takes over), then the drive into a soft
+saturation that is also the bus's limiter (high values crush: LOFI).
 
 The kit as edited is kept with VARIA's settings (written in silence, as they are); a VARIA before the drums leaves
 the STANDARD kit. The kit renders on whichever core had more room in the last block, inside VARIA's CPU budget (its
 time counts toward shedding, not toward a voice's measured cost); it plays on while a patch loads.
+
+## MIX: pans, sends, delay, reverb, kick duck
+
+One delay and one reverb (SPACE) after the parts, fed by sends, and a duck that pulls the parts down under the kick.
+**FX held** (0.6 s) opens MIX; FX steps its pages; HOME back to PLAY. KNOB1..4 are parts 1..4 on the first five pages:
+
+| page | KNOB1..4 |
+| --- | --- |
+| PANS | each part's pan |
+| WIDTH | each part's stereo width (0 as the patch pans it, 90 to begin with), from the next note on |
+| DELAY SEND | each part's send to the delay |
+| REVERB SEND | each part's send to the reverb |
+| KICK DUCK | how far each part ducks under the kick (0 none) |
+| DELAY | TIME (a note value at the tempo), FDBK, TONE, LEVEL |
+| REVERB | SIZE, DAMP, LEVEL, DRUMS (the kit's send) |
+
+**WIDTH** opens what a patch leaves in the middle: a SuperSAW's outer saws go to the two sides, a unison's stacks
+across, two layers of the same waveform one to each side, and a chord's notes a little by their pitch (low left, high
+right; not on a mono patch). Low notes stay in the middle (all of it from C3 up, nothing below F#1), and the mono sum
+keeps its level.
+
+The reverb: four all-passes smear the input, eight delay lines feed each other (a feedback delay network), two of them
+moving slowly. SIZE is its decay (measured with DAMP 50:
+0.6 s at 40, 1.3 s at 80, 2.2 s at 120; less DAMP rings longer); it runs at half the rate, as the delay does, through half-band filters.
+
+The way out bends peaks above -2.5 dBFS towards full scale instead of cutting them off.
+
+The mix is kept with VARIA's settings; a song may set it (CCs, above) and gives it back when it stops.
 
 ## The TRACKER: songs
 
@@ -251,13 +288,25 @@ the kit as MULTI and DRUMS have them, which the song may set:
 
 - **program change** on parts 1..4: the part's patch from the set (0..8 OWN 1..9, 9 the set's patch 1, 10 its 2 ...),
   as MULTI's PATCHES; only that part's voices are faded for it (all of them only when the new patch needs more room).
-  On the drum track: a kit (0 STANDRD .. 6 EDM). MIDI in's program changes do the same.
+  On the drum track: a kit (0 STANDRD .. 7 DNB). MIDI in's program changes do the same.
+- **The kit's settings, on the drum track** (after its program change in the same row): **CC 14** picks the
+  instrument (0..15, the pads' order), **CC 20..28** set its TYPE, TUNE, DECAY, CLICK, TONE, NOISE, DRIVE, LEVEL, PAN
+  (as the DRUMS page has them), **CC 29** the kit's CHARACTER, **CC 30** its LEVEL. A song can bring its own kit;
+  stopping the song gives back the kit it found. `tools/midi2hbk.py --once 14,20,...,30` keeps them as events (each
+  on its row) rather than a state restated every bar.
+- **The mix** (MIX, below): **CC 10** the part's pan, **CC 93** its WIDTH, **CC 94** its delay send, **CC 91** its reverb send (on the drum
+  track: the kit's), **CC 95** how far the kick ducks it; **CC 85** the delay's time (a note value), **CC 86** its
+  feedback, **CC 87** the reverb's size. `tools/midi2hbk.py --set TRACK:CC=VALUE,...` puts them in the song's first
+  rows.
 - **CC 74**: the part's cutoffs moved by (value - 64) x 8 from its patch's, as PLAY's K5 moves them; **CC 7**: its
   level (MULTI's LEVELS). Both from MIDI in too.
 - **RPT** (an FX's number right of PC on KNOB3): a repeat: the track's notes struck again every value clocks (6 a
   row: 3 32nds, 2 32nd triplets, 4 16th triplets) while they last; the next note or OFF ends it, RPT 0 too. A roll
   or a ratchet from one cell; `tools/midi2hbk.py` writes one for evenly repeated notes in the file (`--no-repeat`
   not).
+- **SWG** (left of RPT on KNOB3): swing, every track's, from that row on: the odd rows late, the value the % of a row
+  pair the even row lasts (50 straight, 58 light, 67 a triplet shuffle, 75 at most). On MIDI clock it moves in whole
+  clocks (58 or 67). `tools/midi2hbk.py --swing N` starts the song with it.
 
 A part's notes wait for its patch while a program change loads it (the first note after the change has its new
 sound, on time). While a song plays, the page follows it: the pattern playing and its row (not while REC).
@@ -314,9 +363,9 @@ The banks are the unit's, nine for every module there together: the public set t
 - **CPU and voices.** Up to 12 voices, as many as fit: VARIA measures what a voice of the patch costs and allows as
   many as both cores carry. A 1-partial patch plays 12 (a SuperSAW one too), a 4-partial one about 5, a unison patch
   fewer (its stacks are voices' worth). A chord beyond that steals the oldest notes. The four parts share the same voices and the same budget.
-- **Effects: one a patch, no delay or reverb.** Each part runs its own patch's MFX (all four at once fit: the
-  effects take 1..4 % of core 0 each at 360 MHz). The public set's 1..56 have none (made to sound good dry), 57..64
-  one each. Delay and reverb are the dock's EFFECT add-ons (OPTIONS > EFFECT), after VARIA, where there is CPU left.
+- **Effects: one MFX a patch, and one shared delay and reverb (SPACE).** Each part runs its own patch's MFX (all
+  four at once fit: the effects take 1..4 % of core 0 each at 360 MHz). The public set's 1..56 have none (made to
+  sound good dry), 57..64 one each. The delay and the reverb are sends, shared by the parts and the kit (MIX).
 - **The pages edit part 1 only** (above). Parts 2..4 change patch when nothing of theirs sounds.
 - A patch's EQ plays (a patch sent from a computer may have one); the panel does not edit it.
 
@@ -332,8 +381,7 @@ its work between the cores. How many voices a patch gets is measured as it plays
 as many as fit 60 % of each core; a new key takes a sounding voice when the lighter core would pass 67 %; a core over
 72 % for 8 blocks sheds its oldest voice. The log says what it decided (`dock.py logs`: `varia: limit`, `cost/1000`).
 Measured at 360 MHz (`dock.py emu --mhz 360` with `FM1_STRICT=1`), a voice's cost in one core's time: a 1-partial
-saw voice ~4 % (SQR, TRI, SIN ~5 %, TRI2 ~6 %, TRI3 ~7 %), a 2-partial one ~9 %, a 4-partial one ~22 %, a SuperSAW
-one ~8 %.
+saw voice ~3 %, a 2-partial one ~6 %, a SuperSAW one ~5 %, a 4-partial one with sync ~19 %.
 
 **The MFX's CPU.** A part with an effect renders its voices into a bus of its own (a lane each); after the cores
 join, core 0 adds the lanes' buses, runs the effect and adds it to the mix (`engine/va_mfx.c`, floats, the LFOs and
@@ -350,7 +398,8 @@ host so that the flash write (which stops the sound for its time) happens in sil
 write is put off.
 
 **Waveforms** are drawn at run time, no wave tables: a patch or a new waveform plays at once. Each is straight
-segments or a sine, band-limited where it jumps (polyBLEP) and where its slope breaks (polyBLAMP), and PW shapes every
+segments or a sine, band-limited where it jumps (a 4-point step for SAW, SQR, SAWPLS and the SuperSAW; polyBLEP when
+modulated or synced, and for the others) and where its slope breaks (polyBLAMP), and PW shapes every
 one: SAW (towards a triangle), SQR (a pulse), TRI (its peak moves), SIN (a bent phase), RAMP (a slow rise, a quick
 fall), SAWPLS (a saw with a pulse mixed in), TRI2 (a triangle clipped into a trapezoid), TRI3 (a triangle folded at its
 peaks), SIN2 (a sine with its octave). A SYNC slave's reset is band-limited too. The formulas: `engine/va_engine.c`
@@ -364,8 +413,8 @@ default), banks 10..11 the tracker's song. A set of 64 patches takes about three
 every module on the unit together (fm1-dock's bank area): the public set (one bank) and a song (one or two) leave six
 or seven for the rest.
 
-**Memory.** The `.dock` is 184 KB of the 272 KiB a deploy can carry (no wave tables: the waveforms are drawn).
-RAM: 195 KB of the module's 272 KiB.
+**Memory.** The `.dock` is 202 KB of the 272 KiB a deploy can carry (no wave tables: the waveforms are drawn).
+RAM: 264 KiB of the module's 272.
 
 ## Building
 
