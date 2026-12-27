@@ -41,7 +41,8 @@ volatile uint8_t tr_run;
 static volatile uint8_t t_lp = 0xFF, t_lr, t_lo;   /* the row played last (its pattern, its place), for the page */
 static uint32_t acc, step;
 static uint8_t swing = 50;                      /* TR_SWG's: % of a row pair the even row lasts */
-static uint8_t clk_age = 0xFF, clk_tick;        /* blocks since the last F8; F8s since the last row (theirs or ours) */
+static uint8_t clk_age = 0xFF, clk_tick, clk_off;   /* blocks since the last F8; F8s since the last row (theirs or
+                                                 * ours), the clocks that row came late (swing) */
 static uint8_t snd[TR_TRACKS][TR_NOTES];        /* what each track plays now */
 static uint8_t svel[TR_TRACKS], rpt[TR_TRACKS], rpt_n[TR_TRACKS], fresh[TR_TRACKS];   /* its velocity; its repeat:
                                                  * every rpt clocks (0: none), the clocks since; struck on this clock */
@@ -120,10 +121,11 @@ static void row_fire(void)
 static void t_clock(void)
 {
     uint32_t tr, i;
-    /* the row on every sixth clock; swung by MIDI clock (whole clocks: an odd row 1 or 2 late, the even after it as
-     * much early) */
-    uint32_t late = clk_age > 50u || swing < 55u ? 0u : swing < 63u ? 1u : 2u, at = t_row & 1u ? 6u + late : 6u - late;
-    if (++clk_tick >= at) { clk_tick = 0; row_fire(); }
+    /* the row on every sixth clock; swung by MIDI clock (whole clocks): an odd row 1 or 2 late, the row after it as much
+     * sooner. (What the last row was late, not the next one's number: after a pattern of an odd length two even rows
+     * follow each other) */
+    uint32_t late = clk_age > 50u || swing < 55u || !(t_row & 1u) ? 0u : swing < 63u ? 1u : 2u;
+    if (++clk_tick >= 6u + late - clk_off) { clk_tick = 0; clk_off = (uint8_t)late; row_fire(); }
     for (tr = 0; tr < TR_TRACKS; tr++) {
         if (fresh[tr]) { fresh[tr] = 0; continue; }
         if (!rpt[tr] || !(mask >> tr & 1u) || ++rpt_n[tr] < rpt[tr]) continue;
@@ -144,6 +146,7 @@ static void t_start(uint32_t song, uint32_t pat)
     t_next = 0xFF;
     acc = CLK_UNIT;                             /* (the first row now, with its clock) */
     swing = 50;
+    clk_off = 0;
     clk_tick = 5;                               /* (by MIDI clock: on the next F8) */
     tr_run = 1;
 }
@@ -191,8 +194,9 @@ uint32_t tr_step(uint32_t k)
             if (CB->tick) CB->tick();
             t_clock();
         }
-        /* swing: the even row's clocks longer, the odd row's shorter (the row that last fired, t_lr) */
-        uint32_t st = swing == 50u ? step : step * 50u / (t_lr & 1u ? 100u - swing : swing);
+        /* swing: an odd row's clocks shorter (the row that last fired, t_lr), those of the even row before one (t_row,
+         * the next) longer; an even row before another even one (a pattern of an odd length ends): straight */
+        uint32_t st = swing == 50u || !((t_lr | t_row) & 1u) ? step : step * 50u / (t_lr & 1u ? 100u - swing : swing);
         f = (CLK_UNIT - acc + st - 1u) / st;    /* frames to the next clock, on the 32-frame grid */
         f = (f + 31u) & ~31u;
         if (f < k) k = f;

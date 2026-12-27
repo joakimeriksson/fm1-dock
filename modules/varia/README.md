@@ -274,6 +274,9 @@ The reverb: four all-passes smear the input, eight delay lines feed each other (
 moving slowly. SIZE is its decay (measured with DAMP 50:
 0.6 s at 40, 1.3 s at 80, 2.2 s at 120; less DAMP rings longer); it runs at half the rate, as the delay does, through half-band filters.
 
+The delay goes left, right, left (TIME apart). Its line holds 563 ms a side: a TIME longer than that at the tempo (1/4
+below 107 BPM) plays half as long, still on the beat, and the page shows what plays in brackets: `(1/8)`.
+
 The way out bends peaks above -2.5 dBFS towards full scale instead of cutting them off.
 
 The mix is kept with VARIA's settings; a song may set it (CCs, above) and gives it back when it stops.
@@ -300,7 +303,8 @@ the kit as MULTI and DRUMS have them, which the song may set:
   feedback, **CC 87** the reverb's size. `tools/midi2hbk.py --set TRACK:CC=VALUE,...` puts them in the song's first
   rows.
 - **CC 74**: the part's cutoffs moved by (value - 64) x 8 from its patch's, as PLAY's K5 moves them; **CC 7**: its
-  level (MULTI's LEVELS). Both from MIDI in too.
+  level (MULTI's LEVELS). Both from MIDI in too, as the mix's CCs are; on channel 10 a CC is the drums' (the kit's
+  settings and its reverb send), not part 1's.
 - **RPT** (an FX's number right of PC on KNOB3): a repeat: the track's notes struck again every value clocks (6 a
   row: 3 32nds, 2 32nd triplets, 4 16th triplets) while they last; the next note or OFF ends it, RPT 0 too. A roll
   or a ratchet from one cell; `tools/midi2hbk.py` writes one for evenly repeated notes in the file (`--no-repeat`
@@ -420,8 +424,8 @@ default), banks 10..11 the tracker's song. A set of 64 patches takes about three
 every module on the unit together (fm1-dock's bank area): the public set (one bank) and a song (one or two) leave six
 or seven for the rest.
 
-**Memory.** The `.dock` is 202 KB of the 272 KiB a deploy can carry (no wave tables: the waveforms are drawn).
-RAM: 264 KiB of the module's 272.
+**Memory.** The `.dock` is 203 KB of the 272 KiB a deploy can carry (no wave tables: the waveforms are drawn).
+RAM: 258 KiB of the module's 272.
 
 ## Building
 

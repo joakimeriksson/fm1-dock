@@ -1770,9 +1770,11 @@ static void voice_image(va_voice_t *v)
     float at = v->spread ? va_clamp(((float)v->note - 62.0f) * (1.0f / 24.0f), -1.0f, 1.0f) * 0.22f * w : 0.0f;
     float p12 = layer_pair(v, 0, 1), p34 = layer_pair(v, 2, 3);
     for (int u = 0; u < v->s.n; u++) {
-        /* the stacks outwards from the middle one, alternately left and right as far as their detune is */
+        /* the stacks outwards from the middle, alternately left and right as far as their detune is, each opposite
+         * its mirror (4, 6 and 8 of them leaned left) */
         float x = v->s.n > 1 ? (float)u / (float)(v->s.n - 1) * 2.0f - 1.0f : 0.0f;
-        float uo = (v->s.n > 3 && (u & 1) ? -x : x) * 0.6f * w;
+        int m = u < v->s.n - 1 - u ? u : v->s.n - 1 - u;
+        float uo = (v->s.n > 3 && (m & 1) ? -x : x) * 0.6f * w;
         for (int i = 0; i < 4; i++) {
             va_partial_t *pt = v->s.pt[u][i];
             if (!pt) continue;

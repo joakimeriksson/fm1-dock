@@ -33,13 +33,20 @@ void va_space_init(va_space_t *s)
     va_space_set(s, 7, 40, 80, 100, 80, 50, 100, 120.0f, 0);
 }
 
+static int div_len(int div, float bpm) { return (int)(DIV16[div] * 15.0f / (bpm < 40.0f ? 40.0f : bpm) * HR + 0.5f); }
+int va_space_div(int div, float bpm)
+{
+    static const uint8_t HALF[VS_NDIV] = {0, 0, 0, 1, 2, 2, 3, 4, 5};   /* (1/16. has no half here; it always fits) */
+    div = div < 0 ? 0 : div >= VS_NDIV ? VS_NDIV - 1 : div;
+    while (div > 2 && 2 * div_len(div, bpm) >= VS_DLINE) div = HALF[div];
+    return div;
+}
+
 void va_space_set(va_space_t *s, int div, int fdbk, int tone, int dlevel, int size, int damp, int rlevel, float bpm, int lag)
 {
-    if (div < 0) div = 0;
-    if (div >= VS_NDIV) div = VS_NDIV - 1;
-    if (bpm < 40.0f) bpm = 40.0f;
-    int t = (int)(DIV16[div] * 15.0f / bpm * HR + 0.5f) - lag / 2;
-    s->dt = t < 1 ? 1 : t > VS_DLINE / 2 - 1 ? VS_DLINE / 2 - 1 : t;
+    int t = div_len(va_space_div(div, bpm), bpm);
+    s->lag = lag / 2;
+    s->dt = t <= s->lag ? s->lag + 1 : t;
     s->fb = (float)fdbk * (0.95f / 127.0f);
     float fc = 800.0f * va_exp2((float)tone * (3.64f / 127.0f));          /* TONE: 800 Hz .. 10 kHz */
     s->tlp = 1.0f - va_exp(-6.2831853f * fc / HR);
@@ -57,11 +64,11 @@ int va_space_awake(const va_space_t *s) { return !s->idle; }
 static void step(va_space_t *s, float d, float r, float *ol, float *or_)
 {
     /* the delay: one line, two taps (T on the left, 2T on the right), 2T fed back through its tone: ping-pong */
-    uint32_t w = s->dw, r1 = w >= (uint32_t)s->dt ? w - (uint32_t)s->dt : w + VS_DLINE - (uint32_t)s->dt;
-    uint32_t r2 = r1 >= (uint32_t)s->dt ? r1 - (uint32_t)s->dt : r1 + VS_DLINE - (uint32_t)s->dt;
-    float t1 = (float)s->dl[r1] * (1.0f / Q);
-    float t2 = (float)s->dl[r2] * (1.0f / Q);
-    s->lp += (t2 - s->lp) * s->tlp;
+    uint32_t w = s->dw, T = (uint32_t)s->dt, lag = (uint32_t)s->lag;
+#define BACK(k) (w >= (k) ? w - (k) : w + VS_DLINE - (k))
+    float t1 = (float)s->dl[BACK(T - lag)] * (1.0f / Q);
+    float t2 = (float)s->dl[BACK(2u * T - lag)] * (1.0f / Q);
+    s->lp += ((float)s->dl[BACK(2u * T)] * (1.0f / Q) - s->lp) * s->tlp;
     s->hp += (s->lp - s->hp) * s->thp;
     s->dl[w] = q16(d + (s->lp - s->hp) * s->fb);
     s->dw = w + 1u < VS_DLINE ? w + 1u : 0u;

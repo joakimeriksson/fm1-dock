@@ -12,7 +12,8 @@
 #define VA_SPACE_H
 #include <stdint.h>
 
-#define VS_DLINE 24576                          /* the delay line: 1.11 s at 22.05 kHz (two taps: the time up to 557 ms) */
+#define VS_DLINE 24832                          /* the delay line: 1.13 s at 22.05 kHz (two taps: the time up to 563 ms, a
+                                                 * dotted 16th at 40 BPM) */
 #define VS_NDIV 9
 extern const char vs_div_name[VS_NDIV][6];      /* "1/32" .. "1/4": the delay's time as a note */
 #define VS_RLINE 7694                           /* the network's eight lines, back to back (va_space.c's RLEN, + the sweep) */
@@ -30,14 +31,17 @@ typedef struct {
     uint32_t dw;                                /* the delay line's write position */
     int ph, quiet, idle;
     /* the settings (va_space_set; kept when it falls asleep: what is above is cleared), and the sweep */
-    int dt;                                     /* the delay's time, half-rate samples */
+    int dt, lag;                                /* the delay's time, half-rate samples; what its echoes are played early */
     float fb, tlp, thp, dlev;                   /* its feedback, tone (low-pass, high-pass), level */
     float rg[8], damp, rlev;                    /* the reverb: each line's gain a pass (the decay time), damping, level */
     float lfo_s, lfo_c;                         /* the two moving lines' sweep: a sine and a cosine */
 } va_space_t;
 
 void va_space_init(va_space_t *s);
-/* lag: frames the caller plays the wet sound late (a block: it runs on the last block's sends), taken off the delay */
+/* the time the delay plays for div at bpm: div, or half of it (or a quarter) when the line is too short for it */
+int va_space_div(int div, float bpm);
+/* lag: frames the caller plays the wet sound late (a block: it runs on the last block's sends); each echo is taken that
+ * much earlier from the line, what is fed back is not (its time would drift from the tempo with every repeat) */
 void va_space_set(va_space_t *s, int div, int fdbk, int tone, int dlevel, int size, int damp, int rlevel, float bpm, int lag);
 /* adds the wet sound to L / R; dsend / rsend: the delay's and the reverb's inputs (n <= 256) */
 void va_space_run(va_space_t *s, const float *dsend, const float *rsend, float *L, float *R, int n);

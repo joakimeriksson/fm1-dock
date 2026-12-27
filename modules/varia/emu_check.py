@@ -7,7 +7,9 @@ on), tempo (GLO's tempo: the step pattern's length), mono (GLO: mono + portament
 restart from the same flash: the patch comes back); the MFX: mfxold (patches without one play as before, sample for
 sample, against build/fm1-dock-base.fwsc), mfxtypes (each type changes the sound; four parts with four at once),
 mfxpage (GLO held: the MFX page, a type picked on a held note, no blank frame while knobs turn, SAVE keeps it; the
-SMK-37's fader edits it). Ids: buttons SEL 3, ENV 4, LFO 5, EDIT 6, GLO 7, SAVE 9,
+SMK-37's fader edits it); delay (the echoes in time, long times at slow tempos), unilean (a unison as loud left as
+right), splitedit (an edit on a held unison note), mixkeep (a song's mix given back), mixch10 (channel 10's mix CCs),
+swingclk (swing by MIDI clock after an odd pattern). Ids: buttons SEL 3, ENV 4, LFO 5, EDIT 6, GLO 7, SAVE 9,
 PLAY 12; encoders e0 SELECT, e1 ALGORITHM, e2..e5 KNOB1..4, e6 PRESETS; key k is 14 + k."""
 import os
 import re
@@ -997,12 +999,173 @@ def s_mfx_page(wd):
     return ok
 
 
+def saw_flash(wd, name, common, fw="build/fm1-dock.fwsc", partial={}):
+    """a flash with VARIA and one more patch (the 10th, program 9): a plain saw, sharp at both ends, `common` and
+    `partial` over it"""
+    import struct
+    import vapatch as V
+    import vapz as Z
+    NC = len(V.COMMON)
+    vals = list(Z.DEFAULT)
+    for k, v in {"UNISON_SW": 0, "ANALOG_FEEL": 0, "LEVEL": 110, **common}.items():
+        vals[V.COMMON.index(k)] = v
+    for i in range(4):
+        vals[NC + i * len(V.PARTIAL)] = 0
+    for k, v in {**dict(INCL=1, OSC_KIND=0, VA_FORM=0, PW=64, LEVEL=127, FMODE=0, SVF_TYPE=1, CUTOFF=1023, RESO=0, ADSR=1,
+                        AENV_T1=0, AENV_T3=0, AENV_T4=0, AENV_L1=1023, AENV_L2=1023, AENV_L3=1023, FENV_DEPTH=0,
+                        PIT_RND=0, OSC_ATT=255, WAV_GAIN=2), **partial}.items():
+        vals[NC + V.PARTIAL.index(k)] = v
+    vap = Path(wd) / f"{name}.vap"
+    vap.write_bytes(V.MAGIC + name.upper().ljust(16).encode() + struct.pack(f"<{len(vals)}h", *vals))
+    return mfx_flash(wd, vap, fw, "-" + name)
+
+
+def side_by_side(wd, jobs):
+    """several runs at once, each (tag, keys, ms, flash image) in its own folder: {tag: that folder}"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(j):
+        d = Path(wd) / j[0]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "flash.bin").write_bytes(j[3])
+        run(j[1], j[2], d, d / "flash.bin")
+        return j[0], d
+    with ThreadPoolExecutor(3) as ex:
+        return dict(ex.map(one, jobs))
+
+
+def s_delay(wd):
+    """the shared delay in time: a 30 ms note (CC 94 the send), CC 85 the time, CC 86 the feedback: the echoes left at 1,
+    3, 5, 7 times the delay's and right at 2, 4, 6, 8, none early (each repeat came 6 ms sooner than the one before);
+    at 60 BPM (GLO's TEMPO) 1/4 is too long for its line: it plays 1/8 (it was cut off at 557 ms)"""
+    ok, img, jobs = True, saw_flash(wd, "delay", {}).read_bytes(), []
+    cases = {"a": (120, 72, 0.25), "b": (120, 120, 0.5), "c": (60, 120, 0.5)}
+    for tag, (bpm, cc, _) in cases.items():
+        k = ["2500:e0:-1"] + ([f"{3200 + 100 * i}:7" for i in range(4)] + [f"3900:e2:{bpm - 120}"] if bpm != 120 else [])
+        jobs.append((tag, k + ["4200:mb05e7f", f"4210:mb055{cc:02x}", "4220:mb0566e", "5000:m904864", "5030:m804800"], 9300, img))
+    dirs = side_by_side(wd, jobs)
+    for tag, (bpm, cc, T) in cases.items():
+        x = stereo(dirs[tag])
+        env = np.abs(x)
+        on = int(4.4 * SR) + int(np.argmax(env[int(4.4 * SR):, 0] > 0.02))
+        tempo = int.from_bytes(ram(dirs[tag], "settings", 8)[4:], "little")
+        dry = int(np.argmax(np.convolve(env[on - 1300:on + 2600, 0], np.ones(1300) / 1300, "valid"))) - 1300
+        err = []
+        for n in range(1, 9):                   # the note's outline found again near where its echo should be
+            c = 0 if n & 1 else 1
+            w = int(0.08 * SR)
+            a = on + int(n * T * SR) - w
+            seg = env[a:a + 2 * w + 1300, c]
+            sm = np.convolve(seg, np.ones(1300) / 1300, "valid")
+            err.append((int(np.argmax(sm)) - w - dry) / SR * 1000 if seg.max() > 0.002 else 99.0)
+        ok &= check("delay", tempo == bpm and max(abs(e) for e in err) < 2.5,
+                    f"{tempo} BPM, {'1/8' if cc == 72 else '1/4'}: 8 echoes {T * 1000:.0f} ms apart, off by "
+                    f"{[round(e, 1) for e in err]} ms")
+    return ok
+
+
+def s_uni_lean(wd):
+    """a unison of 3..8 stacks at WIDTH 127 is as loud left as right (4, 6 and 8 leaned left), and wide"""
+    ok, r = True, []
+    dirs = side_by_side(wd, [(str(n), ["2500:e0:-1", "3300:mb05d7f", "3500:m903c64"], 9500, saw_flash(
+        wd, f"uni{n}", {"UNISON_SW": 1, "UNISON_SIZE": n, "UNISON_DETN": 60}).read_bytes()) for n in range(3, 9)])
+    for n in range(3, 9):
+        x = stereo(dirs[str(n)])[int(3.7 * SR):int(9.4 * SR)]
+        L, R = (10 * np.log10(np.mean(x[:, c] ** 2) + 1e-12) for c in (0, 1))
+        side = 10 * np.log10(np.mean(((x[:, 0] - x[:, 1]) / 2) ** 2) + 1e-12)
+        r.append(f"{n}: {L - R:+.1f}")
+        ok &= L > -50 and abs(L - R) < 1.2 and side > -60
+    return check("unilean", ok, f"left against right, dB, by stacks: {', '.join(r)}")
+
+
+def s_split_edit(wd):
+    """an edit heard on a held note whose voice both cores share (a unison of 4): EDIT's COARSE +12, an octave up"""
+    f = Path(wd) / "flash.bin"
+    f.write_bytes(saw_flash(wd, "split", {"UNISON_SW": 1, "UNISON_SIZE": 4, "UNISON_DETN": 30}).read_bytes())
+    x, _ = run(["2500:e0:-1", "4500:m903064", "5500:6", "5600:e6:1", "6500:e3:12"], 8500, wd, f)
+    a, b = pitch(x, 5.5, 6.1), pitch(x, 7.2, 8.2)
+    return check("splitedit", abs(b / a - 2) < 0.05 and ram(wd, "vsplit", 1)[0] == 1,
+                 f"{a:.0f} -> {b:.0f} Hz after COARSE +12 on a held unison note (on both cores)")
+
+
+MIX0 = bytes([0] * 16 + [7, 40, 80, 100, 80, 50, 100, 0] + [90] * 4)
+
+
+def s_mix_keep(wd):
+    """the user's own mix comes back after a song: Wide Open (its first rows set WIDTH, sends, duck, delay, reverb and the
+    kit), 6 s, stopped, started and stopped again: the mix and the kit as they were, byte for byte"""
+    f = tracker_flash(wd)
+    put, t = bank_put(ROOT / "modules/varia/songs/wide-open.hbk", 3000)
+    t0 = int(t) + 3000
+    pre = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)] + [f"{t0 + 2500}:7"]
+    img, p = f.read_bytes(), [f"{t0 + 2800}:12"]
+    d = side_by_side(wd, [("before", pre, t0 + 3500, img), ("song", pre + p, t0 + 7000, img),
+                          ("after", pre + p + [f"{t0 + 8800}:12", f"{t0 + 9400}:12", f"{t0 + 12000}:12"], t0 + 13500, img)])
+    m0, m1, m2 = (ram(d[k], "mix", 28) for k in ("before", "song", "after"))
+    k0, k2 = (ram(d[k], "dcfg", 148) for k in ("before", "after"))
+    return check("mixkeep", m0 == MIX0 and m1 != m0 and m2 == m0 and k2 == k0,
+                 f"the song's own mix while it plays {list(m1)}; stopped: "
+                 f"{'as before' if m2 == m0 else list(m2)}, the kit {'as before' if k2 == k0 else 'CHANGED'}")
+
+
+def s_mix_ch10(wd):
+    """the mix's CCs on channel 10 are the drums': CC 91 the kit's reverb send, CC 14 + 21 an instrument's TUNE; part 1's
+    pan, sends, WIDTH and level stay"""
+    run(PICK + ["3500:mb95b28", "3520:mb95d05", "3540:mb95e30", "3560:mb95f30", "3580:mb90a10", "3600:mb90720",
+                "3620:mb90e02", "3640:mb91550", "3700:mb15b11"], 5000, wd)
+    m, st, kit = ram(wd, "mix", 28), ram(wd, "settings", 24), ram(wd, "dcfg", 148)
+    want = bytearray(MIX0)
+    want[23], want[9] = 0x28, 0x11              # (the kit's send; and channel 2's own CC 91)
+    return check("mixch10", m == bytes(want) and st[18] == 127 and kit[2 * 9 + 1] == 0x50,
+                 f"the kit's reverb send {m[23]} (40), instrument 3's TUNE {kit[19]} (80); part 1: pan {m[0]}, sends {m[4]} "
+                 f"{m[8]}, duck {m[12]}, WIDTH {m[24]} (90), level {st[18]} (127); channel 2's send {m[9]} (17)")
+
+
+def s_swing_clk(wd):
+    """swing by MIDI clock: a hit on every row after the song's one-row setup pattern (an odd length), swing 67: the even
+    rows on the clock's 16ths, the odd ones 2 clocks late (they all came 2 clocks early from the setup on)"""
+    import struct
+
+    def var(n):
+        return bytes([0x80 | n >> 7, n & 127]) if n > 127 else bytes([n])
+    trk = b"\x00\xff\x51\x03" + (500000).to_bytes(3, "big")
+    for r in range(64):
+        trk += (b"\x00" if r == 0 else var(60)) + bytes([0x99, 37, 110]) + var(60) + bytes([0x89, 37, 0])
+    trk += b"\x00\xff\x2f\x00"
+    mid, hbk = Path(wd) / "swing.mid", Path(wd) / "swing.hbk"
+    mid.write_bytes(b"MThd" + struct.pack(">IHHH", 6, 0, 1, 480) + b"MTrk" + struct.pack(">I", len(trk)) + trk)
+    r = subprocess.run([sys.executable, str(ROOT / "tools/midi2hbk.py"), str(mid), "-o", str(hbk), "--module", "VARIA", "--layout",
+                        "varia", "--pc", "9,9,9,9,1", "--swing", "67", "--no-repeat"], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(r.stdout + r.stderr)
+    f = tracker_flash(wd)
+    put, t = bank_put(hbk, 3000)
+    t0 = int(t) + 3000
+    keys = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)]
+    keys += [f"{t0 + 2500}:7", f"{t0 + 2800}:12", f"{t0 + 3300}:12"]       # (the song view, played once: Start plays it)
+    c0 = t0 + 5000
+    keys += [f"{c0 - 1000}:m992564"]            # (a hit by hand: where a time in the script is in the sound)
+    keys += [f"{c0 - 10}:mfa"] + [f"{c0 + 25 * k}:mf8" for k in range(-20, 200)]   # (a clock already running, as a DAW's)
+    x, _ = run(keys, c0 + 5200, wd, f)
+    at = c0 / 1000 - 1.0
+    ref = onsets(x, at - 0.45, at + 0.25)
+    on = (onsets(x, at + 0.8, at + 6.0) - (ref[0] if len(ref) else 0) - 1.0) / 0.025       # in clocks from the first F8
+    on = on[(on > 4) & (on < 180)]
+    ph = np.round(on) % 12
+    n = {int(p): int((ph == p).sum()) for p in np.unique(ph)}
+    return check("swingclk", len(ref) == 1 and len(on) >= 20 and set(n) == {6, 2},
+                 f"{len(on)} hits; their clocks in a row pair (from the song's start; 6 and 2: the setup row, then even "
+                 f"rows on the beat's 16ths, odd ones 2 late): {n}")
+
+
 SCEN = {"tracker": s_tracker, "monomulti": s_mono_multi, "songstop": s_song_stop, "drums": s_drums, "drumsui": s_drums_ui, "cutoff": s_cutoff, "mute": s_mute, "form": s_form, "tempo": s_tempo, "mono": s_mono, "save": s_save,
         "mtxvel": s_mtx_vel, "mtxlfo": s_mtx_lfo, "mtxmod": s_mtx_mod, "mtxsave": s_mtx_save,
         "fadpage": s_fad_page, "fadperf": s_fad_perf, "fadmix": s_fad_mix, "xbtn": s_xbtn,
         "arptime": s_arp_time, "arpmode": s_arp_modes, "arpswing": s_arp_swing, "arpclock": s_arp_clock,
         "arpsave": s_arp_save, "arpquant": s_arp_quant, "packs": s_packs, "multi": s_multi,
-        "keys": s_keys, "mfxold": s_mfx_old, "width": s_width, "mfxtypes": s_mfx_types, "mfxpage": s_mfx_page}
+        "keys": s_keys, "mfxold": s_mfx_old, "width": s_width, "mfxtypes": s_mfx_types, "mfxpage": s_mfx_page,
+        "delay": s_delay, "unilean": s_uni_lean, "splitedit": s_split_edit, "mixkeep": s_mix_keep, "mixch10": s_mix_ch10,
+        "swingclk": s_swing_clk}
 
 
 def main():
