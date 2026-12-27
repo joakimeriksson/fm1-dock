@@ -3,9 +3,10 @@
 A four-partial virtual-analog synth for fm1-dock, on the M-VAVE FM-1 and the SMK-37, with its own editor on the
 unit: four oscillators (partials) a voice, each with its filter, envelopes and two LFOs, a modulation matrix, a step
 LFO, unison and SuperSAW, a built-in effect a patch (MFX: drive, phaser, chorus, ensemble, flanger, tremolo, auto-pan,
-crush, ring modulator), an arpeggiator and four parts on MIDI channels 1..4. Up to 12 voices on both cores.
+crush, ring modulator), an arpeggiator and four parts on MIDI channels 1..4, mixed with pans, stereo width, a delay, a
+reverb and a kick duck; a drum kit and a tracker. Up to 12 voices on both cores.
 
-**Version 0.2, for feedback.** It plays and saves, but it is new: what sounds wrong, what is hard to find on the
+**Version 0.4, for feedback.** It plays and saves, but it is new: what sounds wrong, what is hard to find on the
 panel, which patches you miss? Open an issue at [joakimeriksson/fm1-dock](https://github.com/joakimeriksson/fm1-dock/issues)
 (title "VARIA: ...").
 
@@ -347,12 +348,16 @@ VARIA 0.1's 56 plays the first three only in part, their MFX patches being 57..6
 - **Orbital Tides**: ambient, D minor, 72 BPM, 147 s; phased and ensemble string machines (Phased Strings, Ensemble
   Strings), a gentle sequence, a theremin-like lead, wind, sea and space effects, program changes swapping the sounds
   as it moves, a soft pulse on the LOFI kit.
+- **Wide Open**: EDM, A minor, 125 BPM, 130 s, the song of VARIA's demo film: a SuperSAW riff and chords with the filter
+  shut between the strokes, an acid line, a sung topline (Vox Lead), WIDTH, the kick duck, delay and reverb, on the EDM
+  kit. Its hooks (the riff, the topline, the arpeggio, the acid line) were written with ACE Music V1 Flash, an AI music
+  generator, and taken as notes from its scores; none of its audio is used.
 - **Phase Shift**: electro, A minor, 120 BPM, 104 s, made to show the effects: a driven acid bass, phased strings, a
   ring-modulated bell, an auto-panned arpeggio, a tremolo-gated pad, a bit-crushed tune and chorused off-beat chords,
   on the ELECTRO kit.
 
-All four are this repository's own; `songs/*.mid` are their sources (`songs/make_phase_shift.py` writes Phase
-Shift's), `songs/build.sh` makes the `.hbk` from them with `tools/midi2hbk.py` (a program change in the file becomes
+The arrangements are this repository's own; `songs/*.mid` are their sources (`songs/make_phase_shift.py`
+and `make_wide_open.py` write theirs), `songs/build.sh` makes the `.hbk` from them with `tools/midi2hbk.py` (a program change in the file becomes
 one in its row), `songs/render.py` their audio in the emulator (VARIA's page's MP3s). While a song plays, the synced
 LFOs and effects follow its tempo (stopped: GLO's TEMPO again).
 
