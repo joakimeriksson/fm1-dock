@@ -19,7 +19,6 @@ static inline uint32_t va_u32(float x)
 
 static int CR = 1;
 #define KF_OCT VA_KF_OCT                 /* the cutoff's key follow: CUTOFF units an octave at KF 100 (the tables') */
-static const va_partial_t *TMPL;        /* va_partials_template's: a patch's partials as a note-on starts them */
 static int UNI_CAP = VA_MAX_UNISON;     /* unison stacks a voice may have (a module's CPU budget) */
 void va_set_unison_cap(int n) { UNI_CAP = n < 2 ? 2 : n > VA_MAX_UNISON ? VA_MAX_UNISON : n; }
 static int JS_ORDER;                    /* the reference's order of random draws (va_set_js_order) */
@@ -48,6 +47,13 @@ float va_random(uint32_t *st)
     *st = r;
     return (float)(r >> 8) * (1.0f / 16777216.0f);   /* 24 bits: exact in a float, < 1 */
 }
+
+/* what runs once a note, an edit or a load, not once a sample: small, not fast (the module has to fit its 200 KB) */
+#if defined(__clang__) && !defined(__wasm__) && !defined(__APPLE__)
+#define SMALL __attribute__((minsize))
+#else
+#define SMALL
+#endif
 
 /* -- tables ----------------------------------------------------------------------------------------- */
 static float interp(const float (*t)[2], int n, float v)
@@ -336,7 +342,7 @@ static float amp_level(float a) { return ENV_B * va_log2(1.0f + va_max(0.0f, a) 
 static float attack_curve(float s, float c) { return (1.0f - va_exp(-c * s)) / (1.0f - va_exp(-c)); }
 
 /* stages: T1..T4 then L0..L4 (pitch/filter) or L1..L3 (amp) */
-static void env_params(va_env_t *e, const int16_t *T, const int16_t *L, int amp, int adsr, float top)
+SMALL static void env_params(va_env_t *e, const int16_t *T, const int16_t *L, int amp, int adsr, float top)
 {
     e->amp = (uint8_t)amp; e->adsr = (uint8_t)adsr; e->top = top;
     float z = amp ? 0.0f : 1e-4f;            /* zero(): pitch/filter segments at 0 are instant */
@@ -469,7 +475,7 @@ static void first_order(float *c, float k, float a, float b, float g)
     float d = 1.0f + b * k;
     c[0] = g * (1.0f + a * k) / d; c[1] = g * (a * k - 1.0f) / d; c[2] = (b * k - 1.0f) / d;
 }
-static void eq_init(va_eq_t *e, const int16_t *c)
+SMALL static void eq_init(va_eq_t *e, const int16_t *c)
 {
     float lo = va_exp2((float)c[VP_EQ_LO_GAIN - VP_EQ_SW] / 200.0f * 3.32192809f);
     float mid = va_exp2((float)c[VP_EQ_MID_GAIN - VP_EQ_SW] / 200.0f * 3.32192809f);
@@ -531,7 +537,7 @@ static float vsin_amp(uint32_t k) { return LFO_VSIN_A + LFO_VSIN_B * va_abs(lfo_
 static float env_time_s(int v) { return env_seconds(ENV_TIME, ENV_TIME_N, (float)v, 0.0f); }
 
 /* the LFO's settings from the patch (also for a sounding note, va_voice_refresh: its phase runs on) */
-static void lfo_params(va_lfo_t *l, const int16_t *c)  /* c = &cfg[VP_LFOn_FORM] */
+SMALL static void lfo_params(va_lfo_t *l, const int16_t *c)  /* c = &cfg[VP_LFOn_FORM] */
 {
 #define L_(f) c[VP_LFO1_##f - VP_LFO1_FORM]
     l->form = L_(FORM);
@@ -742,7 +748,7 @@ static void routes_build(va_partial_t *pt)
 /* -- partial ------------------------------------------------------------------------------------------------------- */
 static float delay_seconds(int v) { return interp(DELAY_TIME, DELAY_TIME_N, (float)v); }
 
-static void partial_init(va_partial_t *pt, const int16_t *c, int index, uint32_t *rng)
+SMALL static void partial_init(va_partial_t *pt, const int16_t *c, int index, uint32_t *rng)
 {
     __builtin_memset(pt, 0, sizeof *pt);
     pt->rng = pt->osc.rng = pt->lfo1.rng = pt->lfo2.rng = pt->drift.rng = rng;
@@ -821,6 +827,46 @@ static void partial_init(va_partial_t *pt, const int16_t *c, int index, uint32_t
     pt->pan_rnd = (float)c[VP_PAN_RND];
     pt->vel = 1.0f;
     pt->wait = pt->rel_wait = -1;
+}
+
+/* pt played this very configuration before (nothing of it edited since): its settings stand, what a note moved goes back
+ * to where partial_init leaves it - a few % of the work. 0: a route or the PWM moved the waveform itself, make it anew */
+static void env_again(va_env_t *e)
+{
+    e->stage = 0; e->n = 0; e->level = e->L[0];
+    e->value = !e->amp || e->adsr ? e->level / 1023.0f : level_amp(e->level);
+    e->released = 0; e->at_sustain = 0;
+}
+static void lfo_again(va_lfo_t *l)
+{
+    l->rate_mod = l->phase = l->ys = l->smooth_a = 0.0f;
+    l->cycle = l->t = l->rel_t = 0; l->released = l->smooth_init = 0;
+}
+static int partial_again(va_partial_t *pt)
+{
+    if (pt->pw_route || pt->fat_route || pt->pwm_depth != 0.0f) return 0;
+    for (int r = 0; r < pt->nroutes; r++) if (pt->routes[r].dst == MX_SSAW_DETN) return 0;
+    va_osc_t *o = &pt->osc;
+    o->pm = o->sync_pend = o->hs0 = o->hs1 = o->hs2 = o->hs3 = 0.0f;
+    o->synced = o->over = 0;
+    o->hz_last = o->hg_hz = -1.0f;
+    pt->cutoff = (float)pt->cfg[VP_CUTOFF];     /* (CC 74 moves it) */
+    env_again(&pt->aenv); env_again(&pt->fenv); env_again(&pt->penv);
+    lfo_again(&pt->lfo1); lfo_again(&pt->lfo2);
+    __builtin_memset(pt->eq.z, 0, sizeof pt->eq.z);
+    __builtin_memset(pt->ls, 0, __builtin_offsetof(va_partial_t, hp_g) - __builtin_offsetof(va_partial_t, ls));
+    pt->side = pt->pan_off = 0.0f;
+    __builtin_memset(pt->ss, 0, __builtin_offsetof(va_partial_t, vcf_gc) - __builtin_offsetof(va_partial_t, ss));
+    pt->base_pan = pt->pan = pt->static_pan;
+    pt->rnd_cents = pt->drift_cents = 0.0f;
+    pt->vel = pt->range_gain = 1.0f;
+    float ig = pt->inv_insat;
+    int u1 = pt->use_l1, u2 = pt->use_l2, up = pt->use_pe, uf = pt->use_fe;
+    uint32_t *g = pt->rng;
+    __builtin_memset(pt->mod, 0, sizeof *pt - __builtin_offsetof(va_partial_t, mod));
+    pt->inv_insat = ig; pt->use_l1 = u1; pt->use_l2 = u2; pt->use_pe = up; pt->use_fe = uf; pt->rng = g;
+    pt->wait = pt->rel_wait = -1;
+    return 1;
 }
 
 static float window_side(float x, int lo, int up, int flo, int fup)
@@ -1630,16 +1676,6 @@ static int sounding(const va_patch_t *p, int idx)      /* the converter folds so
     return p->p[idx - 1][VP_INCL] != 0;
 }
 
-/* A patch's partials as partial_init leaves them, made once (t[4]: a partial not taking part gets cfg 0): a voice
- * of the patch copies them in place of the work (the same bits). Made again after the patch changes. */
-void va_partials_template(const va_patch_t *p, va_partial_t *t)
-{
-    for (int i = 1; i <= 4; i++) {
-        if (sounding(p, i)) partial_init(&t[i - 1], p->p[i - 1], i, &va_rng_global);
-        else { __builtin_memset(&t[i - 1], 0, sizeof t[i - 1]); }
-    }
-}
-void va_use_template(const va_partial_t *t) { TMPL = t; }
 
 int va_voice_partials_needed(const va_patch_t *p)
 {
@@ -1650,7 +1686,8 @@ int va_voice_partials_needed(const va_patch_t *p)
     return n * size;
 }
 
-void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool)
+void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool) { va_voice_again(v, p, ctl, pool, 0); }
+void va_voice_again(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool, int same)
 {
     __builtin_memset(v, 0, sizeof *v);
     v->patch = p;
@@ -1672,8 +1709,8 @@ void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_p
             v->s.pt[u][i - 1] = 0;
             if (!sounding(p, i)) continue;
             va_partial_t *pt = &pool[used++];
+            if (same && partial_again(pt)) { v->s.pt[u][i - 1] = pt; continue; }   /* (its drift: reset by the note) */
             if (u > 0) *pt = *v->s.pt[0][i - 1];         /* (the same partial: a copy, a fraction of the work) */
-            else if (TMPL && TMPL[i - 1].cfg == p->p[i - 1]) { *pt = TMPL[i - 1]; pt->rng = pt->osc.rng = pt->lfo1.rng = pt->lfo2.rng = pt->drift.rng = v->rng; }
             else partial_init(pt, p->p[i - 1], i, v->rng);
             pt->has_drift = af > 0.0f;
             if (pt->has_drift) drift_init(&pt->drift, af, v->rng);
@@ -1798,6 +1835,16 @@ int va_voice_done(const va_voice_t *v)
     return 1;
 }
 
+int va_voice_faint(const va_voice_t *v)         /* let go, and every partial's amp envelope below -54 dB */
+{
+    for (int u = 0; u < v->s.n; u++)
+        for (int i = 0; i < 4; i++) {
+            const va_partial_t *pt = v->s.pt[u][i];
+            if (pt && !partial_done(pt) && !(pt->started && pt->heard && pt->aenv.released && pt->aenv.value < 0.002f)) return 0;
+        }
+    return 1;
+}
+
 /* One stack's partials over n samples into the voice's bus: modulators 2 and 4 first (the reference's order), keeping
  * what their carriers read, then carriers 1 and 3. Per sample the bus sums in the reference's order. */
 static void stack_render(va_voice_t *v, int u, float hz, float bend_c, float expr, va_scratch_t *sc, float *left, float *right,
@@ -1895,7 +1942,7 @@ static void voice_process(va_voice_t *v, float *left, float *right, int n, va_sc
 /* -- a sounding voice's settings, again from its patch (an editor's change, heard at once). Its state runs on:
  * oscillator phases, envelope stages, LFO phases, filter memories (reset only when the filter's kind changes). What
  * only a note-on decides stays: the partials taking part, unison size, delays, key / velocity windows. */
-static void partial_refresh(va_partial_t *pt)
+SMALL static void partial_refresh(va_partial_t *pt)
 {
     const int16_t *c = pt->cfg;
     va_osc_t *o = &pt->osc;
@@ -1992,7 +2039,12 @@ static void partial_refresh(va_partial_t *pt)
     pt->pexp_last = 1e30f;                          /* the pitch anew */
 }
 
-void va_voice_refresh(va_voice_t *v)
+void va_voice_recut(va_voice_t *v)               /* only its partials' CUTOFF, from the patch */
+{
+    for (int u = 0; u < v->s.n; u++)
+        for (int i = 0; i < 4; i++) if (v->s.pt[u][i]) v->s.pt[u][i]->cutoff = (float)v->s.pt[u][i]->cfg[VP_CUTOFF];
+}
+SMALL void va_voice_refresh(va_voice_t *v)
 {
     const int16_t *c = v->patch->c;
     v->tone_level = ((float)c[VC_LEVEL] / 127.0f) * ((float)c[VC_LEVEL] / 127.0f);
@@ -2045,7 +2097,7 @@ int va_tables_extend(va_tbuild_t *t, int form) { (void)t; (void)form; return -1;
 int va_tables_has(int form) { (void)form; return 1; }
 int va_tables_form(const int16_t *c) { (void)c; return -1; }
 int va_tables_words_for_form(int form) { (void)form; return 0; }
-int va_tables_begin(va_tbuild_t *t, const va_patch_t *p, int16_t *pool, int words)
+SMALL int va_tables_begin(va_tbuild_t *t, const va_patch_t *p, int16_t *pool, int words)
 {
     (void)p; (void)pool; (void)words;
     __builtin_memset(t, 0, sizeof *t);

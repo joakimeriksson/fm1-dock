@@ -42,4 +42,9 @@ void va_space_set(va_space_t *s, int div, int fdbk, int tone, int dlevel, int si
 /* adds the wet sound to L / R; dsend / rsend: the delay's and the reverb's inputs (n <= 256) */
 void va_space_run(va_space_t *s, const float *dsend, const float *rsend, float *L, float *R, int n);
 int va_space_awake(const va_space_t *s);
+/* a part's bus into the mix (l, r) and the sends (d, s): its two lanes (bl 0: one, already added), the duck's envelope
+ * (0: none) and depth, its pan's two gains, its sends */
+typedef struct { const float *al, *ar, *bl, *br, *duck; float gl, gr, ds, rs, dd; } va_bus_t;
+void va_bus_mix(const va_bus_t *b, float *l, float *r, float *d, float *s, int n);
+
 #endif

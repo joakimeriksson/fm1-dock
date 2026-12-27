@@ -175,20 +175,20 @@ int va_tables_words_for_form(int form);
 /* a voice: partials come from the caller (VA_MAX_UNISON * 4 at most) */
 int va_voice_partials_needed(const va_patch_t *p);
 void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool);
+/* the same; same: pool still holds the voice va_voice_init made of p as it is now, whose settings are kept */
+void va_voice_again(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool, int same);
+void va_voice_recut(va_voice_t *v);         /* after a change of the patch's cutoffs alone */
 void va_voice_set_rng(va_voice_t *v, uint32_t *rng);   /* a lane's own stream (two cores must not share one) */
 void va_voice_note_on(va_voice_t *v, int note, int velocity, uint32_t clock_samples);
 void va_voice_note_off(va_voice_t *v, int pedal);
 void va_voice_pedal_up(va_voice_t *v);
 int va_voice_done(const va_voice_t *v);
+int va_voice_faint(const va_voice_t *v);
 void va_voice_process(va_voice_t *v, float *left, float *right, int n, va_scratch_t *sc);   /* adds; n <= VA_BLOCK */
 void va_voice_process_lane(va_voice_t *v, float *left, float *right, int n, va_scratch_t *sc, int lane, int lanes);
 int va_voice_lanes(const va_voice_t *v);   /* 2: the voice can share its work between two lanes */
 int va_partial_lane(const va_voice_t *v, int u, int i, int lanes);   /* the lane stack u's partial i renders on */
 void va_set_unison_cap(int n);
-/* note-ons made cheaper: t[4] the patch's partials made once (va_partials_template), copied by va_voice_init while
- * va_use_template(t) holds them (0: none). Remake them whenever the patch changes */
-void va_partials_template(const va_patch_t *p, va_partial_t *t);
-void va_use_template(const va_partial_t *t);          /* at most n unison stacks a voice (from the next note; 2..8) */
 
 /* Two cores: lane k (of `lanes`) renders voices k, k + lanes, ... into its own zeroed L/R with its own scratch
  * (and its voices draw from their own random stream: va_voice_set_rng), at the same time as the other lane; then

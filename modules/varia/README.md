@@ -239,7 +239,7 @@ CLASSC, TIGHT, BIG · CLAVE CLAVE, WOOD · the toms SINE, NOISY, SWEEP · the ha
 CONGA, BONGO · SHAKER
 SHAKER, CABASA · COWBELL BELL, METAL · CRASH CRASH, SPLASH, NOISE · TAMB TAMB, JINGLE · RIDE RIDE, BELL.
 **Kits:** STANDRD, CLUB, BOOMY, TIGHT, LOFI, ELECTRO, EDM (the EDM kick: a sweep from ~2 kHz onto a
-driven sub at A, the big clap, bright hats), DNB (for breaks at 160..180 BPM: the DNB kick, a 2 ms click and a fast
+driven sub at A, a BREAK snare with body and crack under a bright clap, bright hats), DNB (for breaks at 160..180 BPM: the DNB kick, a 2 ms click and a fast
 drop onto a short sub; the BREAK snare, short bodies and wide noise; CRISP hats).
 
 **CHARACTER** is the kit's bus: a compressor first (it lets each hit's first milliseconds through, then holds the
@@ -381,8 +381,11 @@ with the unit (FM-1, SMK-37 model), the patch and what you did.
 
 ## Inside
 
-**Two cores.** A voice renders on the core with fewer voices; a voice with both pairs of partials or unison shares
-its work between the cores. How many voices a patch gets is measured as it plays (both cores timed every block):
+**Two cores.** Each block's work (the voices, the kit, the delay and reverb) is shared out by what each part of it
+took last, the longest first, less for core 0 by what it was behind in the blocks before (USB's interrupts and the main
+loop are its); a voice with both pairs of partials or unison shares its work between the cores. A new note is made on
+the core that renders it, from the settings of a voice of the same patch when there is one; a released voice below
+-54 dB is let go. How many voices a patch gets is measured as it plays (both cores timed every block):
 as many as fit 60 % of each core; a new key takes a sounding voice when the lighter core would pass 67 %; a core over
 72 % for 8 blocks sheds its oldest voice. The log says what it decided (`dock.py logs`: `varia: limit`, `cost/1000`).
 Measured at 360 MHz (`dock.py emu --mhz 360` with `FM1_STRICT=1`), a voice's cost in one core's time: a 1-partial
@@ -391,8 +394,7 @@ saw voice ~3 %, a 2-partial one ~6 %, a SuperSAW one ~5 %, a 4-partial one with 
 **The MFX's CPU.** A part with an effect renders its voices into a bus of its own (a lane each); after the cores
 join, core 0 adds the lanes' buses, runs the effect and adds it to the mix (`engine/va_mfx.c`, floats, the LFOs and
 coefficients every 16 frames). Its time is core 0's: the voices get that much less of core 0 (`limit()` takes a
-measured model of each part's effect off core 0's 60 %, and a new voice goes to core 1 first by as many voices as the
-effects cost), and the shedding counts it. Measured at 360 MHz, of core 0's block (`varia: mfx/1000` in the log):
+measured model of each part's effect off core 0's 60 %), and the shedding counts it. Measured at 360 MHz, of core 0's block (`varia: mfx/1000` in the log):
 RINGMOD 1.1 %, TREMOLO 1.2 %, CRUSH 1.4 %, AUTOPAN 1.7 %, DRIVE 2.2 %, FLANGER 2.2 %, CHORUS 2.5 %, PHASER 2.6 %,
 ENSEMBLE 3.6 %. RAM: a part's effect ~2.3 KiB (its delay line 2 KiB, int16) and its buses 4 KiB. What it costs in voices (12 keys held,
 `load_check.py --keys 12 --strict --mhz 360`): a 1- or 2-partial saw patch keeps its 12 with any effect; a 4-partial

@@ -157,3 +157,19 @@ void va_space_run(va_space_t *s, const float *dsend, const float *rsend, float *
         s->quiet = 0;
     }
 }
+
+/* (here, not in varia_module.c: that one is built small, this file fast) */
+void va_bus_mix(const va_bus_t *b, float *restrict l, float *restrict r, float *restrict d, float *restrict s, int n)
+{
+    const float *al = b->al, *ar = b->ar, *bl = b->bl, *br = b->br, *du = b->duck;
+    float gl = b->gl, gr = b->gr, ds = b->ds * 0.5f, rs = b->rs * 0.5f, dd = b->dd;
+    for (int i = 0; i < n; i++) {
+        float x = al[i], y = ar[i];
+        if (bl) { x += bl[i]; y += br[i]; }
+        if (du) { float g = 1.0f - dd * du[i]; x *= g; y *= g; }
+        x *= gl; y *= gr;
+        float m = x + y;
+        l[i] += x; r[i] += y;
+        d[i] += m * ds; s[i] += m * rs;
+    }
+}

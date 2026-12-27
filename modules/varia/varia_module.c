@@ -61,11 +61,6 @@ static uint8_t vnote[VMAX], vheld[VMAX], vlane[VMAX], vsplit[VMAX];   /* vlane: 
                                                  * on both (va_voice_lanes: unison, or both pairs of partials) */
 static uint32_t vage[VMAX], ages;
 static va_partial_t part[PMAX];
-/* the patch's partials as a note-on makes them, made in the main loop (va_partials_template): a voice copies them.
- * tmpl_state: 0 none (render uses none), 1 made (render takes it), 2 in use; an edit: render lets go (3), the main
- * loop makes it anew */
-static va_partial_t tmpl[4];
-static volatile uint32_t tmpl_state;
 static uint32_t per_voice, weight;
 /* 4 parts on MIDI channels 1..4: part 1 is the keyboard's (cur: the patch the pages edit, the arp, mono); parts 2..4
  * each a patch of the set (pxp, decoded when nothing of the part sounds) and a level. The voices are shared, each
@@ -80,7 +75,7 @@ static volatile uint8_t pblock[NPARTS];         /* a part's patch being decoded:
 static uint32_t cpart;                          /* the part the note / controller being handled is for */
 static va_scratch_t sc0, sc1;
 static float L0[256], R0[256], L1[256], R1[256];
-static uint32_t rng[2] = {0x2545F491u, 0x9E3779B9u};
+static uint32_t rng[VMAX][2];                   /* each voice's random streams, one a lane (cores never share one) */
 static uint32_t ppedal[4];
 
 /* mono, legato, portamento: each part by its own patch (a mono part one voice, the others as many as fit) */
@@ -157,7 +152,7 @@ static uint32_t duck_a;                         /* (its attack: samples left) */
 static void duck_hit(uint32_t at) { if (duck_n < 8u) duck_at[duck_n++] = (uint16_t)at; }
 static uint16_t dq[32];                         /* hits, main loop -> render(): the instrument | the velocity << 8 */
 static volatile uint32_t dq_w, dq_r, d_lit;     /* d_lit: the instruments hit since the page last drew them */
-static uint32_t d_lane, d_ticks;                /* the lane the kit renders on; its time this block */
+static uint32_t d_lane, d_last, d_ticks;        /* the lane the kit renders on; its time this block */
 static void drum_hit(int s, uint32_t vel)
 {
     uint32_t w = dq_w;
@@ -569,44 +564,80 @@ static uint32_t limit(void)
     if (k > room) k = room;
     return k < 1u ? 1u : k > VMAX ? VMAX : k;
 }
-static void start_voice(uint32_t v, uint32_t note, uint32_t vel)
+/* a voice's start in two: start_voice() takes the voice (what the allocation reads), voice_prep() makes it (its
+ * partials, the note), some 2 % of a block each. That is the voice's lane's work, on either core, before it renders:
+ * eight notes struck at once cost a sixth of a block on core 0 before core 1 had anything to do. A voice that renders on
+ * both lanes (or a patch not seen yet) is made at once. ready(v): before anything reads a voice's state */
+enum { V_MADE, V_NEW };
+static uint8_t vnew[VMAX], vwhole[VMAX], vref[VMAX], pboth[NPARTS];   /* vref: its patch changed: read again;
+                                                 * pboth: the part's voices are on one lane (1), on both (2), unknown (0) */
+static int32_t vfrom[VMAX];                     /* the note it glides from, -1 none */
+static uint32_t vclk[VMAX], vcst[VMAX], pcst[NPARTS], prep_cst;   /* ticks: a voice's last block, a part's voices', a start */
+/* what a slot's partials were last made of (its part and that part's patch as it was): a note there again keeps them */
+static uint32_t vmade[VMAX], pgen[NPARTS] = {1, 1, 1, 1};
+static uint32_t made_key(uint32_t k) { return pgen[k] << 2 | k; }
+static void remake(void) { for (uint32_t k = 0; k < NPARTS; k++) { pgen[k]++; pboth[k] = 0; } }
+static uint8_t vlike[VMAX];                     /* share(): 1 + the slot whose partials a new voice copies (0: none) */
+static void voice_prep(uint32_t v)
 {
-    va_voice_init(&voice[v], PP[cpart], &pctl[cpart], &part[v * per_voice]);
-    vpart[v] = (uint8_t)cpart;
-    {   /* the lane with fewer voices sounding: both cores evenly loaded (a patch's voices cost the same; core 0 also
-         * runs the effects: as many voices more as they cost) */
-        uint32_t n0 = 0, n1 = 0;
-        for (uint32_t w = 0; w < VMAX; w++) if (slot[w] && w != v && va_voice_lanes(slot[w]) == 1) { if (vlane[w]) n1++; else n0++; }
-        float fx = mfx_cost();
-        vlane[v] = (uint8_t)(fx > 0.0f ? (float)n1 < (float)n0 + fx / (vcost > 0.001f ? vcost : 0.001f) : n1 < n0);
+    uint32_t k = vpart[v];
+    if (vlike[v]) {                             /* (what a sounding voice moves is set back in the copy: va_voice_again) */
+        __builtin_memcpy(&part[v * per_voice], &part[(vlike[v] - 1u) * per_voice], per_voice * sizeof part[0]);
+        vmade[v] = made_key(k);
+        vlike[v] = 0;
     }
-    va_voice_set_rng(&voice[v], &rng[vlane[v]]);
-    vsplit[v] = 0;
+    vnew[v] = V_MADE;
+    vref[v] = 0;
+    va_voice_again(&voice[v], PP[k], &pctl[k], &part[v * per_voice], vmade[v] == made_key(k));
+    vmade[v] = made_key(k);
+    if (!rng[v][0]) { rng[v][0] = 0x2545F491u + v * 0x6C078965u; rng[v][1] = 0x9E3779B9u + v * 0x5D588B65u; }
+    va_voice_set_rng(&voice[v], &rng[v][0]);
 #if VARIA_DRUMS
-    voice[v].width = (float)mix.width[cpart] * (1.0f / 127.0f);   /* (MIX's WIDTH; from the next note on) */
+    voice[v].width = (float)mix.width[k] * (1.0f / 127.0f);   /* (MIX's WIDTH; from the next note on) */
 #else
     voice[v].width = 0.7f;
 #endif
-    voice[v].spread = !PP[cpart]->c[VC_MONO];
-    va_voice_note_on(&voice[v], (int)note, (int)vel, song);   /* (free LFOs run on from the arp's / clock's start) */
-    if (va_voice_lanes(&voice[v]) == 2) {      /* a voice on both lanes: lane 1's units (the 3-4 pairs, or the odd */
-        va_voice_t *vo = &voice[v];             /* stacks) draw from lane 1's random stream (cores never share one) */
-        for (int u = 0; u < vo->s.n; u++)
-            for (int i = 0; i < 4; i++) {
-                va_partial_t *pt = vo->s.pt[u][i];
-                if (pt && va_partial_lane(vo, u, i, 2) == 1) pt->rng = pt->osc.rng = pt->lfo1.rng = pt->lfo2.rng = pt->drift.rng = &rng[1];
-            }
+    voice[v].spread = !PP[k]->c[VC_MONO];
+    va_voice_note_on(&voice[v], (int)vnote[v], (int)vpvel[v], vclk[v]);   /* (free LFOs run on from the arp's / clock's start) */
+    voice[v].glide = glide_kp[k] > 0.0f && vfrom[v] >= 0 ? (float)(vfrom[v] - (int32_t)vnote[v]) : 0.0f;
+    voice[v].tone_level *= plv[k];
+}
+static inline void ready(uint32_t v) { if (vnew[v]) voice_prep(v); }
+static void reread(uint32_t v)                  /* a sounding voice's patch changed */
+{
+    vref[v] = 0;
+    va_voice_refresh(slot[v]);
+    slot[v]->tone_level *= plv[vpart[v]];
+}
+static void start_voice(uint32_t v, uint32_t note, uint32_t vel)
+{
+    vpart[v] = (uint8_t)cpart;
+    vnote[v] = (uint8_t)note;
+    vpvel[v] = (uint8_t)vel;
+    vclk[v] = song;
+    vfrom[v] = last_note[cpart];
+    vsplit[v] = 0;
+    vcst[v] = 0;
+    vnew[v] = V_NEW;
+    if (pboth[cpart] != 1u) {
+        voice_prep(v);
+        vsplit[v] = (uint8_t)(va_voice_lanes(&voice[v]) == 2);
+        pboth[cpart] = vsplit[v] ? 2u : 1u;
+        if (vsplit[v]) {                        /* (both lanes: lane 1's units, the 3-4 pairs or the odd stacks, draw */
+            va_voice_t *vo = &voice[v];         /* from its own stream) */
+            for (int u = 0; u < vo->s.n; u++)
+                for (int i = 0; i < 4; i++) {
+                    va_partial_t *pt = vo->s.pt[u][i];
+                    if (pt && va_partial_lane(vo, u, i, 2) == 1) pt->rng = pt->osc.rng = pt->lfo1.rng = pt->lfo2.rng = pt->drift.rng = &rng[v][1];
+                }
+        }
     }
-    vsplit[v] = (uint8_t)(va_voice_lanes(&voice[v]) == 2);
     vsplit_patch = vsplit[v];
-    voice[v].glide = cpart < NPARTS && glide_kp[cpart] > 0.0f && last_note[cpart] >= 0 ? (float)(last_note[cpart] - (int32_t)note) : 0.0f;
-    voice[v].tone_level *= plv[cpart];
     slot[v] = &voice[v];
     vlast = v;
-    vnote[v] = (uint8_t)note;
     vheld[v] = 1;
     vage[v] = ++ages;
-    if (cpart < NPARTS) last_note[cpart] = (int32_t)note;
+    last_note[cpart] = (int32_t)note;
 }
 /* a sounding voice taken for a new note: not cut (a click: its waveform where it stood), faded out over this block,
  * the new note starting at the next (5.8 ms later) */
@@ -635,7 +666,13 @@ static uint32_t note_start(uint32_t note, uint32_t vel)   /* a voice for this no
     for (v = 0; v < VMAX && v * per_voice + per_voice <= PMAX; v++) {
         if (vfade[v]) continue;                 /* (one being faded is taken already) */
         if (slot[v] && vnote[v] == note && vheld[v] && vpart[v] == cpart) { pick = v; break; }
-        if (!slot[v] && pick == VMAX && on < lim) pick = v;
+        if (!slot[v] && on < lim && (pick == VMAX || (!slot[pick] && vmade[pick] != made_key(cpart) && vmade[v] == made_key(cpart)))) pick = v;
+    }                                           /* (a free one: the first that played this part's patch, else the first) */
+    if (pick == VMAX) {                         /* this part's own oldest tail, when it has two: made for this patch */
+        uint32_t tails = 0;
+        for (v = 0; v < VMAX; v++)
+            if (slot[v] && !vfade[v] && !vheld[v] && vmade[v] == made_key(cpart)) { tails++; if (vage[v] < oldest) { oldest = vage[v]; pick = v; } }
+        if (tails < 2u) { pick = VMAX; oldest = ~0u; }
     }
     if (pick == VMAX)                           /* the oldest released voice (a tail); none: the oldest held */
         for (uint32_t held = 0; held < 2 && pick == VMAX; held++)
@@ -651,6 +688,7 @@ static void mono_to(uint32_t note, uint32_t vel)  /* a mono part's voice (cpart'
     uint32_t k = cpart, v = mv[k];
     if (v < VMAX && (slot[v] || vpend[v]) && (vpend[v] ? vppart[v] : vpart[v]) == k) {
         if (slot[v] && !vfade[v] && vheld[v] && PP[k]->c[VC_LEGATO]) {
+            ready(v);
             voice[v].glide += (float)((int32_t)vnote[v] - (int32_t)note);
             if (glide_kp[k] <= 0.0f) voice[v].glide = 0.0f;
             voice[v].note = (int)note;
@@ -690,7 +728,7 @@ static void note_off(uint32_t note)
     for (uint32_t v = 0; v < VMAX; v++)
         if (slot[v] && vheld[v] && vnote[v] == note && (vpend[v] ? vppart[v] : vpart[v]) == cpart) {
             if (vpend[v]) vpend[v] = 0;         /* (not started yet: it does not; the old one fades out) */
-            else va_voice_note_off(slot[v], (int)ppedal[cpart]);
+            else { ready(v); va_voice_note_off(slot[v], (int)ppedal[cpart]); }
             vheld[v] = 0;
         }
 }
@@ -704,9 +742,9 @@ static void cut_apply(uint32_t k, uint32_t v)
     cut_cc[k] = (uint8_t)v;
     for (uint32_t i = 0; i < 4u; i++)
         if (PP[k]->p[i][VP_INCL]) PP[k]->p[i][VP_CUTOFF] = (int16_t)clampi(cbase[k][i] + off, 0, 1023);
-    if (!k) { va_use_template(0); tmpl_state = 3; }   /* (part 1's template: made again, as after an edit) */
     for (uint32_t w = 0; w < VMAX; w++)
-        if (slot[w] && vpart[w] == k) { va_voice_refresh(slot[w]); slot[w]->tone_level *= plv[k]; }
+        if (slot[w] && !vnew[w] && vpart[w] == k) va_voice_recut(slot[w]);   /* (its cutoffs alone: a song moves them
+                                                 * with every stroke, just as the next chord starts) */
 }
 /* (render) the mix's CCs: CC 10 the part's pan, 91 its reverb send, 94 its delay send, 95 its duck; on any part CC 85
  * the delay's time (0..127 over its notes), 86 its feedback, 87 the reverb's size; CC 91 on the drums the kit's reverb
@@ -746,11 +784,11 @@ static void cc_part(uint32_t k, uint32_t a, uint32_t b)   /* (render) a CC to pa
     va_ctl_midi(&pctl[k], 0xB0u, a, b);
     if (a == 64u) {
         ppedal[k] = b >= 64u;
-        if (!ppedal[k]) for (uint32_t v = 0; v < VMAX; v++) if (slot[v] && vpart[v] == k) va_voice_pedal_up(slot[v]);
+        if (!ppedal[k]) for (uint32_t v = 0; v < VMAX; v++) if (slot[v] && vpart[v] == k) { ready(v); va_voice_pedal_up(slot[v]); }
     }
     if (a == 123u || a == 120u) {
         for (uint32_t v = 0; v < VMAX; v++)
-            if (slot[v] && vheld[v] && vpart[v] == k) { va_voice_note_off(slot[v], 0); vheld[v] = 0; }
+            if (slot[v] && vheld[v] && vpart[v] == k) { ready(v); va_voice_note_off(slot[v], 0); vheld[v] = 0; }
         hn[k] = 0;
     }
     if (k < NPARTS && a == 74u && b != cut_cc[k]) cut_apply(k, b);
@@ -798,7 +836,7 @@ static void tk_note(uint32_t tr, uint32_t note, uint32_t vel)
         if (slot[v] && vheld[v] && vnote[v] == note && (vpend[v] ? vppart[v] : vpart[v]) == tr) {
             vheld[v] = 0;
             if (vpend[v]) { vpend[v] = 0; continue; }
-            if (vsplit[v] || !tk_off) va_voice_note_off(slot[v], (int)ppedal[tr]);
+            if (vsplit[v] || !tk_off) { ready(v); va_voice_note_off(slot[v], (int)ppedal[tr]); }
             else voff[v] = (uint16_t)((tk_off > vstart[v] ? tk_off : vstart[v]) + 1u);
         }
 }
@@ -866,7 +904,7 @@ static void arp_off(int32_t t)                  /* the arp's sounding notes let 
             if (slot[v] && vheld[v] && vnote[v] == asnd[k] && !vpart[v]) {
                 vheld[v] = 0;
                 if (vpend[v]) { vpend[v] = 0; continue; }
-                if (vsplit[v] || t <= 0) va_voice_note_off(slot[v], (int)ppedal[0]);   /* (on both lanes: now) */
+                if (vsplit[v] || t <= 0) { ready(v); va_voice_note_off(slot[v], (int)ppedal[0]); }   /* (on both lanes: now) */
                 else voff[v] = (uint16_t)((t > vstart[v] ? t : vstart[v]) + 1);
             }
     }
@@ -989,11 +1027,11 @@ static void events(void)
             va_ctl_midi(&pctl[cpart], 0xB0u, e.a, e.b);
             if (e.a == 64u) {
                 ppedal[cpart] = e.b >= 64u;
-                if (!ppedal[cpart]) for (uint32_t v = 0; v < VMAX; v++) if (slot[v] && vpart[v] == cpart) va_voice_pedal_up(slot[v]);
+                if (!ppedal[cpart]) for (uint32_t v = 0; v < VMAX; v++) if (slot[v] && vpart[v] == cpart) { ready(v); va_voice_pedal_up(slot[v]); }
             }
             if (e.a == 123u || e.a == 120u) {
                 for (uint32_t v = 0; v < VMAX; v++)
-                    if (slot[v] && vheld[v] && vpart[v] == cpart) { va_voice_note_off(slot[v], 0); vheld[v] = 0; }
+                    if (slot[v] && vheld[v] && vpart[v] == cpart) { ready(v); va_voice_note_off(slot[v], 0); vheld[v] = 0; }
                 hn[cpart] = 0;
             }
             break;
@@ -1019,7 +1057,11 @@ static void vrender(uint32_t v, uint32_t l, float *L, float *R, uint32_t a, uint
     float *tl = vfade[v] ? FL[l] : L + a, *tr = vfade[v] ? FR[l] : R + a;
     if (vfade[v]) for (uint32_t i = 0; i < k; i++) tl[i] = tr[i] = 0.0f;
     if (vsplit[v]) va_voice_process_lane(slot[v], tl, tr, (int)k, sc, (int)l, 2);
-    else va_voice_process(slot[v], tl, tr, (int)k, sc);
+    else {
+        uint32_t t = H->ticks();
+        va_voice_process(slot[v], tl, tr, (int)k, sc);
+        vcst[v] += H->ticks() - t;
+    }
     if (!vfade[v]) return;
     float g = 1.0f - (float)a / (float)fade_n, dg = 1.0f / (float)fade_n;   /* (to 0 at the block's end) */
     for (uint32_t i = 0; i < k; i++) { g -= dg; L[a + i] += tl[i] * g; R[a + i] += tr[i] * g; }
@@ -1031,7 +1073,18 @@ static void lane(uint32_t l, float *L, float *R, uint32_t n, va_scratch_t *sc)
     for (v = 0; v < NPARTS; v++) if (bus_on[v]) for (i = 0; i < n; i++) PBL[l][v][i] = PBR[l][v][i] = 0.0f;
     for (v = 0; v < VMAX; v++)
         if (slot[v] && vsplit[v]) vrender(v, l, L, R, vstart[v], n - vstart[v], sc);
-    for (v = 0; v < VMAX; v++) if (slot[v] && vlane[v] == l && !vsplit[v] && slot[v]->glide != 0.0f) glide = 1;
+    for (v = 0; v < VMAX; v++) {                /* this lane's voices: made, or their patch read again, first */
+        if (!slot[v] || vlane[v] != l || vsplit[v]) continue;
+        if (vnew[v]) {
+            uint32_t t = H->ticks();
+            voice_prep(v);
+            t = H->ticks() - t;
+            prep_cst += ((int32_t)t - (int32_t)prep_cst) / 4;
+        } else if (vref[v]) reread(v);
+        vcst[v] = 0;
+        vwhole[v] = !vstart[v];
+        if (slot[v]->glide != 0.0f) glide = 1;
+    }
     if (!glide) {
         for (v = 0; v < VMAX; v++) {
             if (!slot[v] || vlane[v] != l || vsplit[v]) continue;
@@ -1054,12 +1107,65 @@ static void lane(uint32_t l, float *L, float *R, uint32_t n, va_scratch_t *sc)
     }
 }
 static uint32_t c1_n;
+#if VARIA_DRUMS
+static uint32_t s_lane, sp_last;                /* the lane SPACE renders on; what it took last */
+static void space_run(uint32_t n)               /* SPACE on the last block's sends, on either lane */
+{
+    static float wl[256], wr[256], zs[256];
+    uint32_t t = H->ticks(), m = ds_n ? ds_n : n, i;
+    for (i = 0; i < m; i++) wl[i] = wr[i] = 0.0f;
+    va_space_run(&space, ds_n ? DSB : zs, ds_n ? RSB : zs, wl, wr, (int)m);
+    if (w_in - w_out + m > WRING) w_out = w_in + m - WRING;   /* (never: the ring holds two blocks) */
+    for (i = 0; i < m; i++) { WRL[(w_in + i) % WRING] = wl[i]; WRR[(w_in + i) % WRING] = wr[i]; }
+    w_in += m;
+    sp_ticks = H->ticks() - t;
+}
+#endif
+/* the block's work shared out: every voice on one lane by what it took last (a new one: what its part's take, and its
+ * start), the kit and SPACE, the longest first, each to the lane with less so far. (It was a count of voices, chosen
+ * when they started, with SPACE always on core 0: one core at 115 % of a block, the other at 55.)
+ * bias: what core 0 took longer than reckoned, against core 1, in the blocks before (the USB's interrupts and the main
+ * loop are its; 10..20 % of a block): it gets that much less */
+static int32_t bias, reck0, reck1;
+static void share(void)
+{
+    uint32_t w[VMAX + 2u], id[VMAX + 2u], n = 0, i, j, b0 = bias > 0 ? (uint32_t)bias : 0u, t0 = b0, t1 = 0;
+    for (uint32_t v = 0; v < VMAX; v++) {
+        if (!slot[v] || vsplit[v]) continue;
+        uint32_t k = vpart[v], c = vcst[v];
+        if (c && vwhole[v]) pcst[k] += ((int32_t)c - (int32_t)pcst[k]) / 8;
+        else c = pcst[k] ? pcst[k] : BLOCK_TICKS / 20u;   /* (new, or started within the last block: that says little) */
+        if (vnew[v]) {
+            c += prep_cst;
+            vlike[v] = 0;                       /* made of another patch: one made of this, that stays so this block */
+            if (vmade[v] != made_key(k))
+                for (uint32_t o = 0; o < VMAX; o++)
+                    if (vmade[o] == made_key(k) && (o + 1u) * per_voice <= PMAX && (!vnew[o] || vmade[o] == made_key(vpart[o]))) { vlike[v] = (uint8_t)(o + 1u); break; }
+        } else if (vref[v]) c += prep_cst / 2u;
+        w[n] = c; id[n++] = v;
+    }
+    DRUMS(if (vd_active(&dkit)) { w[n] = d_last > BLOCK_TICKS / 50u ? d_last : BLOCK_TICKS / 50u; id[n++] = VMAX; })
+    DRUMS(if (ds_n || va_space_awake(&space)) { w[n] = sp_last; id[n++] = VMAX + 1u; })
+    for (i = 1; i < n; i++) {
+        uint32_t a = w[i], b = id[i];
+        for (j = i; j && w[j - 1u] < a; j--) { w[j] = w[j - 1u]; id[j] = id[j - 1u]; }
+        w[j] = a; id[j] = b;
+    }
+    for (i = 0; i < n; i++) {
+        uint32_t l = c1_ok && t1 < t0;
+        if (l) t1 += w[i]; else t0 += w[i];
+        if (id[i] < VMAX) vlane[id[i]] = (uint8_t)l;
+        DRUMS(else if (id[i] == VMAX) d_lane = l; else s_lane = l;)
+    }
+    reck0 = (int32_t)(t0 - b0); reck1 = (int32_t)t1;
+}
 static void c1_job(uint32_t arg)                /* on core 1: lane 1 (no host call but ticks) */
 {
     uint32_t t0 = H->ticks();
     (void)arg;
     lane(1, L1, R1, c1_n, &sc1);
     DRUMS(if (d_lane) drums_run(L1, R1, c1_n);)
+    DRUMS(if (s_lane) space_run(c1_n);)
     c1_ticks = H->ticks() - t0;
 }
 
@@ -1100,18 +1206,16 @@ static void render(int32_t *out, uint32_t n)
     {   /* a song playing: the synced LFOs and effects follow its tempo (stopped: GLO's again) */
         static uint32_t t_bpm;
         uint32_t want = tr_run && tr_song.bpm >= 40u ? tr_song.bpm : (uint32_t)settings.tempo;
-        if (want != t_bpm) { t_bpm = want; va_set_tempo((float)want); }
+        if (want != t_bpm) { t_bpm = want; va_set_tempo((float)want); remake(); }
     }
     tk_flush();
     for (uint32_t d = 0, k; d < n; d += k) { tk_off = d; k = tr_step(n - d); }
     tk_off = 0;
 #endif
-    if (tmpl_state == 1u) { va_use_template(tmpl); tmpl_state = 2; }
     if (edit_gen != edit_seen) {                /* an edit: the sounding voices take it at once */
         edit_seen = edit_gen;
-        va_use_template(0);                     /* (the template is the old patch's: made again in the main loop) */
-        tmpl_state = 3;
-        for (i = 0; i < VMAX; i++) if (slot[i]) { va_voice_refresh(slot[i]); slot[i]->tone_level *= plv[vpart[i]]; }
+        for (i = 0; i < VMAX; i++) vref[i] = slot[i] != 0;
+        remake();                               /* (its voices may split otherwise now, too) */
     }
     for (i = 0; i < VMAX; i++) {                /* the unison voices' glide: a block's step, before the lanes */
         va_voice_t *vo = slot[i];
@@ -1149,7 +1253,11 @@ static void render(int32_t *out, uint32_t n)
     c1_n = n;
     fade_n = n;
     c1_ticks = 0;
-    DRUMS(d_lane = c1_ok && load1 < load0; d_ticks = 0;)   /* DRUMS: on the core with more room last block */
+    DRUMS(d_last = d_ticks > d_last ? d_ticks : d_last - (d_last >> 4); if (sp_ticks) sp_last = sp_ticks;)
+    DRUMS(d_lane = s_lane = 0;)
+    share();
+    DRUMS(d_ticks = sp_ticks = 0;)
+    DRUMS(uint32_t s_on = ds_n || va_space_awake(&space); if (!s_on) s_lane = 0;)
 #ifdef VARIA_NO_C1                              /* (a test build: everything on core 0) */
     int c1 = 0;
 #else
@@ -1158,23 +1266,13 @@ static void render(int32_t *out, uint32_t n)
     uint32_t tl = H->ticks();
     lane(0, L0, R0, n, &sc0);
     DRUMS(if (!d_lane) drums_run(L0, R0, n);)
+    DRUMS(if (s_on && !s_lane) space_run(n);)
     tl = H->ticks() - tl;
-#if VARIA_DRUMS
-    sp_ticks = 0;
-    if (ds_n || va_space_awake(&space)) {       /* SPACE: on the last block's sends, while core 1 still renders */
-        static float wl[256], wr[256], zs[256];
-        uint32_t t = H->ticks(), m = ds_n ? ds_n : n;
-        for (i = 0; i < m; i++) wl[i] = wr[i] = 0.0f;
-        va_space_run(&space, ds_n ? DSB : zs, ds_n ? RSB : zs, wl, wr, (int)m);
-        if (w_in - w_out + m > WRING) w_out = w_in + m - WRING;   /* (never: the ring holds two blocks) */
-        for (i = 0; i < m; i++) { WRL[(w_in + i) % WRING] = wl[i]; WRR[(w_in + i) % WRING] = wr[i]; }
-        w_in += m;
-        sp_ticks = H->ticks() - t;
-    }
-#endif
     if (c1) {
         if (H->c1_wait() != 0) c1_job(0);
         lanes = 2;
+        if (reck0 + reck1 > (int32_t)(BLOCK_TICKS / 4u))
+            bias = clampi(bias + ((((int32_t)tl - reck0) - ((int32_t)c1_ticks - reck1)) - bias) / 16, 0, (int32_t)(BLOCK_TICKS / 4u));
     } else {
         c1_job(0);
     }
@@ -1218,20 +1316,19 @@ static void render(int32_t *out, uint32_t n)
         for (uint32_t k = 0; k < NPARTS; k++) {
             if (!bus_on[k]) continue;
             float *pl = PBL[0][k], *pr = PBR[0][k];
-            for (i = 0; i < n; i++) { pl[i] += PBL[1][k][i]; pr[i] += PBR[1][k][i]; }
-            if (mfx_live[k])
+            if (mfx_live[k]) {
+                for (i = 0; i < n; i++) { pl[i] += PBL[1][k][i]; pr[i] += PBR[1][k][i]; }
                 va_mfx_run(&mfx[k], pl, pr, (int)n, last_note[k] >= 0 ? 440.0f * va_exp2((float)(last_note[k] - 69) * (1.0f / 12.0f)) : 0.0f);
+            }
 #if VARIA_DRUMS
             float p = (float)mix.pan[k] * (1.0f / 64.0f);   /* (a balance: the far side down, the near one as it was) */
-            float gl = p > 0.0f ? 1.0f - p : 1.0f, gr = p < 0.0f ? 1.0f + p : 1.0f;
-            float ds = (float)mix.dsend[k] * (1.0f / 127.0f), rs = (float)mix.rsend[k] * (1.0f / 127.0f);
-            float dd = (float)mix.duck[k] * (0.9f / 127.0f);
-            for (i = 0; i < n; i++) {
-                float g = dd != 0.0f ? 1.0f - dd * dg[i] : 1.0f, l = pl[i] * gl * g, r = pr[i] * gr * g, m = (l + r) * 0.5f;
-                L0[i] += l; R0[i] += r; DSB[i] += m * ds; RSB[i] += m * rs;
-            }
+            va_bus_t bus = {pl, pr, mfx_live[k] ? 0 : PBL[1][k], PBR[1][k], mix.duck[k] ? dg : 0,
+                            p > 0.0f ? 1.0f - p : 1.0f, p < 0.0f ? 1.0f + p : 1.0f, (float)mix.dsend[k] * (1.0f / 127.0f),
+                            (float)mix.rsend[k] * (1.0f / 127.0f), (float)mix.duck[k] * (0.9f / 127.0f)};
+            va_bus_mix(&bus, L0, R0, DSB, RSB, (int)n);
 #else
             for (i = 0; i < n; i++) { L0[i] += pl[i]; R0[i] += pr[i]; }
+            if (!mfx_live[k]) for (i = 0; i < n; i++) { L0[i] += PBL[1][k][i]; R0[i] += PBR[1][k][i]; }
 #endif
         }
 #if VARIA_DRUMS
@@ -1266,7 +1363,7 @@ static void render(int32_t *out, uint32_t n)
         for (i = 0; i < VMAX; i++) fading |= vfade[i] | vpend[i];
         if (starts || fading) settle = 8u; else if (settle) settle--;
         if (nv && !settle) {
-            float x = (float)(tl + c1_ticks - D_TICKS) / ((float)BLOCK_TICKS * (float)nv);   /* (DRUMS: not a voice's) */
+            float x = (float)(tl + c1_ticks - D_TICKS DRUMS(- sp_ticks)) / ((float)BLOCK_TICKS * (float)nv);   /* (DRUMS: not a voice's) */
             vcost += (x - vcost) * (x > vcost ? 0.125f : 1.0f / 32.0f);
             if (c1_ok && vsplit_patch && tl + c1_ticks > 0u) {
                 float sh = (float)(tl > c1_ticks ? tl : c1_ticks) / (float)(tl + c1_ticks);
@@ -1279,13 +1376,14 @@ static void render(int32_t *out, uint32_t n)
                     vcost = vcost * (float)(cap < 2u ? 2u : cap) / (float)uni_now;
                     uni_now = cap < 2u ? 2u : cap;
                     va_set_unison_cap((int)uni_now);
+                    remake();
                 }
             }
         }
         /* a core over SHED_AT of its block 8 blocks running (more voices than the estimate allowed when they
          * started): the oldest released voice is cut, else the oldest held one let go */
         static uint32_t over;
-        uint32_t tl0 = tl + mfx_ticks DRUMS(+ sp_ticks), busy = tl0 > c1_ticks ? tl0 : c1_ticks;   /* (core 0: the effects too) */
+        uint32_t tl0 = tl + mfx_ticks, busy = tl0 > c1_ticks ? tl0 : c1_ticks;   /* (core 0: the effects too) */
         if (blk_prev > busy) busy = blk_prev;   /* (the whole block as it ran last: events, the tracker, the wait
                                                  * for core 1, the mix too; the unit's overruns are of that) */
         last_load = (float)busy / (float)BLOCK_TICKS;
@@ -1296,12 +1394,15 @@ static void render(int32_t *out, uint32_t n)
             uint32_t pick = VMAX, oldest = ~0u, rel = 0;
             for (i = 0; i < VMAX; i++) if (slot[i] && !vheld[i] && vage[i] < oldest) { oldest = vage[i]; pick = i; rel = 1; }
             if (!rel) for (i = 0; i < VMAX; i++) if (slot[i] && vage[i] < oldest) { oldest = vage[i]; pick = i; }
-            if (pick < VMAX) { if (rel) vfade[pick] = 1; else { va_voice_note_off(slot[pick], 0); vheld[pick] = 0; } }
+            if (pick < VMAX) { if (rel) vfade[pick] = 1; else { ready(pick); va_voice_note_off(slot[pick], 0); vheld[pick] = 0; } }
             over = 0;
         }
     }
-    for (i = 0; i < VMAX; i++)
-        if (slot[i] && !vheld[i] && va_voice_done(slot[i])) slot[i] = 0;
+    for (i = 0; i < VMAX; i++) {
+        if (!slot[i] || vheld[i] || vnew[i]) continue;
+        if (va_voice_done(slot[i])) slot[i] = 0;
+        else if (!vfade[i] && va_voice_faint(slot[i])) vfade[i] = 1;   /* (a tail nobody hears: out over the next block) */
+    }
     {
         uint32_t d0 = H->ticks() - t0, d1 = lanes == 2 ? c1_ticks : 0u, nv = 0;
         blk_prev = d0;
@@ -1323,6 +1424,7 @@ static void start_rebuild(void) { req = REQ_REBUILD; stopped = 0; state = S_STOP
 static void patch_changed(void)                 /* what follows a new cur */
 {
     weight = patch_weight(&cur);
+    remake();
     per_voice = (uint32_t)va_voice_partials_needed(&cur);
     for (int k = 1; k < NPARTS; k++)              /* (the voices' partials: room for every part's patch) */
         if (ploaded[k] >= 0 && (uint32_t)va_voice_partials_needed(PP[k]) > per_voice) per_voice = (uint32_t)va_voice_partials_needed(PP[k]);
@@ -1336,7 +1438,6 @@ static void patch_changed(void)                 /* what follows a new cur */
             if (cur.p[i][VP_INCL]) w[i >> 1] += cur.p[i][VP_OSC_KIND] == 1 ? 6.0f : 1.0f;
         vshare = cur.c[VC_UNISON_SW] || w[0] == 0.0f || w[1] == 0.0f ? 0.5f : (w[0] > w[1] ? w[0] : w[1]) / (w[0] + w[1]);
     }
-    if (state != S_PLAY) { va_use_template(0); va_partials_template(&cur, tmpl); tmpl_state = 1; }
     /* a voice heavier than both cores' budget: fewer unison stacks (a voice's stacks cost alike) */
     uni_now = cur.c[VC_UNISON_SW] ? (uint32_t)clampi(cur.c[VC_UNISON_SIZE], 2, VA_MAX_UNISON) : 1u;
     if (uni_now > 1u && vcost > 2.0f * CORE_BUDGET) {
@@ -1633,7 +1734,7 @@ static void prm_set(const prm_t *p, int32_t v)
     v = clampi(v, p->lo, p->hi);
     if (p->scope == 3) {
         switch (p->field) {
-        case X_TEMPO: settings.tempo = v; va_set_tempo((float)v); settings_changed(); break;
+        case X_TEMPO: settings.tempo = v; va_set_tempo((float)v); remake(); settings_changed(); break;
         case X_PART: psel = (uint32_t)v; break;
         case X_AMODE: case X_AOCT: case X_ARATE: case X_AGATE: case X_ASWING: case X_AVEL:
             ((uint8_t *)&arp)[p->field - X_AMODE + 1] = (uint8_t)v;
@@ -2695,7 +2796,7 @@ static int32_t step_now(void)                   /* the step a sounding note of t
     uint32_t i = shown_part();
     for (uint32_t v = 0; v < VMAX; v++) {
         va_voice_t *vo = slot[v];
-        if (!vo || !vo->s.pt[0][i]) continue;
+        if (!vo || vnew[v] || !vo->s.pt[0][i]) continue;
         const va_lfo_t *l = lfo_n ? &vo->s.pt[0][i]->lfo2 : &vo->s.pt[0][i]->lfo1;
         int n = l->step_count < 1 ? 1 : l->step_count > 16 ? 16 : l->step_count;
         int k = (int)(l->phase * (float)n);
@@ -3406,7 +3507,7 @@ static void parts_sync(void)
             if (room != per_voice ? busy : busy_k) { post_part = 0; post(E_PARTOFF, room != per_voice ? 255u : (uint32_t)k, 0); return; }
             __builtin_memcpy(PP[k], &ptmp, sizeof ptmp);
             ptmp_for = -1;
-            ploaded[k] = want;
+            ploaded[k] = want; pboth[k] = 0; pgen[k]++;
             cut_base((uint32_t)k);
         }
 #else
@@ -3417,7 +3518,7 @@ static void parts_sync(void)
         if (want < (int32_t)VARIA_N_PRESETS) preset_decode((uint32_t)want, PP[k]);
         else if (user_decode((uint32_t)want - VARIA_N_PRESETS, PP[k]) != 0) preset_decode(0, PP[k]);
         zb_at = -1;
-        ploaded[k] = want;
+        ploaded[k] = want; pboth[k] = 0; pgen[k]++;
 #endif
         for (int i = 0; i < 4; i++) {
             int f = va_tables_form(PP[k]->p[i]);
@@ -3432,7 +3533,6 @@ static void parts_sync(void)
 static void draw(uint32_t full)
 {
     parts_sync();
-    if (tmpl_state == 3u && state == S_PLAY) { va_partials_template(&cur, tmpl); tmpl_state = 1; }
     static uint32_t d_ui = ~0u, d_state = 99, d_cpu = ~0u, d_sel = ~0u, d_ext = 99;
     static uint32_t d_tick;
     build_step();

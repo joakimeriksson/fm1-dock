@@ -113,8 +113,9 @@ static const uint8_t KITS[] = {
     K(VD_SNARE, VD_NOISE, 80), K(VD_CHH, VD_TYPE, 2), K(VD_OHH, VD_TYPE, 2), K(VD_LTOM, VD_TYPE, 2),
     K(VD_MTOM, VD_TYPE, 2), K(VD_HTOM, VD_TYPE, 2), K(VD_COWBELL, VD_TYPE, 1), K(VD_RIDE, VD_TYPE, 1),
     K(0, KCHAR, 50), K(0, KLEV, 108), 0xFF,
-    K(VD_KICK, VD_TYPE, 4), K(VD_KICK, VD_TUNE, 65), K(VD_SNARE, VD_TYPE, 1), K(VD_SNARE, VD_LEVEL, 80),
-    K(VD_CLAP, VD_TYPE, 2), K(VD_CLAP, VD_DECAY, 56), K(VD_CHH, VD_TYPE, 2), K(VD_OHH, VD_TYPE, 2),
+    K(VD_KICK, VD_TYPE, 4), K(VD_KICK, VD_TUNE, 65), K(VD_SNARE, VD_TYPE, 3), K(VD_SNARE, VD_LEVEL, 124),
+    K(VD_SNARE, VD_TONE, 84), K(VD_SNARE, VD_DECAY, 76), K(VD_SNARE, VD_DRIVE, 80),
+    K(VD_CLAP, VD_LEVEL, 104), K(VD_CLAP, VD_TONE, 84), K(VD_CLAP, VD_DECAY, 58), K(VD_CHH, VD_TYPE, 2), K(VD_OHH, VD_TYPE, 2),
     K(VD_OHH, VD_DECAY, 60), K(VD_CRASH, VD_DECAY, 76), 0xFF,   /* (CHARACTER as STANDRD's: at 36 the kick, clap and
                                                                     * snare together clipped the bus flat on 2 and 4) */
     K(VD_KICK, VD_TYPE, 5), K(VD_KICK, VD_CLICK, 76), K(VD_KICK, VD_LEVEL, 112), K(VD_SNARE, VD_TYPE, 3),

@@ -23,8 +23,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TPB, ROW, BAR, BPM, NB = 480, 120, 1920, 125, 68
 A, L, R, B, D = 0, 1, 2, 3, 9                   # the parts: chords, lead, arpeggio, bass; the drums
-KICK, SNARE, CLAP, CHH, OHH, CRASH, RIDE, TOMS = 36, 38, 39, 42, 46, 49, 51, (48, 45, 41)
-P = dict(warm=11, anthem=18, pluck=20, bell=22, reese=35, sub=36, noise=42, vox=41, acid=57, pan=61, cpluck=46)
+KICK, SNARE, CLAP, CHH, OHH, CRASH, RIDE, SHAKER, TOMS = 36, 38, 39, 42, 46, 49, 51, 70, (48, 45, 41)
+P = dict(warm=11, anthem=18, pluck=20, bell=22, reese=35, sub=36, vox=41, acid=57, pan=61, cpluck=46)
 ev = []
 # the chords' voicings and the bass's notes: Am F C G, then the same higher
 PR = [([60, 64, 69], 45, 0), ([60, 65, 69], 41, 0), ([60, 64, 67], 48, 0), ([59, 62, 67], 43, 0),
@@ -84,12 +84,15 @@ def rubber(b, v=108):
     r = ch(b)[1]
     for i, o, ln in ((0, 0, 2), (3, 0, 2), (6, 12, 1), (8, 0, 2), (11, 0, 2), (14, 7 if b % 8 != 7 else 12, 2)):
         note(B, b * BAR + i * ROW, r + o, ln * ROW - 20, v if i in (0, 8) else v - 12)
-def drums(b, kick=True, clap=True, hats=2, crash=False, sn=None, ride=False, stop=16, fill=False):
+def drums(b, kick=True, clap=True, hats=2, crash=False, sn=None, ride=False, stop=16, fill=False, sv=(70, 110), rise=None):
     for i in range(stop):
         h = []
         if kick and i % 4 == 0: h.append((KICK, 124))
-        if sn and i % sn == 0: h.append((SNARE, 58 + 3.6 * i))
-        elif clap and i in (4, 12): h.append((CLAP, 124))
+        if sn and i % sn == 0:                  # (a roll: louder to its end, the beats over the hits between them)
+            h.append((SNARE, sv[0] + (sv[1] - sv[0]) * i / 16 - (0 if i % 4 == 0 else 8 if i % 2 == 0 else 20)))
+        elif clap and i in (4, 12): h += [(SNARE, 122 if i == 4 else 127), (CLAP, 104 if i == 4 else 112)]
+        if rise:                                # (the builds' lift: noise in sixteenths, louder and brighter all the way)
+            h.append((SHAKER, rise[0] + (rise[1] - rise[0]) * i / 16 - (0 if i % 2 == 0 else 7)))
         if crash and i == 0: h.append((CRASH, 110))
         if ride and i % 4 == 2: h.append((RIDE, 112))
         elif hats and i % 4 == 2: h.append((OHH, 122 if hats > 1 else 100))
@@ -135,18 +138,16 @@ def song():
             if b in (12, 14): line(L, b, TOP[4] if b == 12 else TOP[6][:2], 12, 88)
         elif b < 24:                            # ---- acid and the build
             if b == 16:
-                patch(A, b, "acid"); patch(L, b, "noise"); patch(B, b, "sub"); patch(R, b, "cpluck"); cc(A, b, 0, 74, 64); cc(R, b, 0, 74, 64)
+                patch(A, b, "acid"); patch(B, b, "sub"); patch(R, b, "cpluck"); cc(A, b, 0, 74, 64); cc(R, b, 0, 74, 64)
             acid(b, stop=12 if b == 23 else 16)
             if b < 22:
                 for r in (2, 6, 10, 14): note(B, b * BAR + r * ROW, 45, 2 * ROW - 24, 108)
             if b >= 17:                         # the riff's rhythm coming back, chords on it
                 rows = [x for x in RR if b >= 20 or x[0] in (9, 12, 14)]
                 chords(b, 80 if b < 20 else 80 + (b - 18) * 7, 12, [x for x in rows if b < 23 or x[0] < 12], R)
-            if b == 20: note(L, b * BAR, 60, 3 * BAR + 12 * ROW, 120)
-            if b >= 20: ramp(L, b, 74, 30 + 20 * (b - 20), 50 + 20 * (b - 20))
             if b < 20: drums(b, crash=b == 16, hats=2)
-            elif b < 22: drums(b, clap=False, hats=1, sn=4 if b == 20 else 2)
-            else: drums(b, kick=b == 22, clap=False, hats=0, sn=1, stop=12 if b == 23 else 16)
+            elif b < 22: drums(b, clap=False, hats=1, sn=4 if b == 20 else 2, sv=((50, 60), (58, 70))[b - 20], rise=(30 + 25 * (b - 20), 55 + 25 * (b - 20)))
+            else: drums(b, kick=b == 22, clap=False, hats=0, sn=1, stop=12 if b == 23 else 16, sv=((68, 86), (84, 114))[b - 22], rise=(30 + 25 * (b - 20), 55 + 25 * (b - 20)))
         elif b < 40:                            # ---- the drop: the riff
             if b == 24:
                 patch(A, b, "anthem", -3); patch(L, b, "anthem", -3); patch(R, b, "pan", -3); cc(A, *at(b), 74, 72); cc(R, *at(b), 74, 64)
@@ -165,11 +166,9 @@ def song():
             if b < 44:
                 for r, k in ((2, 0), (6, 2), (12, 1)): note(R, b * BAR + r * ROW, ARP[b % 4][k] + 12, 3 * ROW, 74)
             else:
-                if b == 44: patch(R, b, "noise")
-                if b == 45: note(R, b * BAR, 60, 2 * BAR + 12 * ROW, 120)
-                if b >= 45: ramp(R, b, 74, 30 + 25 * (b - 45), 55 + 25 * (b - 45))
                 r0 = ch(b)[1]; note(B, b * BAR, r0 - 12 if r0 > 45 else r0, (12 if b == 47 else 15) * ROW, 96)
-                drums(b, kick=b < 46, clap=False, hats=0, sn=[8, 4, 2, 1][b - 44], stop=12 if b == 47 else 16)
+                drums(b, kick=b < 46, clap=False, hats=0, sn=[8, 4, 2, 1][b - 44], stop=12 if b == 47 else 16,
+                      sv=((46, 54), (52, 66), (64, 84), (80, 114))[b - 44], rise=(26 + 25 * (b - 44), 51 + 25 * (b - 44)))
         elif b < 64:                            # ---- the second drop: the riff with a voice under it, then the topline over it
             if b == 48:
                 patch(A, b, "anthem", -3); patch(L, b, "anthem", -3); patch(R, b, "pan", -3); patch(B, b, "sub", -3); cc(A, *at(b), 74, 76); cc(R, *at(b), 74, 72)
