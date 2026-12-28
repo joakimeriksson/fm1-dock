@@ -15,7 +15,9 @@ roll, a ratchet: the same notes at an even spacing of MIDI clocks, 6 a row, from
 (RPT, the spacing) and a stop where the next would fall past their last; the file's program changes go in where they
 stand (a part's patch changed in the song), before the CCs. A one-row pattern first sets the tracks up:
 --pc a program change each (a module's own numbers: VARIA's 0..8 are its OWN 1..9, 9 the set's patch 1), --level
-CC 7 each. The tempo is the file's first. Where the song does not fit (more distinct bars than patterns), it stops."""
+CC 7 each, --set any other CCs (TRACK:CC=VALUE, tracks from 1: VARIA's mix, `2:10=40,2:91=60,5:91=30`); the pattern
+has as many rows as its FX need (two a row on VARIA; the tracker gives them no time by MIDI clock or going round). The tempo is the file's first. Where the song does not fit (more
+distinct bars than patterns), it stops."""
 import argparse
 import struct
 import sys
@@ -31,7 +33,7 @@ LAYOUTS = {   # tracks, patterns, rows, order, notes, FX slots, words, magic, th
     "varia": dict(tracks=5, pats=64, rows=16, order=128, notes=3, fx=2, words=0, magic=0x31545256, idx=10, max_banks=2,
                   packed=True),  # (VARIA keeps it packed: "VRZ1", its length, the zeros as runs: varia_module.c tk_save)
 }
-OFF, PC, RPT, WLEN = 0xFF, 128, 129, 48
+OFF, PC, RPT, SWG, WLEN = 0xFF, 128, 129, 130, 48
 BANK = 8176                                     # a bank's bytes (hb_module.h HB_BANK_MAX)
 
 
@@ -195,8 +197,12 @@ def convert(a):
             cells.setdefault((stop, tr), dict(notes=[], vel=0, fx={}))["fx"][RPT] = 0
     # the CCs: the value in force at each row (by the row's middle), each bar starting with it
     state, prev = {}, {}
+    once = {int(c) for c in (a.once or "").split(",") if c}
+    for t, st, *d in ev:                         # --once: as they come, on their row, not a state each bar repeats
+        if st & 0xF0 == 0xB0 and st & 15 in track and d[0] in once:
+            cells.setdefault((round(t / six), track[st & 15]), dict(notes=[], vel=0, fx={}))["fx"][d[0]] = d[1]
     cc_ev = sorted((t, track[st & 15], d[0], d[1]) for t, st, *d in ev
-                   if st & 0xF0 == 0xB0 and st & 15 in track and d[0] in ccs)
+                   if st & 0xF0 == 0xB0 and st & 15 in track and d[0] in ccs and d[0] not in once)
     k = 0
     for r in range(n_rows):
         while k < len(cc_ev) and cc_ev[k][0] < r * six + six // 2:
@@ -224,21 +230,40 @@ def convert(a):
         return bytes(n + [c["vel"] if c and c.get("notes") else 0] + [b for f in fx for b in f])
     cell_size = L["notes"] + 1 + 2 * L["fx"]
     pats, order = [], []
-    setup = bytearray()                          # the first pattern, one row: the program and the level of each track
+    # the first pattern: the program, the level and the --set CCs of each track, as many rows as they need
     pcs = [int(x) for x in a.pc.split(",")] if a.pc else []
     lvs = [int(x) for x in a.level.split(",")] if a.level else []
+    sets = {}
+    for item in (a.set or "").split(","):
+        if item:
+            tr, kv = item.split(":")
+            num, val = kv.split("=")
+            if not 1 <= int(tr) <= L["tracks"] or not 0 <= int(num) <= 127 or not 0 <= int(val) <= 127:
+                raise SystemExit(f"--set {item}: TRACK (1..{L['tracks']}):CC=VALUE (0..127)")
+            sets.setdefault(int(tr) - 1, []).append((int(num), int(val)))
+    fxs = []
     for tr in range(L["tracks"]):
         fx = []
         if tr < len(pcs) and pcs[tr] >= 0:
             fx.append((PC, pcs[tr]))
         if tr < len(lvs) and lvs[tr] >= 0:
             fx.append((7, lvs[tr]))
-        if len(fx) > L["fx"]:
-            fx = fx[:L["fx"]]
-        fx += [(0, 0)] * (L["fx"] - len(fx))
-        setup += bytes([0] * L["notes"] + [0] + [b for f in fx for b in f])
-    if pcs or lvs:
-        pats.append((1, bytes(setup) + bytes(cell_size * L["tracks"] * (L["rows"] - 1))))
+        if tr == 0 and a.swing:                  # (swing: every track's, from the song's first row)
+            if not 50 <= a.swing <= 75:
+                raise SystemExit("--swing: 50 (straight) .. 75")
+            fx.append((SWG, a.swing))
+        fxs.append(fx + sets.get(tr, []))
+    srows = max(1, -(-max(len(f) for f in fxs) // L["fx"]))
+    if srows > L["rows"]:
+        raise SystemExit(f"--set: more than {L['rows']} rows of setup")
+    setup = bytearray()
+    for r in range(srows):
+        for tr in range(L["tracks"]):
+            fx = fxs[tr][r * L["fx"]:(r + 1) * L["fx"]]
+            fx += [(0, 0)] * (L["fx"] - len(fx))
+            setup += bytes([0] * L["notes"] + [0] + [b for f in fx for b in f])
+    if any(fxs):
+        pats.append((srows, bytes(setup) + bytes(cell_size * L["tracks"] * (L["rows"] - srows))))
         order.append(0)
     for b in range(n_bars):
         body = b"".join(cell_bytes(cells.get((b * rows_bar + r, tr))) for r in range(rows_bar) for tr in range(L["tracks"]))
@@ -289,9 +314,13 @@ def main():
     ap.add_argument("--channels", default="1,2,3,4,10", help="the MIDI channels, in track order (1..16)")
     ap.add_argument("--drums", default="10", help="the channels that are drums (no OFFs)")
     ap.add_argument("--cc", default="11,74", help="the CCs kept, in FX slot order")
+    ap.add_argument("--once", help="CCs that are events, not a state: each on its row as it comes, never repeated at a "
+                    "bar's start (VARIA's drum CCs 14, 20..30); give them in --cc too, for their order in a cell")
     ap.add_argument("--pc", help="a program change each track first (-1: none)")
     ap.add_argument("--level", help="CC 7 each track first (-1: none)")
+    ap.add_argument("--set", help="more CCs first: TRACK:CC=VALUE,... (tracks from 1)")
     ap.add_argument("--bpm", type=float, help="the tempo (default: the file's)")
+    ap.add_argument("--swing", type=int, help="swing (SWG), every track's: %% of a row pair the even row lasts (50 straight .. 75)")
     ap.add_argument("--no-repeat", action="store_true", help="no repeats (RPT): every note on the grid")
     ap.add_argument("--version", type=int, default=0, help="the module's version in the .hbk (0: not known)")
     convert(ap.parse_args())

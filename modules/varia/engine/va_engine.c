@@ -19,7 +19,6 @@ static inline uint32_t va_u32(float x)
 
 static int CR = 1;
 #define KF_OCT VA_KF_OCT                 /* the cutoff's key follow: CUTOFF units an octave at KF 100 (the tables') */
-static const va_partial_t *TMPL;        /* va_partials_template's: a patch's partials as a note-on starts them */
 static int UNI_CAP = VA_MAX_UNISON;     /* unison stacks a voice may have (a module's CPU budget) */
 void va_set_unison_cap(int n) { UNI_CAP = n < 2 ? 2 : n > VA_MAX_UNISON ? VA_MAX_UNISON : n; }
 static int JS_ORDER;                    /* the reference's order of random draws (va_set_js_order) */
@@ -48,6 +47,13 @@ float va_random(uint32_t *st)
     *st = r;
     return (float)(r >> 8) * (1.0f / 16777216.0f);   /* 24 bits: exact in a float, < 1 */
 }
+
+/* what runs once a note, an edit or a load, not once a sample: small, not fast (the module has to fit its 200 KB) */
+#if defined(__clang__) && !defined(__wasm__) && !defined(__APPLE__)
+#define SMALL __attribute__((minsize))
+#else
+#define SMALL
+#endif
 
 /* -- tables ----------------------------------------------------------------------------------------- */
 static float interp(const float (*t)[2], int n, float v)
@@ -91,6 +97,15 @@ static inline __attribute__((always_inline)) float blep(float t, float dt)
     if (t > 1.0f - dt) { t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; }
     return 0.0f;
 }
+/* the plain oscillators' step (osc_fast): a band-limited step over two samples each side of a jump, its tail
+ * R(u) = (2 - u)^2 (1/4 + a u + b u^2 + c u^3) at u samples from it (R(0) = 1, half a jump of 2), fitted to pass 15 kHz
+ * and stop what folds below it: ~15 dB less aliasing than polyBLEP's one sample a side, and 0.9 dB more at 10 kHz */
+static inline __attribute__((always_inline)) float bl4(float u)
+{
+    float d = 2.0f - u;
+    if (d <= 0.0f) return 0.0f;
+    return d * d * (0.25f + u * (-0.1681394f + u * (-0.2790277f + u * 0.1285083f)));
+}
 static inline __attribute__((always_inline)) float blamp(float t, float dt)
 {
     if (t < dt) { t = t / dt - 1.0f; return -t * t * t * (1.0f / 3.0f); }
@@ -121,7 +136,7 @@ static void osc_set_detune(va_osc_t *o, float d)
 static void ssaw_reset(va_osc_t *o)
 {
     for (int k = 0; k < SSAW_N; k++) o->sph[k] = va_u32(SSAW_PHASE[k]);
-    o->hs0 = o->hs1 = 0.0f;
+    o->hs0 = o->hs1 = o->hs2 = o->hs3 = 0.0f;
 }
 static inline __attribute__((always_inline)) void osc_reset(va_osc_t *o, float phase)
 {
@@ -327,7 +342,7 @@ static float amp_level(float a) { return ENV_B * va_log2(1.0f + va_max(0.0f, a) 
 static float attack_curve(float s, float c) { return (1.0f - va_exp(-c * s)) / (1.0f - va_exp(-c)); }
 
 /* stages: T1..T4 then L0..L4 (pitch/filter) or L1..L3 (amp) */
-static void env_params(va_env_t *e, const int16_t *T, const int16_t *L, int amp, int adsr, float top)
+SMALL static void env_params(va_env_t *e, const int16_t *T, const int16_t *L, int amp, int adsr, float top)
 {
     e->amp = (uint8_t)amp; e->adsr = (uint8_t)adsr; e->top = top;
     float z = amp ? 0.0f : 1e-4f;            /* zero(): pitch/filter segments at 0 are instant */
@@ -460,7 +475,7 @@ static void first_order(float *c, float k, float a, float b, float g)
     float d = 1.0f + b * k;
     c[0] = g * (1.0f + a * k) / d; c[1] = g * (a * k - 1.0f) / d; c[2] = (b * k - 1.0f) / d;
 }
-static void eq_init(va_eq_t *e, const int16_t *c)
+SMALL static void eq_init(va_eq_t *e, const int16_t *c)
 {
     float lo = va_exp2((float)c[VP_EQ_LO_GAIN - VP_EQ_SW] / 200.0f * 3.32192809f);
     float mid = va_exp2((float)c[VP_EQ_MID_GAIN - VP_EQ_SW] / 200.0f * 3.32192809f);
@@ -522,7 +537,7 @@ static float vsin_amp(uint32_t k) { return LFO_VSIN_A + LFO_VSIN_B * va_abs(lfo_
 static float env_time_s(int v) { return env_seconds(ENV_TIME, ENV_TIME_N, (float)v, 0.0f); }
 
 /* the LFO's settings from the patch (also for a sounding note, va_voice_refresh: its phase runs on) */
-static void lfo_params(va_lfo_t *l, const int16_t *c)  /* c = &cfg[VP_LFOn_FORM] */
+SMALL static void lfo_params(va_lfo_t *l, const int16_t *c)  /* c = &cfg[VP_LFOn_FORM] */
 {
 #define L_(f) c[VP_LFO1_##f - VP_LFO1_FORM]
     l->form = L_(FORM);
@@ -733,7 +748,7 @@ static void routes_build(va_partial_t *pt)
 /* -- partial ------------------------------------------------------------------------------------------------------- */
 static float delay_seconds(int v) { return interp(DELAY_TIME, DELAY_TIME_N, (float)v); }
 
-static void partial_init(va_partial_t *pt, const int16_t *c, int index, uint32_t *rng)
+SMALL static void partial_init(va_partial_t *pt, const int16_t *c, int index, uint32_t *rng)
 {
     __builtin_memset(pt, 0, sizeof *pt);
     pt->rng = pt->osc.rng = pt->lfo1.rng = pt->lfo2.rng = pt->drift.rng = rng;
@@ -812,6 +827,46 @@ static void partial_init(va_partial_t *pt, const int16_t *c, int index, uint32_t
     pt->pan_rnd = (float)c[VP_PAN_RND];
     pt->vel = 1.0f;
     pt->wait = pt->rel_wait = -1;
+}
+
+/* pt played this very configuration before (nothing of it edited since): its settings stand, what a note moved goes back
+ * to where partial_init leaves it - a few % of the work. 0: a route or the PWM moved the waveform itself, make it anew */
+static void env_again(va_env_t *e)
+{
+    e->stage = 0; e->n = 0; e->level = e->L[0];
+    e->value = !e->amp || e->adsr ? e->level / 1023.0f : level_amp(e->level);
+    e->released = 0; e->at_sustain = 0;
+}
+static void lfo_again(va_lfo_t *l)
+{
+    l->rate_mod = l->phase = l->ys = l->smooth_a = 0.0f;
+    l->cycle = l->t = l->rel_t = 0; l->released = l->smooth_init = 0;
+}
+static int partial_again(va_partial_t *pt)
+{
+    if (pt->pw_route || pt->fat_route || pt->pwm_depth != 0.0f) return 0;
+    for (int r = 0; r < pt->nroutes; r++) if (pt->routes[r].dst == MX_SSAW_DETN) return 0;
+    va_osc_t *o = &pt->osc;
+    o->pm = o->sync_pend = o->hs0 = o->hs1 = o->hs2 = o->hs3 = 0.0f;
+    o->synced = o->over = 0;
+    o->hz_last = o->hg_hz = -1.0f;
+    pt->cutoff = (float)pt->cfg[VP_CUTOFF];     /* (CC 74 moves it) */
+    env_again(&pt->aenv); env_again(&pt->fenv); env_again(&pt->penv);
+    lfo_again(&pt->lfo1); lfo_again(&pt->lfo2);
+    __builtin_memset(pt->eq.z, 0, sizeof pt->eq.z);
+    __builtin_memset(pt->ls, 0, __builtin_offsetof(va_partial_t, hp_g) - __builtin_offsetof(va_partial_t, ls));
+    pt->side = pt->pan_off = 0.0f;
+    __builtin_memset(pt->ss, 0, __builtin_offsetof(va_partial_t, vcf_gc) - __builtin_offsetof(va_partial_t, ss));
+    pt->base_pan = pt->pan = pt->static_pan;
+    pt->rnd_cents = pt->drift_cents = 0.0f;
+    pt->vel = pt->range_gain = 1.0f;
+    float ig = pt->inv_insat;
+    int u1 = pt->use_l1, u2 = pt->use_l2, up = pt->use_pe, uf = pt->use_fe;
+    uint32_t *g = pt->rng;
+    __builtin_memset(pt->mod, 0, sizeof *pt - __builtin_offsetof(va_partial_t, mod));
+    pt->inv_insat = ig; pt->use_l1 = u1; pt->use_l2 = u2; pt->use_pe = up; pt->use_fe = uf; pt->rng = g;
+    pt->wait = pt->rel_wait = -1;
+    return 1;
 }
 
 static float window_side(float x, int lo, int up, int flo, int fup)
@@ -1002,7 +1057,7 @@ typedef struct {
     const va_sync_t *sy;        /* SYNC slave: the master wrapped this sample */
     float ring, r1, r2, x1, x2, xc, x2pm;
 } va_in_t;
-typedef struct { float *y, *osc; va_sync_t *sync; float *bl, *br; } va_out_t;
+typedef struct { float *y, *osc; va_sync_t *sync; float *bl, *br, g; } va_out_t;   /* g: the voice's gain into bl / br */
 
 #define ALWAYS_INLINE inline __attribute__((always_inline))
 #ifdef VA_PROF                                  /* (a profiling build: each stage its own function, by name) */
@@ -1014,7 +1069,66 @@ typedef struct { float *y, *osc; va_sync_t *sync; float *bl, *br; } va_out_t;
 /* A control segment (<= CR samples, nothing due inside) in stages, each a tight loop over the segment with its
  * state in locals: oscillator, pair mix, filter, amp. Per sample the arithmetic is the same as one sample at a
  * time, in the same order (tests/bitcmp.sh). */
-/* the SuperSAW: SSAW_N polyBLEP saws (falling, as SAW) at their own ratios, summed, then a 2-pole TPT highpass
+/* the SuperSAW as it mostly plays (no XMOD, no sync either way): the saws' phases summed as integers, three of the outer
+ * six (k 0, 2, 5: as much below the note as above) on the left and three on the right, the middle one in both; a
+ * step's correction (bl4) only within two samples of a wrap. x: their sum, xs (0: mono): left less right, each through the highpass
+ * tracking the note. A moving pitch: the increments stepped from the segment's start to its end */
+static ALWAYS_INLINE void ssaw_fast(va_partial_t *restrict pt, int seg, float *restrict x, float *restrict xs, int wide)
+{
+    va_osc_t *restrict o = &pt->osc;
+    const float *restrict U = CR_U + pt->cr_i + 1;
+    float f0 = pt->f0, df = pt->f_ctrl - pt->f0, ha = f0 + df * U[0], hb = f0 + df * U[seg - 1], hm = 0.5f * (ha + hb);
+    uint32_t *restrict sph = o->sph, *restrict sinc = o->sinc;
+    const float *restrict ratio = o->sratio;
+    int32_t dinc[SSAW_N];
+    int ramp = ha != hb;
+    if (ramp || hm != o->hz_last) {
+        float da = ha * INV_SR, db = hb * INV_SR;
+        for (int v = 0; v < SSAW_N; v++) {
+            sinc[v] = va_u32(da * ratio[v]);
+            dinc[v] = ramp ? (int32_t)(va_u32(db * ratio[v]) - sinc[v]) / (seg - 1) : 0;
+        }
+        o->inc = va_u32(da);
+        o->iv = VA_SR / (hm * TWO32);
+        o->hz_last = ramp ? -1.0f : hm;
+    }
+    if (hm != o->hg_hz) { o->hg_hz = hm; o->hg = va_tan(VA_PI * va_min(hm * o->shpf, VA_SR * 0.45f) * INV_SR); }
+    float g = o->hg, g2 = g + 1.41421356f, hh = 1.0f / (1.0f + g * g2), iv = o->iv;
+    float hs0 = o->hs0, hs1 = o->hs1, hs2 = o->hs2, hs3 = o->hs3, att = pt->att_now, ov = 0.0f;
+    float as = o->samp[0], am = o->samp[SSAW_N / 2], ks = as * (-1.0f / 536870912.0f), km = am * (-1.0f / 2147483648.0f);
+#define SAW1(v, S, C) {                                                                                             \
+            uint32_t w = sinc[v], p = sph[v] + w;                                                                   \
+            sph[v] = p;                                                                                             \
+            S += (int32_t)(p ^ 0x80000000u) >> 2;                                                                   \
+            if (__builtin_expect(p + (w << 1) < (w << 2), 0)) {                                                     \
+                float k = iv * (2.0f - ratio[v]);                                                                   \
+                C += (int32_t)p >= 0 ? -bl4((float)(int32_t)p * k) : bl4((float)(int32_t)(0u - p) * k);              \
+            } }
+    for (int j = 0; j < seg; j++) {
+        int32_t sl = 0, sr = 0, sm = 0;
+        float cl = 0.0f, cr = 0.0f, cm = 0.0f;
+        if (ramp && j) for (int v = 0; v < SSAW_N; v++) sinc[v] += (uint32_t)dinc[v];
+        SAW1(0, sl, cl) SAW1(2, sl, cl) SAW1(5, sl, cl)
+        SAW1(1, sr, cr) SAW1(4, sr, cr) SAW1(6, sr, cr)
+        SAW1(3, sm, cm)
+        float l = (float)sl * ks + cl * as, r = (float)sr * ks + cr * as, m = (float)sm * (4.0f * km) + cm * am;
+        float in = l + r + m, hp = (in - g2 * hs0 - hs1) * hh, bp = g * hp + hs0, lp = g * bp + hs1;
+        hs0 = g * hp + bp; hs1 = g * bp + lp;
+        ov = hp;
+        x[j] = hp * att;
+        if (wide) {
+            in = l - r; hp = (in - g2 * hs2 - hs3) * hh; bp = g * hp + hs2; lp = g * bp + hs3;
+            hs2 = g * hp + bp; hs3 = g * bp + lp;
+            xs[j] = hp * att;
+        }
+    }
+#undef SAW1
+    o->ph += o->inc * (uint32_t)seg;
+    o->hs0 = hs0; o->hs1 = hs1; o->hs2 = hs2; o->hs3 = hs3;
+    pt->last_osc = ov;
+}
+
+/* the SuperSAW modulated, a sync master or slave: SSAW_N polyBLEP saws (falling, as SAW) at their own ratios, summed, then a 2-pole TPT highpass
  * tracking the note. A pitch moving through the segment (a ramp, linear in j): the increments stepped by integers from
  * their values at its ends, the highpass's corner set once at its middle. As a sync slave its saws restart at their
  * own phases (not band-limited). */
@@ -1027,11 +1141,11 @@ STAGE static void stage_osc_ssaw(va_partial_t *restrict pt, const va_in_t *restr
     const float *restrict U = CR_U + pt->cr_i + 1;
     float f0 = pt->f0, df = pt->f_ctrl - pt->f0, att = pt->att_now, ov = pt->last_osc;
     uint32_t *restrict sph = o->sph, *restrict sinc = o->sinc;
-    float *restrict sdt = o->sdt;
+    float sdt[SSAW_N];
     const float *restrict amp = o->samp, *restrict ratio = o->sratio;
     uint32_t ph = o->ph, inc = o->inc;
     int synced = o->synced;
-    float hz_last = o->hz_last, hg_hz = o->hg_hz, g = o->hg, hs0 = o->hs0, hs1 = o->hs1;
+    float hz_last = -1.0f, hg_hz = o->hg_hz, g = o->hg, hs0 = o->hs0, hs1 = o->hs1;
     float hh = 1.0f / (1.0f + g * (g + 1.41421356f));
     int ramp = imode != 2 && df != 0.0f && seg > 1;
     int32_t dinc[SSAW_N], dinc0 = 0;
@@ -1097,55 +1211,83 @@ STAGE static void stage_osc_ssaw(va_partial_t *restrict pt, const va_in_t *restr
             hs0 = hs1 = 0.0f;
         }
     }
-    o->ph = ph; o->inc = inc; o->synced = synced; o->hz_last = ramp ? -1.0f : hz_last;
+    o->ph = ph; o->inc = inc; o->synced = synced; o->hz_last = -1.0f;
     o->hg_hz = hg_hz; o->hg = g; o->hs0 = hs0; o->hs1 = hs1;
     o->cyc = sy ? 0 : o->cyc;
     pt->last_osc = ov;
 }
 
-/* every other form: the phase as a 20-bit increment while the pitch holds (as the SuperSAW's base), the value drawn
+/* every other form: the value drawn
  * at run time (rt_value), a sync slave's reset band-limited (rt_sync). `form` is a constant in each instance. */
-/* the common case: no FAT split, no phase modulation, not a sync slave, no XMOD (imode 0 or 1) */
-static ALWAYS_INLINE void osc_rt_plain(va_partial_t *restrict pt, int i, int seg, float *restrict x, float *restrict osc_o,
-                                       va_sync_t *restrict sync_o, int form)
+/* the common case: no FAT split, no phase modulation, no XMOD, not a sync slave, below a quarter of the rate. The
+ * phase and its increment are integers (a moving pitch: the increment stepped from the segment's start to its end); a
+ * jump's correction (bl4) is worked out only within two samples of it, found by integer compares */
+/* a sync master's marks: 1 + how far past its wrap a sample is (of a sample), 0 where it did not wrap */
+__attribute__((noinline)) static void sync_marks(uint32_t ph, uint32_t inc, uint32_t dinc, float iv, int seg, va_sync_t *restrict sync_o)
+{
+    for (int j = 0; j < seg; j++) {
+        ph += inc;
+        sync_o[j] = ph < inc ? 1.0f + va_min((float)(ph >> 1) * (iv * 2.0f), 0.999f) : 0.0f;
+        inc += dinc;
+    }
+}
+static ALWAYS_INLINE void osc_fast(va_partial_t *restrict pt, int seg, float *restrict x, float *restrict osc_o,
+                                   va_sync_t *restrict sync_o, int form)
 {
     va_osc_t *restrict o = &pt->osc;
     const float *restrict U = CR_U + pt->cr_i + 1;
-    float f0 = pt->f0, df = pt->f_ctrl - pt->f0, att = pt->att_now, ov = pt->last_osc;
-    uint32_t ph = o->ph, inc = o->inc;
-    int cyc = o->cyc, over = o->over, synced = o->synced;
-    float hz_last = o->hz_last, dt = o->dt;
-    (void)i;
-    for (int j = 0; j < seg; j++) {
-        float f = f0 + df * U[j];
-        if (f != hz_last) {
-            float n = va_round(f * (1048576.0f / VA_SR));
-            if (n < 0.0f) n = 0.0f;
-            dt = n * (1.0f / 1048576.0f);
-            o->h = n * (VA_SR / 1048576.0f);
-            over = n >= 1048576.0f;
-            if (over) n -= 1048576.0f * va_floor(n * (1.0f / 1048576.0f));
-            inc = (uint32_t)(int32_t)n << 12;
-            hz_last = f;
-        }
-        uint32_t np = ph + inc;
-        synced = over || np < ph;
-        cyc ^= synced;
-        ph = np;
-        ov = rt_shape(o, form, (float)(np >> 8) * (1.0f / 16777216.0f), dt);
-        if (osc_o) osc_o[j] = ov;
-        x[j] = ov * att;
-        if (sync_o) sync_o[j] = synced ? (over ? 1.0f : 1.0f + va_min((float)(np >> 8) / (float)((inc >> 8) | 1u), 0.999f)) : 0.0f;
+    float f0 = pt->f0, df = pt->f_ctrl - pt->f0, fa = f0 + df * U[0], fb = f0 + df * U[seg - 1];
+    uint32_t ph = o->ph, inc, dinc = 0;
+    if (fa != fb) {
+        inc = va_u32(fa * INV_SR);
+        dinc = (uint32_t)((int32_t)(va_u32(fb * INV_SR) - inc) / (seg - 1));
+        o->dt = 0.5f * (fa + fb) * INV_SR;
+        o->iv = 1.0f / (o->dt * TWO32);
+        o->hz_last = -1.0f;
+    } else {
+        if (fa != o->hz_last) { o->dt = fa * INV_SR; o->inc = va_u32(o->dt); o->iv = 1.0f / (o->dt * TWO32); o->hz_last = fa; }
+        inc = o->inc;
     }
-    o->ph = ph; o->inc = inc; o->cyc = cyc; o->over = over; o->synced = synced; o->hz_last = hz_last; o->dt = dt;
+    const float dt = o->dt, iv = o->iv, rg = o->rg;
+    if (sync_o) sync_marks(ph, inc, dinc, iv, seg, sync_o);
+    const uint32_t w2 = va_u32(dt) << 1, w4 = w2 << 1;
+    /* bl4 at phase d (a jump of +2 there), 0 away from it */
+#define STEP_AT(d) (__builtin_expect((d) + w2 < w4, 0) ? ((int32_t)(d) >= 0 ? -bl4((float)(int32_t)(d) * iv) : bl4((float)(int32_t)(0u - (d)) * iv)) : 0.0f)
+#define SAW_AT(p) ((float)(int32_t)((p) ^ 0x80000000u) * (-1.0f / 2147483648.0f))
+    if (form == F_NOISE) {
+        for (int j = 0; j < seg; j++) x[j] = va_random(o->rng) * 2.0f - 1.0f;
+        ph += inc * (uint32_t)seg;
+    } else if (form == F_SAW && o->sw_r < dt) {
+        for (int j = 0; j < seg; j++) { ph += inc; inc += dinc; x[j] = SAW_AT(ph) + STEP_AT(ph); }
+    } else if (form == F_SQR || form == F_SAWPLS) {
+        const uint32_t w = va_u32(o->sq_w);
+        const float k = form == F_SQR ? SQR_GAIN : 0.4f * rg, ks = 0.6f * rg;
+        const float hi = k * (2.0f - 2.0f * o->sq_w), lo = k * (-2.0f * o->sq_w);
+        for (int j = 0; j < seg; j++) {
+            ph += inc; inc += dinc;
+            uint32_t e = ph - w;
+            float v = ph < w ? hi : lo, c = STEP_AT(ph);
+            v -= k * STEP_AT(e);
+            x[j] = form == F_SQR ? v + k * c : v + ks * SAW_AT(ph) + (k + ks) * c;
+        }
+    } else {
+        for (int j = 0; j < seg; j++) { ph += inc; inc += dinc; x[j] = rt_shape(o, form, (float)(ph >> 8) * (1.0f / 16777216.0f), dt); }
+    }
+#undef STEP_AT
+#undef SAW_AT
+    o->ph = ph;
     o->pm = 0.0f;
-    pt->last_osc = ov;
+    pt->last_osc = x[seg - 1];
+    if (osc_o) for (int j = 0; j < seg; j++) osc_o[j] = x[j];
+    float att = pt->att_now;
+    if (att != 1.0f) for (int j = 0; j < seg; j++) x[j] *= att;
 }
 static ALWAYS_INLINE void osc_rt_loop(va_partial_t *restrict pt, const va_in_t *restrict in, int imode, int i, int seg,
                                       float *restrict x, float *restrict osc_o, va_sync_t *restrict sync_o, int form)
 {
-    if (imode < 2 && !in->sy && pt->osc.fat_a == 0.5f && pt->osc.sync_pend == 0.0f) {
-        osc_rt_plain(pt, i, seg, x, osc_o, sync_o, form);
+    if (imode < 2 && !in->sy && pt->osc.fat_a == 0.5f && pt->osc.sync_pend == 0.0f
+        && pt->f0 < VA_SR * 0.24f && pt->f_ctrl < VA_SR * 0.24f && pt->f0 > 0.0f && pt->f_ctrl > 0.0f) {
+        osc_fast(pt, seg, x, osc_o, sync_o, form);
         return;
     }
     va_osc_t *restrict o = &pt->osc;
@@ -1155,19 +1297,15 @@ static ALWAYS_INLINE void osc_rt_loop(va_partial_t *restrict pt, const va_in_t *
     float f0 = pt->f0, df = pt->f_ctrl - pt->f0, att = pt->att_now, ov = pt->last_osc;
     uint32_t ph = o->ph, inc = o->inc;
     int cyc = o->cyc, over = o->over, synced = o->synced;
-    float hz_last = o->hz_last, dt = o->dt, pm = 0.0f;
+    float hz_last = -1.0f, dt = o->dt, pm = 0.0f;
     for (int j = 0; j < seg; j++) {
         float f = f0 + df * U[j];
         if (imode == 2) { float xc = m2[j] * in->xc * ST_XMOD; if (xc != 0.0f) f *= va_exp2(xc / 1200.0f); }
         else if (imode == 3) pm = m2[j] * in->x2pm;
         if (f != hz_last) {
-            float n = va_round(f * (1048576.0f / VA_SR));
-            if (n < 0.0f) n = 0.0f;
-            dt = n * (1.0f / 1048576.0f);
-            o->h = n * (VA_SR / 1048576.0f);
-            over = n >= 1048576.0f;
-            if (over) n -= 1048576.0f * va_floor(n * (1.0f / 1048576.0f));
-            inc = (uint32_t)(int32_t)n << 12;
+            dt = va_max(f, 0.0f) * INV_SR;
+            over = dt >= 1.0f;
+            inc = va_u32(dt);
             hz_last = f;
         }
         uint32_t np = ph + inc;
@@ -1186,7 +1324,7 @@ static ALWAYS_INLINE void osc_rt_loop(va_partial_t *restrict pt, const va_in_t *
         x[j] = ov * att;
         if (sync_o) sync_o[j] = synced ? 1.0f + va_min(tau, 0.999f) : 0.0f;
     }
-    o->ph = ph; o->inc = inc; o->cyc = cyc; o->over = over; o->synced = synced; o->hz_last = hz_last; o->dt = dt;
+    o->ph = ph; o->inc = inc; o->cyc = cyc; o->over = over; o->synced = synced; o->hz_last = -1.0f; o->dt = dt;
     o->pm = pm;
     pt->last_osc = ov;
 }
@@ -1312,6 +1450,45 @@ STAGE static void stage_svf(va_partial_t *restrict pt, int seg, float inv_cr, fl
     }
 }
 
+/* the side of a stereo SuperSAW through the partial's filter: the same coefficients, the ladder without its
+ * saturation (the side is the quieter part) */
+STAGE static void side_filter(va_partial_t *restrict pt, int seg, float *restrict x)
+{
+    const float *restrict U = CR_U + pt->cr_i + 1;
+    float s0 = pt->ss[0], s1 = pt->ss[1], s2 = pt->ss[2], s3 = pt->ss[3];
+    if (pt->fmode == 1) {
+        if (pt->has_hpf) {
+            float hs = pt->hp_ss, hg = pt->hp_g / (1.0f + pt->hp_g), hl = 1.0f + pt->hp_leak, hgain = pt->hp_gain;
+            for (int j = 0; j < seg; j++) { float in = x[j], v = (in - hs) * hg, lp = v + hs; hs = lp + v; x[j] = (in * hl - lp) * hgain; }
+            pt->hp_ss = hs;
+        }
+        float um = U[seg >> 1], G = pt->G0 + (pt->G1 - pt->G0) * um, b = pt->b0 + (pt->b1 - pt->b0) * um, k = pt->k_now;
+        float G4 = (G * G) * (G * G), r = 1.0f / (1.0f + k * G4), gc = pt->gc_now;
+        int poles = pt->poles;
+        for (int j = 0; j < seg; j++) {
+            float in = x[j], v = (in - k * b * (G * (G * (G * s0 + s1) + s2) + s3)) * r, w, y, y2, y3;
+            w = (v - s0) * G; y = w + s0; s0 = y + w; v = y;
+            w = (v - s1) * G; y2 = w + s1; s1 = y2 + w;
+            w = (y2 - s2) * G; y3 = w + s2; s2 = y3 + w;
+            w = (y3 - s3) * G; y = w + s3; s3 = y + w;
+            x[j] = (poles == 4 ? y : poles == 3 ? y3 : y2) * gc;
+        }
+    } else if (pt->svf_type != T_OFF) {
+        int type = pt->svf_type == T_LPF2 || pt->svf_type == T_LPF3 ? T_LPF : pt->svf_type;
+        float um = U[seg >> 1], F = pt->F0 + (pt->F1 - pt->F0) * um, q = pt->q0 + (pt->q1 - pt->q0) * um;
+        float qf = pt->qf0 + (pt->qf1 - pt->qf0) * um, Ff = va_min(F, 1.0f), gain = type == T_PKG ? SVF_PKGGAIN : SVF_GAIN;
+        int four = pt->poles == 4;
+        for (int j = 0; j < seg; j++) {
+            float y = x[j];
+            if (four) { float low = s2 + Ff * s3, high = y - low - qf * s3, band = Ff * high + s3; s2 = low; s3 = va_clamp(band, -64.0f, 64.0f); y = svf_out(type, low, high, band); }
+            float low = s0 + F * s1, high = y - low - q * s1, band = F * high + s1;
+            s0 = low; s1 = va_clamp(band, -64.0f, 64.0f);
+            x[j] = svf_out(type, low, high, band) * gain;
+        }
+    }
+    pt->ss[0] = s0; pt->ss[1] = s1; pt->ss[2] = s2; pt->ss[3] = s3;
+}
+
 STAGE static void stage_amp(va_partial_t *restrict pt, int i, int seg, float inv_cr, const float *restrict x,
                       float *restrict y_o, float *restrict bl, float *restrict br)
 {
@@ -1397,16 +1574,57 @@ STAGE static void stage_osc_any(va_partial_t *pt, const va_in_t *in, int i, int 
     }
 }
 
+/* (out of seg_run on both sides: the other patches' loops stay together in the instruction cache) */
+__attribute__((noinline)) static void ssaw_mono(va_partial_t *pt, int seg, float *x) { ssaw_fast(pt, seg, x, 0, 0); }
+/* in stereo: the middle into x, the side filtered here, then added to one side and taken from the other */
+__attribute__((noinline)) static void ssaw_stereo(va_partial_t *pt, int seg, float *x, float *restrict L, float *restrict R)
+{
+    float xs[32];
+    ssaw_fast(pt, seg, x, xs, 1);
+    if (!pt->heard) return;
+    side_filter(pt, seg, xs);
+    if (pt->eq.active) {                        /* (and through its EQ, with states of its own) */
+        va_eq_t e = pt->eq;
+        __builtin_memcpy(e.z, pt->sz, sizeof e.z);
+        for (int j = 0; j < seg; j++) xs[j] = eq_process(&e, xs[j]);
+        __builtin_memcpy(pt->sz, e.z, sizeof e.z);
+    }
+    float gs = pt->range_gain * pt->expr_now * pt->side, g0 = pt->gain0 * gs, dg = (pt->gain1 - pt->gain0) * gs;
+    const float *restrict U = CR_U + pt->cr_i + 1;
+    for (int j = 0; j < seg; j++) { float y = xs[j] * (g0 + dg * U[j]); L[j] += y; R[j] -= y; }
+}
+
+/* (above it a saw of the seven may pass a quarter of the rate, where ssaw_fast's test of the jump overflows) */
+#define SSAW_TOP (VA_SR * 0.2f)
 static void seg_run(va_partial_t *pt, const va_in_t *in, const va_out_t *out, int i, int seg, float inv_cr)
 {
     float x[32];
-    stage_osc_any(pt, in, i, seg, inv_cr, x, out->osc ? out->osc + i : 0, out->sync ? out->sync + i : 0);
+    if (pt->osc.form == F_SSAW && in->mode < 2 && !in->sy && !out->osc && !out->sync
+        && pt->f0 < SSAW_TOP && pt->f_ctrl < SSAW_TOP) {                /* (as it mostly plays) */
+        if (pt->side != 0.0f && in->mode == 0 && !out->y && out->bl) ssaw_stereo(pt, seg, x, out->bl + i, out->br + i);
+        else ssaw_mono(pt, seg, x);
+    } else stage_osc_any(pt, in, i, seg, inv_cr, x, out->osc ? out->osc + i : 0, out->sync ? out->sync + i : 0);
     stage_mix(in, in->mode, i, seg, x);
 #ifndef PROF_NOFILT
     if (pt->fmode == 1) stage_vcf(pt, seg, CR_U + pt->cr_i + 1, x);
     else stage_svf(pt, seg, inv_cr, x);
 #endif
     stage_amp(pt, i, seg, inv_cr, x, out->y, out->bl, out->br);
+}
+
+/* the partial's gain on each side: a balance whose two sides add up to the same (the mono sum keeps its level) up to
+ * PAN_CAP, with the voice's gain in it: a partial adds itself straight into the caller's buses */
+static void partial_pan(va_partial_t *pt, float g)
+{
+    float p = pt->pan_off != 0.0f ? va_clamp(pt->pan + pt->pan_off, -1.0f, 1.0f) : pt->pan;
+    pt->pl = 0.5f * g * (p <= 0.0f ? va_min(1.0f - p, PAN_CAP) : 1.0f - p);
+    pt->pr = 0.5f * g * (p >= 0.0f ? va_min(1.0f + p, PAN_CAP) : 1.0f + p);
+    pt->side = pt->osc.width * 0.5f * g;
+    if (pt->pan_off != pt->pan_to || pt->osc.width != pt->wide_to) {   /* (a legato note's place: there in ~20 ms) */
+        float a = pt->pan_to - pt->pan_off, b = pt->wide_to - pt->osc.width, k = (float)CR * (1.0f / 256.0f);
+        pt->pan_off = a < 0.002f && a > -0.002f ? pt->pan_to : pt->pan_off + a * k;
+        pt->osc.width = b < 0.002f && b > -0.002f ? pt->wide_to : pt->osc.width + b * k;
+    }
 }
 
 /* the reference's Partial.tick over n samples (and the voice's mix of it): per-sample bookkeeping only where something
@@ -1437,8 +1655,7 @@ static void partial_render(va_partial_t *pt, float hz, float detune, float expr,
             }
             if (pt->cr_i == 0) {
                 partial_control(pt, hz, detune, ctl);
-                pt->pl = 0.5f * (pt->pan <= 0.0f ? va_min(1.0f - pt->pan, PAN_CAP) : 1.0f - pt->pan);
-                pt->pr = 0.5f * (pt->pan >= 0.0f ? va_min(1.0f + pt->pan, PAN_CAP) : 1.0f + pt->pan);
+                partial_pan(pt, out->g);
             }
             seg_run(pt, in, out, i, 1, inv_cr);
             if (++pt->cr_i >= (uint32_t)CR) pt->cr_i = 0;
@@ -1452,8 +1669,7 @@ static void partial_render(va_partial_t *pt, float hz, float detune, float expr,
         if (pt->cr_i == 0) {
 #endif
             partial_control(pt, hz, detune, ctl);
-            pt->pl = 0.5f * (pt->pan <= 0.0f ? va_min(1.0f - pt->pan, PAN_CAP) : 1.0f - pt->pan);
-            pt->pr = 0.5f * (pt->pan >= 0.0f ? va_min(1.0f + pt->pan, PAN_CAP) : 1.0f + pt->pan);
+            partial_pan(pt, out->g);
         }
         int seg = (int)((uint32_t)CR - pt->cr_i);
         if (seg > n - i) seg = n - i;
@@ -1474,16 +1690,6 @@ static int sounding(const va_patch_t *p, int idx)      /* the converter folds so
     return p->p[idx - 1][VP_INCL] != 0;
 }
 
-/* A patch's partials as partial_init leaves them, made once (t[4]: a partial not taking part gets cfg 0): a voice
- * of the patch copies them in place of the work (the same bits). Made again after the patch changes. */
-void va_partials_template(const va_patch_t *p, va_partial_t *t)
-{
-    for (int i = 1; i <= 4; i++) {
-        if (sounding(p, i)) partial_init(&t[i - 1], p->p[i - 1], i, &va_rng_global);
-        else { __builtin_memset(&t[i - 1], 0, sizeof t[i - 1]); }
-    }
-}
-void va_use_template(const va_partial_t *t) { TMPL = t; }
 
 int va_voice_partials_needed(const va_patch_t *p)
 {
@@ -1494,7 +1700,8 @@ int va_voice_partials_needed(const va_patch_t *p)
     return n * size;
 }
 
-void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool)
+void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool) { va_voice_again(v, p, ctl, pool, 0); }
+void va_voice_again(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool, int same)
 {
     __builtin_memset(v, 0, sizeof *v);
     v->patch = p;
@@ -1516,8 +1723,8 @@ void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_p
             v->s.pt[u][i - 1] = 0;
             if (!sounding(p, i)) continue;
             va_partial_t *pt = &pool[used++];
+            if (same && partial_again(pt)) { v->s.pt[u][i - 1] = pt; continue; }   /* (its drift: reset by the note) */
             if (u > 0) *pt = *v->s.pt[0][i - 1];         /* (the same partial: a copy, a fraction of the work) */
-            else if (TMPL && TMPL[i - 1].cfg == p->p[i - 1]) { *pt = TMPL[i - 1]; pt->rng = pt->osc.rng = pt->lfo1.rng = pt->lfo2.rng = pt->drift.rng = v->rng; }
             else partial_init(pt, p->p[i - 1], i, v->rng);
             pt->has_drift = af > 0.0f;
             if (pt->has_drift) drift_init(&pt->drift, af, v->rng);
@@ -1556,10 +1763,52 @@ void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_p
     v->bend_down = (float)c[VC_BEND_DW] * 100.0f + (float)c[VC_BEND_FINE_DW];
 }
 
+/* The stereo image (v->width, 0..1), for what a patch leaves in the middle: a SuperSAW's outer saws to the two sides, a
+ * unison's stacks across, two layers of the same waveform one to each side (a detuned pair; octaves a little less), and in a part
+ * that plays chords the note placed a little by its pitch, low left, high right. Low notes keep to the middle: nothing
+ * of it below ~46 Hz, all of it from ~130 Hz. Balances: the mono sum stays what it was. */
+#define WIDTH_LO 30.0f
+#define WIDTH_HI 48.0f
+static float layer_pair(const va_voice_t *v, int a, int b)
+{
+    const int16_t *p = v->patch->p[a], *q = v->patch->p[b];
+    if (!v->s.pt[0][a] || !v->s.pt[0][b] || v->pair_mode[a >> 1] || v->pair_mode[b >> 1]) return 0.0f;
+    int dl = p[VP_LEVEL] - q[VP_LEVEL], dp = p[VP_PIT_CRS] - q[VP_PIT_CRS];
+    int same = p[VP_OSC_KIND] == q[VP_OSC_KIND] && p[VP_VA_FORM] == q[VP_VA_FORM] && p[VP_OSC_KIND] != 2
+        && dp % 12 == 0 && !p[VP_PAN] && !q[VP_PAN];
+    return !same ? 0.0f : dp ? 0.3f : dl > -16 && dl < 16 ? 0.45f : 0.0f;
+}
+void va_voice_image(va_voice_t *v)
+{
+    float w = va_clamp(v->width, 0.0f, 1.0f) * va_clamp(((float)v->note + v->octave * 12.0f - WIDTH_LO) / (WIDTH_HI - WIDTH_LO), 0.0f, 1.0f);
+    float at = v->spread ? va_clamp(((float)v->note - 62.0f) * (1.0f / 24.0f), -1.0f, 1.0f) * 0.22f * w : 0.0f;
+    float p12 = layer_pair(v, 0, 1), p34 = layer_pair(v, 2, 3);
+    for (int u = 0; u < v->s.n; u++) {
+        /* the stacks outwards from the middle, alternately left and right as far as their detune is, each opposite
+         * its mirror (4, 6 and 8 of them leaned left) */
+        float x = v->s.n > 1 ? (float)u / (float)(v->s.n - 1) * 2.0f - 1.0f : 0.0f;
+        int m = u < v->s.n - 1 - u ? u : v->s.n - 1 - u;
+        float uo = (v->s.n > 3 && (m & 1) ? -x : x) * 0.6f * w;
+        for (int i = 0; i < 4; i++) {
+            va_partial_t *pt = v->s.pt[u][i];
+            if (!pt) continue;
+            float lo = (i < 2 ? p12 : p34) * ((i ^ (i >> 1)) & 1 ? w : -w);
+            pt->pan_to = va_clamp(at + uo + lo, -0.7f, 0.7f);
+            pt->wide_to = pt->osc.form == F_SSAW && v->s.n == 1 ? 0.8f * w : 0.0f;
+        }
+    }
+}
+
 void va_voice_note_on(va_voice_t *v, int note, int velocity, uint32_t clock)
 {
     v->note = note;
     v->velocity = velocity;
+    va_voice_image(v);
+    for (int u = 0; u < v->s.n; u++)
+        for (int i = 0; i < 4; i++) {           /* (a new note: there at once) */
+            va_partial_t *pt = v->s.pt[u][i];
+            if (pt) { pt->pan_off = pt->pan_to; pt->osc.width = pt->wide_to; }
+        }
     float drift = v->pitch_drift != 0.0f ? (va_random(v->rng) * 2.0f - 1.0f) * v->pitch_drift * V_DRIFT : 0.0f;
     for (int u = 0; u < v->s.n; u++) {
         float off = v->s.uni_size > 1 ? (va_random(v->rng) * 2.0f - 1.0f) * V_UNI_PHASE : 0.0f;
@@ -1607,22 +1856,32 @@ int va_voice_done(const va_voice_t *v)
     return 1;
 }
 
+int va_voice_faint(const va_voice_t *v)         /* let go, and every partial's amp envelope below -54 dB */
+{
+    for (int u = 0; u < v->s.n; u++)
+        for (int i = 0; i < 4; i++) {
+            const va_partial_t *pt = v->s.pt[u][i];
+            if (pt && !partial_done(pt) && !(pt->started && pt->heard && pt->aenv.released && pt->aenv.value < 0.002f)) return 0;
+        }
+    return 1;
+}
+
 /* One stack's partials over n samples into the voice's bus: modulators 2 and 4 first (the reference's order), keeping
  * what their carriers read, then carriers 1 and 3. Per sample the bus sums in the reference's order. */
-static void stack_render(va_voice_t *v, int u, float hz, float bend_c, float expr, va_scratch_t *sc, int at, int n,
-                         int pairs)
+static void stack_render(va_voice_t *v, int u, float hz, float bend_c, float expr, va_scratch_t *sc, float *left, float *right,
+                         float g, int at, int n, int pairs)
 {
     const va_ctl_t *ctl = v->ctl;
     va_partial_t **P = v->s.pt[u];
     float sdet = v->s.detune[u];
-    float *bl = sc->bl + at, *br = sc->br + at;
+    float *bl = left + at, *br = right + at;
     static const va_in_t plain = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (int k = 1; k < 4; k += 2) {
         va_partial_t *mod = P[k];
         if (!mod || !(pairs >> (k >> 1) & 1)) continue;
         int pair = k >> 1, mode = v->pair_mode[pair];
         int carrier = mode != 0 && P[k - 1];
-        va_out_t o = {0, 0, 0, 0, 0};
+        va_out_t o = {0, 0, 0, 0, 0, g};
         if (carrier && mode == 2) o.y = sc->y[pair] + at;
         if (carrier && mode >= 3) o.osc = sc->osc[pair] + at;
         if (carrier && mode == 1) o.sync = sc->sync[pair] + at;
@@ -1642,7 +1901,7 @@ static void stack_render(va_voice_t *v, int u, float hz, float bend_c, float exp
             in.mode = mode == 3 ? 2 : 3; in.m2 = sc->osc[pair] + at;
             in.xc = v->xdepth[pair]; in.x2pm = v->x2pm[pair]; in.x1 = v->x1[pair]; in.x2 = v->x2[pair];
         }
-        va_out_t o = {0, 0, 0, bl, br};
+        va_out_t o = {0, 0, 0, bl, br, g};
         partial_render(car, hz, sdet + (car->rx_bend ? bend_c : 0.0f), car->rx_expr ? expr : 1.0f, ctl, &in, &o, n);
     }
 }
@@ -1686,30 +1945,25 @@ static void voice_process(va_voice_t *v, float *left, float *right, int n, va_sc
     float bend_c = b >= 0.0f ? b * v->bend_up : b * v->bend_down;
     float expr = ctl && ctl->cc_set[11] ? ctl->cc[11] * ctl->cc[11] : 1.0f;
     if (n > VA_BLOCK) n = VA_BLOCK;
-    for (int i = 0; i < n; i++) sc->bl[i] = sc->br[i] = 0.0f;
     if (v->interleave) {        /* per-sample randomness: one sample at a time, the reference's order of random draws */
         int sp = lanes > 1 && split_pairs(v);
         for (int i = 0; i < n; i++)
             for (int w = 0; w < (sp ? 2 : 1) * v->s.n; w++)
-                if (unit_lane(w, sp, lanes) == lane) stack_render(v, sp ? w >> 1 : w, hz, bend_c, expr, sc, i, 1, sp ? 1 << (w & 1) : 3);
+                if (unit_lane(w, sp, lanes) == lane) stack_render(v, sp ? w >> 1 : w, hz, bend_c, expr, sc, left, right, g, i, 1, sp ? 1 << (w & 1) : 3);
     } else if (lanes == 1) {
-        for (int u = 0; u < v->s.n; u++) stack_render(v, u, hz, bend_c, expr, sc, 0, n, 3);
+        for (int u = 0; u < v->s.n; u++) stack_render(v, u, hz, bend_c, expr, sc, left, right, g, 0, n, 3);
     } else {
         /* the lanes' share: (stack, pair) units in turn when the voice has both pairs, else whole stacks */
         int sp = split_pairs(v);
         for (int w = 0; w < (sp ? 2 : 1) * v->s.n; w++)
-            if (unit_lane(w, sp, lanes) == lane) stack_render(v, sp ? w >> 1 : w, hz, bend_c, expr, sc, 0, n, sp ? 1 << (w & 1) : 3);
-    }
-    for (int i = 0; i < n; i++) {
-        left[i] += sc->bl[i] * g;
-        right[i] += sc->br[i] * g;
+            if (unit_lane(w, sp, lanes) == lane) stack_render(v, sp ? w >> 1 : w, hz, bend_c, expr, sc, left, right, g, 0, n, sp ? 1 << (w & 1) : 3);
     }
 }
 
 /* -- a sounding voice's settings, again from its patch (an editor's change, heard at once). Its state runs on:
  * oscillator phases, envelope stages, LFO phases, filter memories (reset only when the filter's kind changes). What
  * only a note-on decides stays: the partials taking part, unison size, delays, key / velocity windows. */
-static void partial_refresh(va_partial_t *pt)
+SMALL static void partial_refresh(va_partial_t *pt)
 {
     const int16_t *c = pt->cfg;
     va_osc_t *o = &pt->osc;
@@ -1806,7 +2060,12 @@ static void partial_refresh(va_partial_t *pt)
     pt->pexp_last = 1e30f;                          /* the pitch anew */
 }
 
-void va_voice_refresh(va_voice_t *v)
+void va_voice_recut(va_voice_t *v)               /* only its partials' CUTOFF, from the patch */
+{
+    for (int u = 0; u < v->s.n; u++)
+        for (int i = 0; i < 4; i++) if (v->s.pt[u][i]) v->s.pt[u][i]->cutoff = (float)v->s.pt[u][i]->cfg[VP_CUTOFF];
+}
+SMALL void va_voice_refresh(va_voice_t *v)
 {
     const int16_t *c = v->patch->c;
     v->tone_level = ((float)c[VC_LEVEL] / 127.0f) * ((float)c[VC_LEVEL] / 127.0f);
@@ -1859,7 +2118,7 @@ int va_tables_extend(va_tbuild_t *t, int form) { (void)t; (void)form; return -1;
 int va_tables_has(int form) { (void)form; return 1; }
 int va_tables_form(const int16_t *c) { (void)c; return -1; }
 int va_tables_words_for_form(int form) { (void)form; return 0; }
-int va_tables_begin(va_tbuild_t *t, const va_patch_t *p, int16_t *pool, int words)
+SMALL int va_tables_begin(va_tbuild_t *t, const va_patch_t *p, int16_t *pool, int words)
 {
     (void)p; (void)pool; (void)words;
     __builtin_memset(t, 0, sizeof *t);

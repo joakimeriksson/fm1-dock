@@ -82,6 +82,8 @@ WEXPORT(va_w_note_on) void va_w_note_on(int note, int vel)
     for (k = 0; k < NV && pick < 0; k++) if (!on[k]) pick = k;
     if (pick < 0) for (k = 0; k < NV; k++) if (age[k] < oldest) { oldest = age[k]; pick = k; }
     va_voice_init(&vo[pick], &patch, &ctl, &part[pick * PER]);
+    vo[pick].width = 90.0f / 127.0f;            /* (MIX's WIDTH as the module has it at first) */
+    vo[pick].spread = !patch.c[VC_MONO];
     va_voice_note_on(&vo[pick], note, vel, clock);
     on[pick] = held[pick] = 1;
     vnote[pick] = note;

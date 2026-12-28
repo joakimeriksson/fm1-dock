@@ -2,7 +2,7 @@
 /* The engine's transcendental functions, single precision, no libm: the FM-1 has an FPU for float + - * /
  * (with -mcpu=r3 -mfprev1) but no math library, and the host must compute the same bits. Every function
  * here is plain float arithmetic (build with -ffp-contract=off on both sides: no fused multiply-add).
- * Accuracy, relative: exp2 ~2e-7, log2 ~2e-7, sin ~1e-7 absolute, tanh ~3e-7. */
+ * Accuracy, relative: exp2 ~2e-7, log2 ~2e-7, sin ~1e-7 absolute, tanh ~1.5e-5 absolute. */
 #ifndef VA_MATH_H
 #define VA_MATH_H
 #include <stdint.h>
@@ -71,7 +71,7 @@ static inline float va_cos(float x) { return va_sin(x + 1.57079633f); }
 static inline float va_tan(float x) { return va_sin(x) / va_cos(x); }
 
 /* tanh: Lambert's continued fraction to 8 terms as one rational in x^2 (one division), clamped at 6.25: |error| <
- * 7e-6; below |x| 0.5 (the common case in the ladder) its odd series to x^11, < 5e-7. The rational is a call of its
+ * 7e-6; below |x| 1 (the common case in the ladder) an odd polynomial to x^9 fitted there, < 1.5e-5 (-97 dB). The rational is a call of its
  * own so the compiler cannot if-convert it into the common path (pi32v2 would compute both). */
 __attribute__((noinline)) static float va_tanh_big(float x)
 {
@@ -85,10 +85,9 @@ __attribute__((noinline)) static float va_tanh_big(float x)
 }
 static inline float va_tanh(float x)
 {
-    if (__builtin_expect(x < 0.5f && x > -0.5f, 1)) {
+    if (__builtin_expect(x < 1.0f && x > -1.0f, 1)) {
         float y = x * x;
-        return x * (1.0f + y * (-0.333333333f + y * (0.133333333f + y * (-0.0539682540f + y * (0.0218694885f
-                    + y * -0.00886323552f)))));
+        return x * (1.0f + y * (-0.333007711f + y * (0.130389027f + y * (-0.0448347148f + y * 0.00906198979f))));
     }
     return va_tanh_big(x);
 }

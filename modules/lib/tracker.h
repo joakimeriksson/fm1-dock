@@ -51,6 +51,10 @@
 #define TR_RPT 129u                             /* an FX's CC number: a repeat: the track's notes struck again every
                                                  * value clocks (6 a row: 3 32nds, 2 triplets, 4 16th triplets), while
                                                  * they last; 0 stops it */
+#define TR_SWG 130u                             /* an FX's CC number: swing, every track's, from this row: the odd
+                                                 * rows late, value % of a row pair the even row lasts (50 straight ..
+                                                 * 75; 67 a triplet feel); on the tracker's own clock (by MIDI clock:
+                                                 * whole clocks, 58 or 67) */
 
 typedef struct { uint8_t n[TR_NOTES], vel; uint8_t fx[TR_FX][2]; } tr_cell_t;   /* fx[k]: 0 none, 1..127 that CC,
                                                  * TR_PC a program change, TR_RPT a repeat; and its value */
