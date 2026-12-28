@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // VARIA's "Try it in the browser": fm1-emu's emulator (joakimeriksson.github.io/fm1-emu/, beside this site on the same
-// origin) running fm1-dock with VARIA installed, the public set of 56 patches in its banks and the song Lift Off in its
+// origin) running fm1-dock with VARIA installed, the public set of 64 patches in its banks and the song Lift Off in its
 // song banks. tools/tryit_varia.py makes the files in tryit/: the flash (?flash=, laid over the package's fresh flash),
 // the script that opens the TRACKER page and plays the song (?script=: the unit's own buttons, nothing over MIDI), and
 // the package they are made for (?package=, pinned: the release's own file). fm1-emu takes ?flash= and ?script= from
@@ -61,7 +61,7 @@ const HOW = {
       <kbd>Z</kbd> <kbd>X</kbd> the octave.</li>
     <li><b>The song:</b> <kbd>Space</kbd> is PLAY: stop and start it. HOME (<kbd>7</kbd>) goes back to VARIA's PLAY page.</li>
     <li><b>Patches:</b> on the PLAY page turn SELECT (<kbd>&larr;</kbd> <kbd>&rarr;</kbd>, or drag the knob):
-      the 56 of the public set and VARIA's own 9.</li>
+      the 64 of the public set and VARIA's own 9.</li>
     <li><b>The knobs:</b> KNOB1&ndash;4 are cutoff, resonance, attack and release of every partial; drag them, or
       <kbd>,</kbd> <kbd>.</kbd> for KNOB1.</li>
     <li><b>The pages:</b> FX (<kbd>1</kbd>) steps MULTI, the DRUMS pages and the TRACKER; EDIT (<kbd>5</kbd>), ENV
@@ -71,7 +71,7 @@ const HOW = {
       <kbd>T</kbd> <kbd>G</kbd> <kbd>Y</kbd> <kbd>H</kbd> <kbd>U</kbd> <kbd>J</kbd> <kbd>K</kbd>; <kbd>Z</kbd> <kbd>X</kbd>
       the octave. <kbd>1</kbd>&ndash;<kbd>8</kbd> hit the top pads: the drums.</li>
     <li><b>The song:</b> <kbd>Space</kbd> is SEQ PLAY: stop and start it. PATCH goes back to VARIA's PLAY page.</li>
-    <li><b>Patches:</b> on the PLAY page turn K2 (<kbd>&uarr;</kbd> <kbd>&darr;</kbd>, or drag it): the 56 of the
+    <li><b>Patches:</b> on the PLAY page turn K2 (<kbd>&uarr;</kbd> <kbd>&darr;</kbd>, or drag it): the 64 of the
       public set and VARIA's own 9.</li>
     <li><b>The knobs and faders:</b> K5&ndash;K8 are the page's four values (cutoff, resonance, attack, release on
       PLAY); the faders follow FADER BANK.</li>
@@ -129,7 +129,7 @@ export async function mount(root = document.getElementById("tryit-app")) {
           <li><b>A click first:</b> the browser plays sound only after one. If the emulator asks, press its
             <b>Start</b>.</li>
           <li>Nothing is installed and nothing is kept: reload and it starts fresh. It is fm1-dock ${esc(index.boards.fm1.name.replace(/^fm1-dock /, ""))}
-            with VARIA, the <a href="https://github.com/joakimeriksson/fm1-dock/blob/main/modules/varia/sets/varia-public-56.md">public 56-patch set</a>
+            with VARIA, the <a href="https://github.com/joakimeriksson/fm1-dock/blob/main/modules/varia/sets/varia-public-64.md">public 64-patch set</a>
             and the song Lift Off, as they would be on a unit.</li>
         </ul>
         <p class="vt-links dim">The emulator: <a href="https://github.com/joakimeriksson/fm1-emu">fm1-emu</a></p>
@@ -146,7 +146,7 @@ export async function mount(root = document.getElementById("tryit-app")) {
     const B = BOARDS[S.board], btn = S.board === "fm1" ? "FX eight times, GLO, PLAY" : "FX eight times, GLOBE, SEQ PLAY";
     $(".vt-what").textContent = S.song
       ? `VARIA on an emulated ${B.label}; after the boot it presses ${btn}: the TRACKER page plays Lift Off (128 BPM, 94 s). Then it is yours.`
-      : `VARIA on an emulated ${B.label}, on its PLAY page: play it and turn through its 9 own patches and the 56 of the set.`;
+      : `VARIA on an emulated ${B.label}, on its PLAY page: play it and turn through its 9 own patches and the 64 of the set.`;
     $("[data-act=open]").href = emulatorUrl(index, S.board, { song: S.song }).href;
     $(".vt-keys").innerHTML = HOW[S.board];
     if (!frameBox.style.height) frameBox.style.aspectRatio = B.ratio;
