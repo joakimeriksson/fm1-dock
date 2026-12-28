@@ -18,6 +18,9 @@ channel.
   lasts (50 straight .. 75; on MIDI clock in whole clocks, 58 or 67). A song starts straight.
 - **Words** (`TR_WORDS` lines, 0 for none): text a pack hands to one part at its start (KLINGKLANG's VOCODER), and
   with `TR_TEXT` each line as written too, for that part's screen (data `'T'` index text after its `'W'`).
+- **A setup:** a song's first pattern shorter than `TR_ROWS` with only FX in it (no note) sets the tracks up. It plays in
+  time once, when the song starts on the tracker's own clock; by MIDI clock, and each time the song goes round, it takes
+  no time: its FX come just before the first bar's.
 - **Tempo:** 40..240 BPM, or MIDI clock (any input) while one comes: 6 clocks a row, Start and Stop too.
 
 ## Its size, chosen when it is built

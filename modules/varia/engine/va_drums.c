@@ -360,8 +360,9 @@ static void voice(vd_kit_t *k, vd_voice_t *v, int n)
 void vd_render(vd_kit_t *k, float *L, float *R, int n)
 {
     int s, i;
-    if (!vd_active(k)) return;
+    const float TH = 0.30f, KA = 0.0056f, KR = 0.00025f;   /* (the bus's compressor, below) */
     if (n > 256) n = 256;
+    if (!vd_active(k)) { k->genv *= 1.0f - KR * (float)n; if (k->genv < 1e-9f) k->genv = 0.0f; return; }   /* (it lets go in the silence too) */
     for (i = 0; i < n; i++) k->bl[i] = k->br[i] = 0.0f;
     for (s = 0; s < VD_N; s++) if (k->v[s].on) voice(k, &k->v[s], n);
     /* the bus: CHARACTER drives it into a compressor (the glue: a peak follower, 4 ms up, 90 ms down, its ratio and
@@ -370,7 +371,7 @@ void vd_render(vd_kit_t *k, float *L, float *R, int n)
     float c = (float)k->cfg->character * (1.0f / 127.0f), pre = 1.0f + 4.0f * c;
     float lv = (float)k->cfg->level * (1.0f / 127.0f), post = lv * lv / (1.0f + 2.4f * c);
     float e = k->genv, s1 = 2.4f * c * (1.0f - c), mk = 1.0f + s1;           /* (s1: most at CHARACTER 64, ~4:1; less above, where the saturation crushes) */
-    const float TH = 0.30f, KA = 0.0056f, KR = 0.00025f;   /* (1 - exp(-1 / (44100 x 4 ms)), x 90 ms) */
+    /* (KA, KR: 1 - exp(-1 / (44100 x 4 ms)), x 90 ms) */
     for (i = 0; i < n; i++) {
         float l = k->bl[i] * pre, r = k->br[i] * pre, a = va_max(l > 0.0f ? l : -l, r > 0.0f ? r : -r);
         e += (a - e) * (a > e ? KA : KR);

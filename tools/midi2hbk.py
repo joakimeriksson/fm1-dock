@@ -16,7 +16,7 @@ roll, a ratchet: the same notes at an even spacing of MIDI clocks, 6 a row, from
 stand (a part's patch changed in the song), before the CCs. A one-row pattern first sets the tracks up:
 --pc a program change each (a module's own numbers: VARIA's 0..8 are its OWN 1..9, 9 the set's patch 1), --level
 CC 7 each, --set any other CCs (TRACK:CC=VALUE, tracks from 1: VARIA's mix, `2:10=40,2:91=60,5:91=30`); the pattern
-has as many rows as its FX need (two a row on VARIA). The tempo is the file's first. Where the song does not fit (more
+has as many rows as its FX need (two a row on VARIA; the tracker gives them no time by MIDI clock or going round). The tempo is the file's first. Where the song does not fit (more
 distinct bars than patterns), it stops."""
 import argparse
 import struct

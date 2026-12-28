@@ -9,7 +9,9 @@ sample, against build/fm1-dock-base.fwsc), mfxtypes (each type changes the sound
 mfxpage (GLO held: the MFX page, a type picked on a held note, no blank frame while knobs turn, SAVE keeps it; the
 SMK-37's fader edits it); delay (the echoes in time, long times at slow tempos), unilean (a unison as loud left as
 right), splitedit (an edit on a held unison note), mixkeep (a song's mix given back), mixch10 (channel 10's mix CCs),
-swingclk (swing by MIDI clock after an odd pattern). Ids: buttons SEL 3, ENV 4, LFO 5, EDIT 6, GLO 7, SAVE 9,
+swingclk (a song by MIDI clock: its setup, swing, an odd pattern), songtime (its own clock: swing's tempo, going
+round), mixhand (the user's mix changed and saved while a song plays), mixclock (the delay by MIDI clock), mixtail (the
+reverb over a patch change), image (WIDTH on legato notes, with the EQ, very high), kitrest (the kit after a pause). Ids: buttons SEL 3, ENV 4, LFO 5, EDIT 6, GLO 7, SAVE 9,
 PLAY 12; encoders e0 SELECT, e1 ALGORITHM, e2..e5 KNOB1..4, e6 PRESETS; key k is 14 + k."""
 import os
 import re
@@ -1027,8 +1029,11 @@ def side_by_side(wd, jobs):
     def one(j):
         d = Path(wd) / j[0]
         d.mkdir(parents=True, exist_ok=True)
-        (d / "flash.bin").write_bytes(j[3])
-        run(j[1], j[2], d, d / "flash.bin")
+        fl = d / "flash.bin"
+        fl.unlink(missing_ok=True)              # (no image: a flash as the firmware makes it)
+        if j[3]:
+            fl.write_bytes(j[3])
+        run(j[1], j[2], d, fl)
         return j[0], d
     with ThreadPoolExecutor(3) as ex:
         return dict(ex.map(one, jobs))
@@ -1121,41 +1126,213 @@ def s_mix_ch10(wd):
                  f"{m[8]}, duck {m[12]}, WIDTH {m[24]} (90), level {st[18]} (127); channel 2's send {m[9]} (17)")
 
 
-def s_swing_clk(wd):
-    """swing by MIDI clock: a hit on every row after the song's one-row setup pattern (an odd length), swing 67: the even
-    rows on the clock's 16ths, the odd ones 2 clocks late (they all came 2 clocks early from the setup on)"""
+def tracker_mid(wd, name, rows, bpm, notes, swing=50, edit=None):
+    """a song of our own: notes [(row, channel 1..16, note, velocity, rows long)], as a .hbk (midi2hbk.py, a one-row setup
+    first); edit: a function on the song's bytes as tracker.h lays them out"""
     import struct
-
-    def var(n):
-        return bytes([0x80 | n >> 7, n & 127]) if n > 127 else bytes([n])
-    trk = b"\x00\xff\x51\x03" + (500000).to_bytes(3, "big")
-    for r in range(64):
-        trk += (b"\x00" if r == 0 else var(60)) + bytes([0x99, 37, 110]) + var(60) + bytes([0x89, 37, 0])
-    trk += b"\x00\xff\x2f\x00"
-    mid, hbk = Path(wd) / "swing.mid", Path(wd) / "swing.hbk"
+    ev = []
+    for r, ch, n, v, d in notes:
+        ev += [(r * 120, 1, bytes([0x90 | ch - 1, n, v])), (r * 120 + int(d * 120) - 10, 0, bytes([0x80 | ch - 1, n, 0]))]
+    trk, t = b"\x00\xff\x51\x03" + round(60e6 / bpm).to_bytes(3, "big"), 0
+    for at, _, m in sorted(ev) + [(rows * 120, 2, b"\xff\x2f\x00")]:
+        d, t = at - t, at
+        trk += (bytes([0x80 | d >> 7, d & 127]) if d > 127 else bytes([d])) + m
+    mid, hbk = Path(wd) / f"{name}.mid", Path(wd) / f"{name}.hbk"
     mid.write_bytes(b"MThd" + struct.pack(">IHHH", 6, 0, 1, 480) + b"MTrk" + struct.pack(">I", len(trk)) + trk)
     r = subprocess.run([sys.executable, str(ROOT / "tools/midi2hbk.py"), str(mid), "-o", str(hbk), "--module", "VARIA", "--layout",
-                        "varia", "--pc", "9,9,9,9,1", "--swing", "67", "--no-repeat"], capture_output=True, text=True)
+                        "varia", "--pc", "9,9,9,9,1", "--swing", str(swing), "--no-repeat"], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(r.stdout + r.stderr)
-    f = tracker_flash(wd)
-    put, t = bank_put(hbk, 3000)
+    if edit:
+        sys.path.insert(0, str(ROOT / "tools"))
+        import hbdeploy as hd
+        es = hd.hbk_unpack(hbk.read_bytes())
+        z = b"".join(bytes(e["data"]) for e in es)
+        song, i = bytearray(), 8
+        while i < len(z):
+            song += z[i:i + 1] if z[i] else bytes(z[i + 1])
+            i += 1 if z[i] else 2
+        edit(song)
+        out, i = bytearray(z[:8]), 0
+        while i < len(song):
+            j = i
+            while j < len(song) and not song[j] and j - i < 255:
+                j += 1
+            out += bytes([0, j - i]) if j > i else song[i:i + 1]
+            i = max(j, i + 1)
+        assert len(out) <= 8176
+        return [{**es[0], "data": bytes(out)}]
+    return hbk
+
+
+def bank_keys(src, t0):
+    """bank_put, of a .hbk or of tracker_mid's edited banks"""
+    if not isinstance(src, list):
+        return bank_put(src, t0)
+    import hbdeploy as hd
+    keys, t = [], t0
+    for e in src:
+        for q, p in enumerate(hd.bank_write_frames(e["name"], e["idx"], e["data"])):
+            f = hd.frame(hd.BANK_WRITE, q, p)
+            keys.append(f"{int(t)}:m{f.hex()}")
+            t += len(f) * hd.BYTE_MS + (2500 if p[:1] == b"E" else 60 if p[:1] == b"B" else 5)
+    return keys, t
+
+
+def song_view(put, t):
+    """the script on to the TRACKER page and its song view; the time from which PLAY may come"""
     t0 = int(t) + 3000
-    keys = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)]
-    keys += [f"{t0 + 2500}:7", f"{t0 + 2800}:12", f"{t0 + 3300}:12"]       # (the song view, played once: Start plays it)
-    c0 = t0 + 5000
-    keys += [f"{c0 - 1000}:m992564"]            # (a hit by hand: where a time in the script is in the sound)
-    keys += [f"{c0 - 10}:mfa"] + [f"{c0 + 25 * k}:mf8" for k in range(-20, 200)]   # (a clock already running, as a DAW's)
-    x, _ = run(keys, c0 + 5200, wd, f)
-    at = c0 / 1000 - 1.0
-    ref = onsets(x, at - 0.45, at + 0.25)
-    on = (onsets(x, at + 0.8, at + 6.0) - (ref[0] if len(ref) else 0) - 1.0) / 0.025       # in clocks from the first F8
-    on = on[(on > 4) & (on < 180)]
-    ph = np.round(on) % 12
-    n = {int(p): int((ph == p).sum()) for p in np.unique(ph)}
-    return check("swingclk", len(ref) == 1 and len(on) >= 20 and set(n) == {6, 2},
-                 f"{len(on)} hits; their clocks in a row pair (from the song's start; 6 and 2: the setup row, then even "
-                 f"rows on the beat's 16ths, odd ones 2 late): {n}")
+    return put + [f"{t0 + 250 * i}:2" for i in range(8)] + [f"{t0 + 2500}:7"], t0 + 2800
+
+
+def s_swing_clk(wd):
+    """by MIDI clock: a hit on every row, swing 67. The song's setup (a first pattern with only FX) takes no time: the
+    first hit is on the clock's Start, even rows on its 16ths, odd ones 2 clocks late. A first pattern of one row with a
+    note is no setup: it is played, and after it (an odd length) the rows are still in their place"""
+    f = tracker_flash(wd)
+    hits = [(r, 10, 37, 110, .5) for r in range(64)]
+
+    def note_in(song):                          # the first cell of the drums' track: a kick
+        song[200 + 4 * 8] = 36
+    jobs, ref_t = [], {}
+    for tag, ed in (("setup", None), ("odd", note_in)):
+        put, t = bank_keys(tracker_mid(wd, tag, 64, 120, hits, 67, ed), 3000)
+        keys, t = song_view(put, t)
+        c0 = t + 3000
+        keys += [f"{t}:12", f"{t + 500}:12", f"{c0 - 1000}:m992564"]   # (the song played once: Start plays it; a hit by hand:
+        keys += [f"{c0 - 10}:mfa"] + [f"{c0 + 25 * k}:mf8" for k in range(-20, 200)]   # where a time is in the sound)
+        jobs.append((tag, keys, c0 + 5200, f.read_bytes()))
+        ref_t[tag] = c0 / 1000 - 1.0
+    ok, dirs = True, side_by_side(wd, jobs)
+    for tag, want in (("setup", {0, 8}), ("odd", {6, 2})):
+        x, at = stereo(dirs[tag]).mean(axis=1), ref_t[tag]
+        ref = onsets(x, at - 0.45, at + 0.25)
+        on = (onsets(x, at + 0.8, at + 6.0) - (ref[0] if len(ref) else 0) - 1.0) / 0.025   # in clocks from the first F8
+        on = on[(on > (-1 if tag == "setup" else 4)) & (on < 180)]
+        n = {int(p): int((np.round(on) % 12 == p).sum()) for p in np.unique(np.round(on) % 12)}
+        ok &= check("swingclk", len(ref) == 1 and len(on) >= 20 and set(n) == want and (tag == "odd" or abs(on.min()) < .5),
+                    f"{'a setup first' if tag == 'setup' else 'a one-row pattern with a note first'}: {len(on)} hits, the first "
+                    f"{on.min():.1f} clocks after Start; their clocks in a row pair: {n} ({sorted(want)})")
+    return ok
+
+
+def s_song_time(wd):
+    """the tracker's own clock: a song at 72 BPM with swing 67 keeps 72 BPM (it was 0.3 % slow: 40 ms in 13 s); one going
+    round has no gap: 32 rows at 120 BPM, the setup before them only the first time"""
+    f, jobs, at = tracker_flash(wd), [], {}
+    for tag, bpm, rows, sw in (("swing", 72, 64, 67), ("round", 120, 32, 50)):
+        put, t = bank_put(tracker_mid(wd, tag, rows, bpm, [(r, 10, 37, 110, .5) for r in range(0, rows, 2)], sw), 3000)
+        keys, t = song_view(put, t)
+        jobs.append((tag, keys + [f"{t}:12"], t + (13600 if tag == "swing" else 9500), f.read_bytes()))
+        at[tag] = t / 1000
+    d = side_by_side(wd, jobs)
+    r = {}
+    for tag, step in (("swing", 60 / 72 / 2), ("round", .25)):
+        o = np.sort(onsets(stereo(d[tag]).mean(axis=1), at[tag] - .3, at[tag] + 13.5))
+        r[tag] = (len(o), (o[-1] - o[0] - round((o[-1] - o[0]) / step) * step) * 1000, np.abs(np.diff(o) - step).max() * 1000)
+    a, b = r["swing"], r["round"]
+    return check("songtime", a[0] >= 30 and abs(a[1]) < 8 and b[0] >= 34 and b[2] < 8,
+                 f"swing 67 at 72 BPM: {a[0]} beats, the last {a[1]:+.0f} ms off; a song of 2 bars going round: {b[0]} hits, "
+                 f"none more than {b[2]:.0f} ms off its place")
+
+
+def s_mix_hand(wd):
+    """what the user changes in the mix while a song plays is theirs: Wide Open playing, FX held (the PANS page), KNOB1
+    turned (part 1's pan), a CC 91 on channel 2: the song stopped, both are there, the rest as before the song. And what
+    is saved while it plays is the user's setup, not the song's (its mix, parts, levels, kit)"""
+    f = tracker_flash(wd)
+    put, t = bank_put(ROOT / "modules/varia/songs/wide-open.hbk", 3000)
+    keys, t = song_view(put, t)
+    keys = [k + "" for k in press(keys)]        # (let go here: FX is held below, and press() then leaves FX alone)
+    keys += [f"{t}:12", f"{t + 50}:12^", f"{t + 3500}:mb15b11", f"{t + 3600}:8", f"{t + 3650}:8^",
+             f"{t + 4000}:2", f"{t + 4800}:2^", f"{t + 5100}:e2:-9"]
+    img = f.read_bytes()
+    d = side_by_side(wd, [("play", keys, t + 7000, img),
+                          ("stop", keys + [f"{t + 7000}:mfc"], t + 9000, img)])
+    live, rec, m = ram(d["play"], "mix", 28), ram(d["play"], "srec", 200), ram(d["stop"], "mix", 28)
+    pan = m[0] - 256 if m[0] > 127 else m[0]
+    want = bytearray(MIX0)
+    want[0], want[9] = m[0], 0x11
+    psel = [int.from_bytes(rec[12 + 2 * i:14 + 2 * i], "little", signed=True) for i in range(3)]
+    ok = check("mixhand", m == bytes(want) and pan < 0, f"stopped: part 1's pan {pan} (turned left), channel 2's send {m[9]} (17), the "
+               f"rest {'as before' if m == bytes(want) else list(m)}")
+    want[0] = rec[172]
+    return ok & check("mixhand", live != rec[172:] and rec[172:] == bytes(want) and list(rec[18:22]) == [127] * 4 and psel == [0, 0, 0]
+                      and rec[24 + 145] == 16, f"saved while it plays: the mix {'the user\'s' if rec[172:] == bytes(want) else list(rec[172:])}"
+                      f", parts 2-4 {psel}, levels {list(rec[18:22])}, kit CHARACTER {rec[24 + 145]} (16)")
+
+
+def s_mix_clock(wd):
+    """the delay follows a MIDI clock: GLO's TEMPO 120, a clock at 100 BPM: echoes of 1/8 are 300 ms apart (250 before)"""
+    f = saw_flash(wd, "mixclock", {})
+    keys = ["2500:e0:-1"] + [f"{3000 + 25 * k}:mf8" for k in range(360)]
+    keys += ["4201:mb05e7f", "4211:mb05548", "4221:mb0566e", "9001:m904864", "9031:m804800"]
+    run(keys, 11900, wd, f)
+    x = np.abs(stereo(wd))
+    on = int(8.4 * SR) + int(np.argmax(x[int(8.4 * SR):, 0] > 0.02))
+    e = [int(np.argmax(np.convolve(x[on + int((n * .3 - .08) * SR):on + int((n * .3 + .12) * SR), 0 if n & 1 else 1],
+                                   np.ones(1300) / 1300, "valid"))) / SR * 1000 for n in range(1, 7)]
+    d = np.diff(e)
+    lv = [float(x[on + int((n * .3 - .02) * SR):on + int((n * .3 + .05) * SR), 0 if n & 1 else 1].max()) for n in range(1, 7)]
+    return check("mixclock", min(lv) > .01 and np.abs(d).max() < 3 and abs(e[0] - 80) < 8,
+                 f"6 echoes at 300 ms, their steps off by {[round(float(v), 1) for v in d]} ms")
+
+
+def s_mix_tail(wd):
+    """the reverb rings on while another patch loads: a note into the reverb, let go, SELECT: no hole in the tail"""
+    f = saw_flash(wd, "mixtail", {})
+    run(["2500:e0:-1", "3500:mb05b7f", "3510:mb0577f", "5000:m903c64", "5600:m803c00", "6200:e0:1"], 7600, wd, f)
+    x = stereo(wd).mean(axis=1)
+    lv = np.array([rms_db(x, t, t + .005) for t in np.arange(5.9, 6.6, .001)])
+    dip = max(np.median(lv[max(0, i - 30):i + 31]) - lv[i] for i in range(len(lv)))
+    return check("mixtail", lv[0] > -60 and dip < DIP, f"the tail from {lv[0]:.0f} dB while the patch changes: no 5 ms of it more "
+                 f"than {dip:.1f} dB under what is around ({DIP})")
+
+
+DIP = 6
+
+
+def s_image(wd):
+    """the image where it belongs: a mono legato SuperSAW from C5 down to C1 is as mono as C1 struck alone, and C1 to C5
+    as wide as C5; a SuperSAW with its EQ on spreads as one without; one above 11 kHz has no more dirt under it than below"""
+    ss = {"OSC_KIND": 1, "SSAW_DETUNE": 60}
+    leg = saw_flash(wd, "leg", {"MONO": 1, "LEGATO": 1}, partial=ss).read_bytes()
+    eq = saw_flash(wd, "eq", {}, partial={**ss, "EQ_SW": 1, "EQ_LO_GAIN": 60, "EQ_LO_FREQ": 400}).read_bytes()
+    hi = saw_flash(wd, "hi", {}, partial={**ss, "PIT_CRS": 24}).read_bytes()
+    p = ["2500:e0:-1", "3300:mb05d7f"]
+    d = side_by_side(wd, [("down", p + ["3500:m904864", "4500:m901864"], 6500, leg), ("low", p + ["4500:m901864"], 6500, leg),
+                          ("up", p + ["3500:m901864", "4500:m904864"], 6500, leg), ("high", p + ["4500:m904864"], 6500, leg),
+                          ("eq", p + ["4500:m904864"], 6500, eq), ("alias", p + ["4500:m906764"], 6500, hi)])
+
+    def side(k):
+        x = stereo(d[k])[int(4.6 * SR):int(6.4 * SR)]
+        return 10 * np.log10(np.mean((x[:, 0] - x[:, 1]) ** 2) / np.mean((x[:, 0] + x[:, 1]) ** 2) + 1e-12)
+    v = {k: side(k) for k in ("down", "low", "up", "high", "eq")}
+    ok = check("image", v["down"] < -50 and v["low"] < -50 and abs(v["up"] - v["high"]) < 2 and v["high"] > -20,
+               f"side against middle, dB: C1 alone {v['low']:.0f}, legato from C5 {v['down']:.0f}; C5 alone {v['high']:.0f}, legato "
+               f"from C1 {v['up']:.0f}")
+    ok &= check("image", v["eq"] > -20, f"a SuperSAW with its EQ on: its side {v['eq']:.0f} dB")
+    x = stereo(d["alias"]).mean(axis=1)[int(4.6 * SR):int(6.4 * SR)]
+    S = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    fr = np.fft.rfftfreq(len(x), 1 / SR)
+    a = 10 * np.log10(S[fr < 10000].sum() / S[fr > 11000].sum())
+    return ok & check("image", a < IMG_ALIAS, f"a SuperSAW on 12.5 kHz: what is under 10 kHz {a:.0f} dB of it ({IMG_ALIAS})")
+
+
+IMG_ALIAS = -20
+
+
+def s_kit_rest(wd):
+    """the kit's compressor lets go in silence: a kick 2 s after a rim shot hits as hard as one on a rested kit"""
+    p = PICK + ["3500:mb91d40"]                 # (CHARACTER 64)
+    d = side_by_side(wd, [("rim", p + ["4000:m99257f", "6000:m99247f"], 7000, b""), ("rest", p + ["6000:m99247f"], 7000, b"")])
+    pk = {}
+    for k in d:
+        x = stereo(d[k]).mean(axis=1)[int(5.4 * SR):]
+        on = int(np.argmax(np.abs(x) > .01))
+        pk[k] = float(np.sqrt(np.mean(x[on:on + 220] ** 2)))
+    r = 20 * np.log10(pk["rim"] / pk["rest"])
+    return check("kitrest", pk["rest"] > .02 and abs(r) < .15, f"the kick's first 5 ms after a rim and 2 s: {r:+.2f} dB of a rested kit's")
 
 
 SCEN = {"tracker": s_tracker, "monomulti": s_mono_multi, "songstop": s_song_stop, "drums": s_drums, "drumsui": s_drums_ui, "cutoff": s_cutoff, "mute": s_mute, "form": s_form, "tempo": s_tempo, "mono": s_mono, "save": s_save,
@@ -1165,7 +1342,8 @@ SCEN = {"tracker": s_tracker, "monomulti": s_mono_multi, "songstop": s_song_stop
         "arpsave": s_arp_save, "arpquant": s_arp_quant, "packs": s_packs, "multi": s_multi,
         "keys": s_keys, "mfxold": s_mfx_old, "width": s_width, "mfxtypes": s_mfx_types, "mfxpage": s_mfx_page,
         "delay": s_delay, "unilean": s_uni_lean, "splitedit": s_split_edit, "mixkeep": s_mix_keep, "mixch10": s_mix_ch10,
-        "swingclk": s_swing_clk}
+        "swingclk": s_swing_clk, "songtime": s_song_time, "mixhand": s_mix_hand, "mixclock": s_mix_clock,
+        "mixtail": s_mix_tail, "image": s_image, "kitrest": s_kit_rest}
 
 
 def main():

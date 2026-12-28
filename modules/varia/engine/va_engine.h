@@ -90,7 +90,8 @@ typedef struct va_partial {
     float hp_s, hp_g, hp_leak, hp_gain;
     int has_hpf;
     float side, pan_off;                /* the stereo image: a SuperSAW's side level (0: mono), the pan's offset (WIDTH) */
-    float ss[4], hp_ss;                 /* the side's filter states */
+    float ss[4], hp_ss, sz[4];          /* the side's filter states, its EQ's */
+    float pan_to, wide_to;              /* where pan_off and osc.width are going (a legato note: over some ms) */
     float vcf_gc, cutoff, reso, cutoff_vsens, cutoff_kf, kf_base_hz, fenv_depth, penv_depth, pwm_depth, base_pw;
     float ssaw_detune, fat, wav_gain, att, coarse, fine, level_raw, level, pan, base_pan, static_pan, level_vsens;
     float pit_rnd, pan_rnd, rnd_cents, drift_cents, vel;
@@ -177,6 +178,7 @@ int va_voice_partials_needed(const va_patch_t *p);
 void va_voice_init(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool);
 /* the same; same: pool still holds the voice va_voice_init made of p as it is now, whose settings are kept */
 void va_voice_again(va_voice_t *v, const va_patch_t *p, const va_ctl_t *ctl, va_partial_t *pool, int same);
+void va_voice_image(va_voice_t *v);         /* after a change of its note (legato): its place and width follow */
 void va_voice_recut(va_voice_t *v);         /* after a change of the patch's cutoffs alone */
 void va_voice_set_rng(va_voice_t *v, uint32_t *rng);   /* a lane's own stream (two cores must not share one) */
 void va_voice_note_on(va_voice_t *v, int note, int velocity, uint32_t clock_samples);

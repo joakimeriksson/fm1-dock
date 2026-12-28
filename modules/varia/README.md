@@ -279,7 +279,9 @@ below 107 BPM) plays half as long, still on the beat, and the page shows what pl
 
 The way out bends peaks above -2.5 dBFS towards full scale instead of cutting them off.
 
-The mix is kept with VARIA's settings; a song may set it (CCs, above) and gives it back when it stops.
+The mix is kept with VARIA's settings; a song may set it (CCs, above) and gives it back when it stops. What you change on
+these pages (or by CC from outside) while a song plays is yours: it stays when the song stops. The delay, the kick's
+duck and the synced LFOs take their tempo from a MIDI clock while one comes, else from the song playing, else GLO's TEMPO.
 
 ## The TRACKER: songs
 
@@ -312,6 +314,9 @@ the kit as MULTI and DRUMS have them, which the song may set:
 - **SWG** (left of RPT on KNOB3): swing, every track's, from that row on: the odd rows late, the value the % of a row
   pair the even row lasts (50 straight, 58 light, 67 a triplet shuffle, 75 at most). On MIDI clock it moves in whole
   clocks (58 or 67). `tools/midi2hbk.py --swing N` starts the song with it.
+- **A song's setup** (its first pattern when that is shorter than 16 rows and holds only FX: patches, levels, the mix)
+  is played before bar 1 when PLAY starts the song. By MIDI clock it takes no time (bar 1 is on the Start; a part whose
+  patch is still loading comes in a moment late), nor when the song goes round.
 
 A part's notes wait for its patch while a program change loads it (the first note after the change has its new
 sound, on time). While a song plays, the page follows it: the pattern playing and its row (not while REC).
@@ -424,7 +429,7 @@ default), banks 10..11 the tracker's song. A set of 64 patches takes about three
 every module on the unit together (fm1-dock's bank area): the public set (one bank) and a song (one or two) leave six
 or seven for the rest.
 
-**Memory.** The `.dock` is 203 KB of the 272 KiB a deploy can carry (no wave tables: the waveforms are drawn).
+**Memory.** The `.dock` is 204 KB of the 272 KiB a deploy can carry (no wave tables: the waveforms are drawn).
 RAM: 258 KiB of the module's 272.
 
 ## Building

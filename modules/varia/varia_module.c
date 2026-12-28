@@ -192,12 +192,30 @@ static mix_t mix = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, 7, 4
                           {WIDTH0, WIDTH0, WIDTH0, WIDTH0}};
 _Static_assert(sizeof(mix_t) == 28u, "the mix's size");
 static volatile uint32_t mix_gen;               /* bumped by a change of the mix (render: the SPACE set again) */
+/* the user's mix while a song plays: kept before the song's first row can change it, given back when the song has
+ * stopped. Both in the audio interrupt, where the rows are: the main loop would come after the first row's CCs. What the
+ * user changes meanwhile (the MIX pages, a CC from outside) goes into both */
+static mix_t mix_was;
+static volatile uint32_t mix_kept;
+/* (a knob's change, on both sides of the mix's own: the song may start or stop between) */
+#define MIXSET(F, X) do { mix_was.F = (X); mix.F = (X); mix_was.F = (X); } while (0)
+static struct { int32_t sel; int16_t psel[3]; uint8_t plevel[4], keys; vd_cfg_t kit; } mine;   /* (pc_sync: the user's */
+static uint32_t was_run;                        /* setup before the song; kept while this is set) */
 static struct { uint8_t s[sizeof settings]; vd_cfg_t d; mix_t m; } srec;
 static void settings_save(void)
 {
-    __builtin_memcpy(srec.s, &settings, sizeof settings);
-    __builtin_memcpy(&srec.d, &dcfg, sizeof dcfg);
-    __builtin_memcpy(&srec.m, &mix, sizeof mix);
+    __typeof__(settings) s = settings;
+    const vd_cfg_t *d = &dcfg;
+    if (was_run) {                              /* (a song plays: its parts, levels, kit and mix are not the user's: */
+        s.sel = mine.sel; s.keys = mine.keys;   /* VARIA left now, or started again, finds the user's) */
+        __builtin_memcpy(s.psel, mine.psel, sizeof s.psel);
+        __builtin_memcpy(s.plevel, mine.plevel, sizeof s.plevel);
+        d = &mine.kit;
+    }
+    __builtin_memcpy(srec.s, &s, sizeof s);
+    __builtin_memcpy(&srec.d, d, sizeof *d);
+    srec.m = mix;
+    if (mix_kept) srec.m = mix_was;
     H->save(&srec, sizeof srec);
 }
 static int drums_load(void)                     /* 0: the record with the kit (VARIA's part in settings) */
@@ -643,6 +661,11 @@ static void start_voice(uint32_t v, uint32_t note, uint32_t vel)
  * the new note starting at the next (5.8 ms later) */
 static void steal(uint32_t v, uint32_t note, uint32_t vel)
 {
+    if (vnew[v] && !vfade[v]) {                 /* started in this very block, not heard yet: the new note in its place */
+        vstart[v] = voff[v] = 0;
+        start_voice(v, note, vel);
+        return;
+    }
 #ifdef VARIA_CUT                                /* (a test build: cut as before, to measure the difference) */
     start_voice(v, note, vel);
     return;
@@ -668,6 +691,8 @@ static uint32_t note_start(uint32_t note, uint32_t vel)   /* a voice for this no
         if (slot[v] && vnote[v] == note && vheld[v] && vpart[v] == cpart) { pick = v; break; }
         if (!slot[v] && on < lim && (pick == VMAX || (!slot[pick] && vmade[pick] != made_key(cpart) && vmade[v] == made_key(cpart)))) pick = v;
     }                                           /* (a free one: the first that played this part's patch, else the first) */
+    for (v = 0; pick == VMAX && v < VMAX; v++)  /* a tail on its way out already, no note waiting for it: its place */
+        if (slot[v] && vfade[v] && !vpend[v]) { steal(v, note, vel); return v; }
     if (pick == VMAX) {                         /* this part's own oldest tail, when it has two: made for this patch */
         uint32_t tails = 0;
         for (v = 0; v < VMAX; v++)
@@ -692,6 +717,7 @@ static void mono_to(uint32_t note, uint32_t vel)  /* a mono part's voice (cpart'
             voice[v].glide += (float)((int32_t)vnote[v] - (int32_t)note);
             if (glide_kp[k] <= 0.0f) voice[v].glide = 0.0f;
             voice[v].note = (int)note;
+            va_voice_image(&voice[v]);          /* (its place and width: the new note's, over some ms) */
             vnote[v] = (uint8_t)note;
             last_note[k] = (int32_t)note;
             return;
@@ -733,7 +759,33 @@ static void note_off(uint32_t note)
         }
 }
 static uint32_t starts;                         /* voices started in this block */
-static uint32_t play_bpm(void) { return TRACK(tr_run && tr_song.bpm >= 40u ? tr_song.bpm :) (uint32_t)settings.tempo; }
+/* a MIDI clock's tempo, for what is in time (the delay, the duck, the synced LFOs): the clocks come a block apart
+ * (5.8 ms), so over a window that grows to 8..16 beats, moved only when it is off by more than that can explain, by
+ * half a BPM; a new tempo (the last beat 5 % off) starts it again. 0: none yet, or none for 0.3 s (clk_quiet: blocks) */
+static float clk_bpm;
+static volatile uint32_t clk_quiet = 255u;
+static void clk_tempo(void)                     /* (at every F8) */
+{
+    static uint32_t n, t0, tb, tm;              /* clocks since t0 (24 MHz); the last beat's place; clock 192's */
+    uint32_t t = H->ticks();
+    if (clk_quiet > 50u) { n = 0; clk_bpm = 0.0f; t0 = tb = t; }
+    clk_quiet = 0;
+    if (!n++) return;                           /* (the first: where it starts) */
+    if ((n - 1u) % 24u) return;
+    float k = (float)(n - 1u) * (60.0f * 24000000.0f / 24.0f), e = k / (float)(t - t0), b = 60.0f * 24000000.0f / (float)(t - tb);
+    float d = b / e;
+    if (d > 1.05f || d < 0.95f) { t0 = tb; n = 25u; e = b; clk_bpm = 0.0f; }
+    tb = t;
+    float off = e - clk_bpm, may = 0.26f + e * e * 0.0058f * 24.0f / (60.0f * (float)(n - 1u));
+    if (clk_bpm == 0.0f || off > may || off < -may) clk_bpm = (float)(int32_t)(va_clamp(e, 20.0f, 400.0f) * 2.0f + 0.5f) * 0.5f;
+    if (n - 1u == 192u) tm = t;
+    if (n - 1u == 384u) { t0 = tm; tm = t; n = 193u; }
+}
+static float play_bpm(void)
+{
+    if (clk_quiet <= 50u && clk_bpm > 0.0f) return clk_bpm;
+    return (float)(TRACK(tr_run && tr_song.bpm >= 40u ? tr_song.bpm :) (uint32_t)settings.tempo);
+}
 #if VARIA_TRACKER
 /* (render) CC 74: part k's cutoffs (every partial taking part) at their patch's + (v - 64) x 8, as K5 moves them; the
  * sounding voices take it at once. CC 7: its level, as MULTI's LEVELS (kept with the settings) */
@@ -751,10 +803,6 @@ static void cut_apply(uint32_t k, uint32_t v)
  * the delay's time (0..127 over its notes), 86 its feedback, 87 the reverb's size; CC 91 on the drums the kit's reverb
  * send (k = NPARTS). Kept with the settings as a level is (the main loop: mix_req) */
 static volatile uint32_t mix_req;
-/* the user's mix while a song plays: kept before the song's first row can change it, given back when the song has
- * stopped. Both in the audio interrupt, where the rows are: the main loop would come after the first row's CCs */
-static mix_t mix_was;
-static uint32_t mix_kept;
 static void mix_keep(void) { if (!mix_kept) { mix_was = mix; mix_kept = 1; } }
 static void mix_back(void) { if (mix_kept) { mix = mix_was; mix_kept = 0; mix_gen++; } }
 /* the drums' CCs, a song's own kit: CC 14 the instrument (0..15, the pads' order) the next ones set, CC 20..28 its
@@ -762,27 +810,34 @@ static void mix_back(void) { if (mix_kept) { mix = mix_was; mix_kept = 0; mix_ge
  * of the same row (the kit it loads first), into the kit the song's stop gives back */
 #define DCC_P 20u
 static uint8_t d_csel;
-static volatile uint8_t dov[VD_N][VD_NP + 2u], dov_req;   /* (value + 1; 0 none) */
+static volatile uint8_t dov[VD_N][VD_NP + 2u], dov_new[VD_N][VD_NP + 2u], dov_req;   /* (the value; 1: to do. The main
+                                                 * loop clears that first, then reads: one that comes between is done) */
+static uint32_t cc_song;                        /* this CC is the song's (tk_fx), not the user's */
+static int mix_put(mix_t *m, uint32_t k, uint32_t a, uint32_t b)
+{
+    if (k >= NPARTS) { m->rdrum = (uint8_t)b; return 1; }
+    switch (a) {
+    case 10: m->pan[k] = (int8_t)((int32_t)b - 64); return 1;
+    case 91: m->rsend[k] = (uint8_t)b; return 1;
+    case 93: m->width[k] = (uint8_t)b; return 1;
+    case 94: m->dsend[k] = (uint8_t)b; return 1;
+    case 95: m->duck[k] = (uint8_t)b; return 1;
+    case 85: m->dtime = (uint8_t)(b * VS_NDIV / 128u); return 1;
+    case 86: m->dfb = (uint8_t)b; return 1;
+    case 87: m->rsize = (uint8_t)b; return 1;
+    default: return 0;
+    }
+}
 static void mix_cc(uint32_t k, uint32_t a, uint32_t b)
 {
     if (b > 127u) b = 127u;
     if (k >= NPARTS) {
         if (a == 14u) { d_csel = (uint8_t)(b & 15u); return; }
-        if (a >= DCC_P && a < DCC_P + VD_NP + 2u) { dov[d_csel][a - DCC_P] = (uint8_t)(b + 1u); dov_req = 1; return; }
+        if (a >= DCC_P && a < DCC_P + VD_NP + 2u) { dov[d_csel][a - DCC_P] = (uint8_t)b; dov_new[d_csel][a - DCC_P] = 1; dov_req = 1; return; }
         if (a != 91u) return;
-        mix.rdrum = (uint8_t)b;
     }
-    else switch (a) {
-    case 10: mix.pan[k] = (int8_t)((int32_t)b - 64); break;
-    case 91: mix.rsend[k] = (uint8_t)b; break;
-    case 93: mix.width[k] = (uint8_t)b; break;
-    case 94: mix.dsend[k] = (uint8_t)b; break;
-    case 95: mix.duck[k] = (uint8_t)b; break;
-    case 85: mix.dtime = (uint8_t)(b * VS_NDIV / 128u); break;
-    case 86: mix.dfb = (uint8_t)b; break;
-    case 87: mix.rsize = (uint8_t)b; break;
-    default: return;
-    }
+    if (!mix_put(&mix, k, a, b)) return;
+    if (mix_kept && !cc_song) mix_put(&mix_was, k, a, b);   /* (the user's hand while a song plays: it stays) */
     mix_gen++;
     mix_req = 1;
 }
@@ -860,8 +915,10 @@ static void tk_fx(uint32_t tr, uint32_t c, uint32_t v)
         pc_req[tr < NPARTS ? tr : NPARTS] = (uint16_t)(v + 1u);
         return;
     }
+    cc_song = 1;
     if (tr < NPARTS) cc_part(tr, c, v);
     else mix_cc(NPARTS, c, v);                  /* (the drums: CC 91 the kit's reverb send) */
+    cc_song = 0;
 }
 #endif
 
@@ -998,6 +1055,7 @@ static void arp_block(uint32_t n)
 static void midi_rt(uint32_t st)                /* (HB_F_MIDI_RT: in the audio interrupt, before render()) */
 {
     if (st == 0xF8u) {
+        clk_tempo();
         uint32_t t = H->ticks();                /* (the interval in samples, from the 24 MHz counter) */
         if (ext_run && song - ext_seen < 22050u) tick_iv += ((float)(t - ext_t) * (44100.0f / 24000000.0f) - tick_iv) * 0.25f;
         ext_t = t;
@@ -1185,20 +1243,38 @@ static inline int32_t to_out(float x)
     if (a > 0.75f) { a = 0.75f + 0.25f * va_tanh((a - 0.75f) * 4.0f); x = x < 0.0f ? -a : a; }
     return (int32_t)(x * 32767.0f);
 }
+#if VARIA_DRUMS
+static void wet_out(uint32_t n)                 /* SPACE's wet sound (the last block's sends), a block late */
+{
+    uint32_t m = w_in - w_out;
+    if (m > n) m = n;
+    for (uint32_t i = 0; i < m; i++) { L0[i] += WRL[(w_out + i) % WRING]; R0[i] += WRR[(w_out + i) % WRING]; }
+    w_out += m;
+}
+#endif
 static void render(int32_t *out, uint32_t n)
 {
     static uint32_t worst0, worst1, blocks;
     uint32_t t0 = H->ticks(), i, lanes = 1;
     if (n > 256u) n = 256u;
+    if (clk_quiet < 255u) clk_quiet++;
     DRUMS(drums_hits();)
     if (state != S_PLAY) {
         if (state == S_STOPPING) { stop_all(); ev_r = ev_w; stopped = 1; an = asn = 0; aphys = 0; agate = -1; }
 #if VARIA_DRUMS                                 /* DRUMS: the kit plays on while a patch loads */
         duck_n = 0;
-        if (vd_active(&dkit)) {
+        uint32_t kit = (uint32_t)vd_active(&dkit), wet = ds_n || va_space_awake(&space) || w_out != w_in;
+        if (kit || wet) {                       /* (and the delay and the reverb ring on, the kit's send into them) */
             for (i = 0; i < n; i++) L0[i] = R0[i] = 0.0f;
-            drums_run(L0, R0, n);
-            if (kit_bus) for (i = 0; i < n; i++) { L0[i] += DKL[i]; R0[i] += DKR[i]; }   /* (its reverb: not now) */
+            if (ds_n || va_space_awake(&space)) space_run(n);
+            ds_n = 0;
+            if (kit) drums_run(L0, R0, n);
+            if (kit && kit_bus) {
+                float rs = (float)mix.rdrum * (1.0f / 127.0f);
+                for (i = 0; i < n; i++) { L0[i] += DKL[i]; R0[i] += DKR[i]; DSB[i] = 0.0f; RSB[i] = (DKL[i] + DKR[i]) * 0.5f * rs; }
+                ds_n = n;
+            }
+            wet_out(n);
             for (i = 0; i < n; i++) {
                 out[2u * i] += to_out(L0[i]);
                 out[2u * i + 1u] += to_out(R0[i]);
@@ -1214,9 +1290,9 @@ static void render(int32_t *out, uint32_t n)
     tr_begin();                                 /* the tracker's rows due in this block, each at its place */
     if (tr_run) mix_keep(); else mix_back();
     {   /* a song playing: the synced LFOs and effects follow its tempo (stopped: GLO's again) */
-        static uint32_t t_bpm;
-        uint32_t want = play_bpm();
-        if (want != t_bpm) { t_bpm = want; va_set_tempo((float)want); remake(); }
+        static float t_bpm;
+        float want = play_bpm();
+        if (want != t_bpm) { t_bpm = want; va_set_tempo(want); remake(); }
     }
     tk_flush();
     for (uint32_t d = 0, k; d < n; d += k) { tk_off = d; k = tr_step(n - d); }
@@ -1252,11 +1328,11 @@ static void render(int32_t *out, uint32_t n)
     }
 #if VARIA_DRUMS
     {   /* SPACE: its settings when the mix or the tempo changed; the kit's bus while it sends to the reverb */
-        static uint32_t s_bpm;
-        uint32_t bpm = play_bpm();
+        static float s_bpm;
+        float bpm = play_bpm();
         if (mix_gen != mix_seen || bpm != s_bpm) {
             mix_seen = mix_gen; s_bpm = bpm;
-            va_space_set(&space, mix.dtime, mix.dfb, mix.dtone, mix.dlev, mix.rsize, mix.rdamp, mix.rlev, (float)bpm, 256);
+            va_space_set(&space, mix.dtime, mix.dfb, mix.dtone, mix.dlev, mix.rsize, mix.rdamp, mix.rlev, bpm, 256);
         }
         kit_bus = mix.rdrum != 0;
     }
@@ -1313,8 +1389,7 @@ static void render(int32_t *out, uint32_t n)
         for (i = 0; i < n; i++) DSB[i] = RSB[i] = 0.0f;
         ds_n = n;
         if (ducks) {
-            uint32_t bpm = play_bpm();
-            float rel = va_exp(-(float)bpm / (15.0f * 44100.0f) * 1.6f), e = duck_e;   /* (to 20 % in a 16th) */
+            float rel = va_exp(-play_bpm() / (15.0f * 44100.0f) * 1.6f), e = duck_e;   /* (to 20 % in a 16th) */
             uint32_t h = 0, a = duck_a;
             for (i = 0; i < n; i++) {
                 while (h < duck_n && duck_at[h] <= i) { h++; a = 88u; }   /* (a hit: 2 ms down, from where it is) */
@@ -1351,13 +1426,7 @@ static void render(int32_t *out, uint32_t n)
         mfx_ticks = H->ticks() - t;
     }
 #if VARIA_DRUMS
-    while (w_out != w_in && n) {                /* SPACE's wet sound (the last block's sends), a block late */
-        uint32_t m = w_in - w_out;
-        if (m > n) m = n;
-        for (i = 0; i < m; i++) { L0[i] += WRL[(w_out + i) % WRING]; R0[i] += WRR[(w_out + i) % WRING]; }
-        w_out += m;
-        break;
-    }
+    wet_out(n);
     duck_n = 0;
 #endif
     for (i = 0; i < n; i++) {
@@ -1745,7 +1814,7 @@ static void prm_set(const prm_t *p, int32_t v)
     v = clampi(v, p->lo, p->hi);
     if (p->scope == 3) {
         switch (p->field) {
-        case X_TEMPO: settings.tempo = v; va_set_tempo((float)v); remake(); settings_changed(); break;
+        case X_TEMPO: settings.tempo = v; va_set_tempo(play_bpm()); remake(); settings_changed(); break;
         case X_PART: psel = (uint32_t)v; break;
         case X_AMODE: case X_AOCT: case X_ARATE: case X_AGATE: case X_ASWING: case X_AVEL:
             ((uint8_t *)&arp)[p->field - X_AMODE + 1] = (uint8_t)v;
@@ -1758,17 +1827,19 @@ static void prm_set(const prm_t *p, int32_t v)
         case X_KEYS: keys_to((uint32_t)v - 1u); settings_changed(); break;
 #if VARIA_DRUMS
         case X_PAN1: case X_PAN1 + 1: case X_PAN1 + 2: case X_PAN1 + 3:
-            mix.pan[p->field - X_PAN1] = (int8_t)v; mix_gen++; settings_changed(); break;
+            MIXSET(pan[p->field - X_PAN1], (int8_t)v); mix_gen++; settings_changed(); break;
         case X_WD1: case X_WD1 + 1: case X_WD1 + 2: case X_WD1 + 3:
-            mix.width[p->field - X_WD1] = (uint8_t)v; settings_changed(); break;
+            MIXSET(width[p->field - X_WD1], (uint8_t)v); settings_changed(); break;
         case X_DS1: case X_DS1 + 1: case X_DS1 + 2: case X_DS1 + 3:
-            mix.dsend[p->field - X_DS1] = (uint8_t)v; mix_gen++; settings_changed(); break;
+            MIXSET(dsend[p->field - X_DS1], (uint8_t)v); mix_gen++; settings_changed(); break;
         case X_RS1: case X_RS1 + 1: case X_RS1 + 2: case X_RS1 + 3:
-            mix.rsend[p->field - X_RS1] = (uint8_t)v; mix_gen++; settings_changed(); break;
+            MIXSET(rsend[p->field - X_RS1], (uint8_t)v); mix_gen++; settings_changed(); break;
         case X_DK1: case X_DK1 + 1: case X_DK1 + 2: case X_DK1 + 3:
-            mix.duck[p->field - X_DK1] = (uint8_t)v; mix_gen++; settings_changed(); break;
+            MIXSET(duck[p->field - X_DK1], (uint8_t)v); mix_gen++; settings_changed(); break;
         case X_DTIME: case X_DFB: case X_DTONE: case X_DLEV: case X_RSIZE: case X_RDAMP: case X_RLEV: case X_RDRUM:
-            (&mix.dtime)[p->field - X_DTIME] = (uint8_t)v; mix_gen++; settings_changed(); break;
+            (&mix_was.dtime)[p->field - X_DTIME] = (uint8_t)v;
+            (&mix.dtime)[p->field - X_DTIME] = (uint8_t)v;
+            (&mix_was.dtime)[p->field - X_DTIME] = (uint8_t)v; mix_gen++; settings_changed(); break;
 #endif
         case X_MUTE:
             if (psel < 4u && v != (int32_t)(muted >> psel & 1u)) {
@@ -2505,7 +2576,7 @@ static void fmt(char *s, const prm_t *p, int32_t v)
     }
 #if VARIA_DRUMS
     case U_DIV: {                               /* (too long for the delay's line at this tempo: what plays, in brackets) */
-        int32_t d = clampi(v, 0, VS_NDIV - 1), q = va_space_div((int)d, (float)play_bpm());
+        int32_t d = clampi(v, 0, VS_NDIV - 1), q = va_space_div((int)d, play_bpm());
         if (q == d) cat(s, vs_div_name[d]); else cat(cat(cat(s, "("), vs_div_name[q]), ")");
         return;
     }
@@ -3285,8 +3356,6 @@ static void pc_sync(void)
     static int32_t tmp_for = -1;
     uint32_t r, busy = 0, busy0 = 0, room;
     int32_t idx;
-    static struct { int32_t sel; int16_t psel[3]; uint8_t plevel[4], keys; vd_cfg_t kit; } mine;   /* (before the song) */
-    static uint32_t was_run;
     if (state != S_PLAY) return;
     if (pc0_wait && edit_seen == edit_gen) { pblock[0] = 0; pc0_wait = 0; }
     /* a song started: the parts, levels, KEYS and kit as they are now kept; it stopped: they come back (its program
@@ -3309,7 +3378,7 @@ static void pc_sync(void)
         if (settings.keys != mine.keys) keys_to(mine.keys);
         __builtin_memcpy(&dcfg, &mine.kit, sizeof dcfg);
         dov_req = 0;                            /* (a kit setting of the song's not done yet: not into the user's kit) */
-        __builtin_memset((void *)dov, 0, sizeof dov);
+        __builtin_memset((void *)dov_new, 0, sizeof dov_new);
         mix_req = 0;                            /* (the mix: render, mix_back) */
         cut_reset = 1;
         settings_changed();
@@ -3332,12 +3401,12 @@ static void pc_sync(void)
         dov_req = 0;
         for (uint32_t s = 0; s < VD_N; s++)
             for (uint32_t i = 0; i < VD_NP + 2u; i++) {
-                uint32_t v = dov[s][i];
-                if (!v) continue;
-                dov[s][i] = 0;
-                if (i < VD_NP) dcfg.p[s][i] = (uint8_t)(v - 1u);
-                else if (i == VD_NP) dcfg.character = (uint8_t)(v - 1u);
-                else dcfg.level = (uint8_t)(v - 1u);
+                if (!dov_new[s][i]) continue;
+                dov_new[s][i] = 0;
+                uint8_t v = dov[s][i];
+                if (i < VD_NP) dcfg.p[s][i] = v;
+                else if (i == VD_NP) dcfg.character = v;
+                else dcfg.level = v;
             }
         vd_cfg_ok(&dcfg);
         settings_changed(); ui_gen++;

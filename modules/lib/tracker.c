@@ -34,7 +34,8 @@ static uint8_t CH[TR_TRACKS];
 static uint32_t Y0, LINES, mask = (1u << TR_TRACKS) - 1u, rf;
 
 /* playing (the audio interrupt's; the main loop asks by t_req) */
-#define CLK_UNIT (44100u * 60u / 6u)            /* a clock, six a row: when acc reaches it (acc += frames x BPM x 4) */
+#define CLK_UNIT (44100u * 60u / 6u * 256u)     /* a clock, six a row: when acc reaches it (acc += frames x BPM x 4,
+                                                 * x 256: a swung step's fraction) */
 enum { REQ_NONE, REQ_PAT, REQ_SONG, REQ_STOP };
 static volatile uint8_t t_req, t_pat, t_row, t_opos, t_song, t_next = 0xFF;
 volatile uint8_t tr_run;
@@ -70,9 +71,37 @@ static void t_off(uint32_t tr)
         if (snd[tr][i]) { t_note(tr, snd[tr][i], 0); snd[tr][i] = 0; }
 }
 static void t_all_off(void) { uint32_t tr; for (tr = 0; tr < TR_TRACKS; tr++) t_off(tr); }
+/* a song may start with a setup: a first pattern shorter than TR_ROWS without a note, only FX (tools/midi2hbk.py makes
+ * it). Played in time once, before the first bar, when the song starts on our own clock (a new patch gets time to
+ * load); by MIDI clock, and each time the song goes round, it takes none: its FX just before the next row's */
+static uint8_t t_setup;                         /* due before the next row */
+static uint32_t has_setup(void)
+{
+    uint32_t p = S.order[0], r, tr;
+    if (S.n_order < 2u || S.len[p] >= TR_ROWS) return 0;
+    for (r = 0; r < S.len[p]; r++) for (tr = 0; tr < TR_TRACKS; tr++) if (S.c[p][r][tr].n[0]) return 0;
+    return 1;
+}
+static void setup_fire(void)
+{
+    uint32_t p = S.order[0], r, tr, k;
+    t_setup = 0;
+    for (r = 0; r < S.len[p]; r++)
+        for (tr = 0; tr < TR_TRACKS; tr++)
+            for (k = 0; k < TR_FX; k++) {
+                const uint8_t *f = S.c[p][r][tr].fx[k];
+                if (!f[0] || !(mask >> tr & 1u)) continue;
+                if (f[0] == TR_SWG) swing = (uint8_t)(f[1] < 50u ? 50u : f[1] > 75u ? 75u : f[1]);
+                else if (f[0] <= TR_PC) {
+                    CB->fx(tr, f[0], f[1]);
+                    if (f[0] == TR_PC) out_put(0xC0u | CH[tr], f[1], 0); else out_put(0xB0u | CH[tr], f[0], f[1]);
+                }
+            }
+}
 static void row_fire(void)
 {
     uint32_t tr, i, k;
+    if (t_setup) setup_fire();
     for (tr = 0; tr < TR_TRACKS; tr++) {
         const tr_cell_t *c = &S.c[t_pat][t_row][tr];
         if (!(mask >> tr & 1u))
@@ -110,6 +139,7 @@ static void row_fire(void)
         t_row = 0;
         if (t_song) {
             t_opos = (uint8_t)((t_opos + 1u) % S.n_order);
+            if (!t_opos && has_setup()) { t_setup = 1; t_opos = 1; }
             t_pat = S.order[t_opos];
         } else if (t_next < TR_PATS) {
             t_pat = t_next;
@@ -134,14 +164,15 @@ static void t_clock(void)
             if (snd[tr][i]) { t_note(tr, snd[tr][i], 0); t_note(tr, snd[tr][i], svel[tr]); }
     }
 }
-static void t_start(uint32_t song, uint32_t pat)
+static void t_start(uint32_t song, uint32_t pat, uint32_t ext)   /* ext: by MIDI clock */
 {
     uint32_t tr;
     t_all_off();
     for (tr = 0; tr < TR_TRACKS; tr++) rpt[tr] = 0;
     t_song = (uint8_t)song;
-    t_opos = 0;
-    t_pat = (uint8_t)(song ? S.order[0] : pat);
+    t_setup = (uint8_t)(song && ext && has_setup());
+    t_opos = t_setup;
+    t_pat = (uint8_t)(song ? S.order[t_opos] : pat);
     t_row = 0;
     t_next = 0xFF;
     acc = CLK_UNIT;                             /* (the first row now, with its clock) */
@@ -164,7 +195,7 @@ void tr_rt(uint32_t st)
         clk_age = 0;
         if (tr_run) t_clock();
     } else if (st == 0xFAu) {
-        t_start(t_song, t_pat);
+        t_start(t_song, t_pat, 1);
     } else if (st == 0xFBu) {
         tr_run = 1;
     } else if (st == 0xFCu) {
@@ -174,11 +205,11 @@ void tr_rt(uint32_t st)
 uint32_t tr_begin(void)
 {
     uint32_t r = 0;
-    step = (uint32_t)S.bpm * 4u;
+    step = (uint32_t)S.bpm * 4u * 256u;
     if (t_req) {
         uint32_t req = t_req;
         if (req == REQ_STOP) tr_stop();
-        else t_start(req == REQ_SONG, t_pat);
+        else t_start(req == REQ_SONG, t_pat, clk_age <= 50u);
         r = (req == REQ_STOP ? TR_STOPPED : TR_STARTED) | (clk_age > 50u ? TR_OWN : 0u);
         t_req = REQ_NONE;
     }
@@ -188,15 +219,20 @@ uint32_t tr_begin(void)
 uint32_t tr_step(uint32_t k)
 {
     if (tr_run && clk_age > 50u) {              /* (no MIDI clock for ~0.3 s: the tempo's, and our clock) */
-        uint32_t f;
+        static uint32_t was;                    /* the last clock's step */
+        uint32_t f, fired = 0;
         if (acc >= CLK_UNIT) {
             acc -= CLK_UNIT;
+            fired = 1;
             if (CB->tick) CB->tick();
             t_clock();
         }
         /* swing: an odd row's clocks shorter (the row that last fired, t_lr), those of the even row before one (t_row,
          * the next) longer; an even row before another even one (a pattern of an odd length ends): straight */
         uint32_t st = swing == 50u || !((t_lr | t_row) & 1u) ? step : step * 50u / (t_lr & 1u ? 100u - swing : swing);
+        if (fired && was && st != was) acc = (uint32_t)((float)acc * ((float)st / (float)was));   /* (the frames past the
+                                                 * clock, at the new one's pace: swing kept no tempo without) */
+        was = st;
         f = (CLK_UNIT - acc + st - 1u) / st;    /* frames to the next clock, on the 32-frame grid */
         f = (f + 31u) & ~31u;
         if (f < k) k = f;

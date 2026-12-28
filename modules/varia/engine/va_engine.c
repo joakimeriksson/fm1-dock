@@ -1583,16 +1583,25 @@ __attribute__((noinline)) static void ssaw_stereo(va_partial_t *pt, int seg, flo
     ssaw_fast(pt, seg, x, xs, 1);
     if (!pt->heard) return;
     side_filter(pt, seg, xs);
+    if (pt->eq.active) {                        /* (and through its EQ, with states of its own) */
+        va_eq_t e = pt->eq;
+        __builtin_memcpy(e.z, pt->sz, sizeof e.z);
+        for (int j = 0; j < seg; j++) xs[j] = eq_process(&e, xs[j]);
+        __builtin_memcpy(pt->sz, e.z, sizeof e.z);
+    }
     float gs = pt->range_gain * pt->expr_now * pt->side, g0 = pt->gain0 * gs, dg = (pt->gain1 - pt->gain0) * gs;
     const float *restrict U = CR_U + pt->cr_i + 1;
     for (int j = 0; j < seg; j++) { float y = xs[j] * (g0 + dg * U[j]); L[j] += y; R[j] -= y; }
 }
 
+/* (above it a saw of the seven may pass a quarter of the rate, where ssaw_fast's test of the jump overflows) */
+#define SSAW_TOP (VA_SR * 0.2f)
 static void seg_run(va_partial_t *pt, const va_in_t *in, const va_out_t *out, int i, int seg, float inv_cr)
 {
     float x[32];
-    if (pt->osc.form == F_SSAW && in->mode < 2 && !in->sy && !out->osc && !out->sync) {   /* (as it mostly plays) */
-        if (pt->side != 0.0f && in->mode == 0 && !out->y && out->bl && !pt->eq.active) ssaw_stereo(pt, seg, x, out->bl + i, out->br + i);
+    if (pt->osc.form == F_SSAW && in->mode < 2 && !in->sy && !out->osc && !out->sync
+        && pt->f0 < SSAW_TOP && pt->f_ctrl < SSAW_TOP) {                /* (as it mostly plays) */
+        if (pt->side != 0.0f && in->mode == 0 && !out->y && out->bl) ssaw_stereo(pt, seg, x, out->bl + i, out->br + i);
         else ssaw_mono(pt, seg, x);
     } else stage_osc_any(pt, in, i, seg, inv_cr, x, out->osc ? out->osc + i : 0, out->sync ? out->sync + i : 0);
     stage_mix(in, in->mode, i, seg, x);
@@ -1611,6 +1620,11 @@ static void partial_pan(va_partial_t *pt, float g)
     pt->pl = 0.5f * g * (p <= 0.0f ? va_min(1.0f - p, PAN_CAP) : 1.0f - p);
     pt->pr = 0.5f * g * (p >= 0.0f ? va_min(1.0f + p, PAN_CAP) : 1.0f + p);
     pt->side = pt->osc.width * 0.5f * g;
+    if (pt->pan_off != pt->pan_to || pt->osc.width != pt->wide_to) {   /* (a legato note's place: there in ~20 ms) */
+        float a = pt->pan_to - pt->pan_off, b = pt->wide_to - pt->osc.width, k = (float)CR * (1.0f / 256.0f);
+        pt->pan_off = a < 0.002f && a > -0.002f ? pt->pan_to : pt->pan_off + a * k;
+        pt->osc.width = b < 0.002f && b > -0.002f ? pt->wide_to : pt->osc.width + b * k;
+    }
 }
 
 /* the reference's Partial.tick over n samples (and the voice's mix of it): per-sample bookkeeping only where something
@@ -1764,7 +1778,7 @@ static float layer_pair(const va_voice_t *v, int a, int b)
         && dp % 12 == 0 && !p[VP_PAN] && !q[VP_PAN];
     return !same ? 0.0f : dp ? 0.3f : dl > -16 && dl < 16 ? 0.45f : 0.0f;
 }
-static void voice_image(va_voice_t *v)
+void va_voice_image(va_voice_t *v)
 {
     float w = va_clamp(v->width, 0.0f, 1.0f) * va_clamp(((float)v->note + v->octave * 12.0f - WIDTH_LO) / (WIDTH_HI - WIDTH_LO), 0.0f, 1.0f);
     float at = v->spread ? va_clamp(((float)v->note - 62.0f) * (1.0f / 24.0f), -1.0f, 1.0f) * 0.22f * w : 0.0f;
@@ -1779,8 +1793,8 @@ static void voice_image(va_voice_t *v)
             va_partial_t *pt = v->s.pt[u][i];
             if (!pt) continue;
             float lo = (i < 2 ? p12 : p34) * ((i ^ (i >> 1)) & 1 ? w : -w);
-            pt->pan_off = va_clamp(at + uo + lo, -0.7f, 0.7f);
-            pt->osc.width = pt->osc.form == F_SSAW && v->s.n == 1 ? 0.8f * w : 0.0f;
+            pt->pan_to = va_clamp(at + uo + lo, -0.7f, 0.7f);
+            pt->wide_to = pt->osc.form == F_SSAW && v->s.n == 1 ? 0.8f * w : 0.0f;
         }
     }
 }
@@ -1789,7 +1803,12 @@ void va_voice_note_on(va_voice_t *v, int note, int velocity, uint32_t clock)
 {
     v->note = note;
     v->velocity = velocity;
-    voice_image(v);
+    va_voice_image(v);
+    for (int u = 0; u < v->s.n; u++)
+        for (int i = 0; i < 4; i++) {           /* (a new note: there at once) */
+            va_partial_t *pt = v->s.pt[u][i];
+            if (pt) { pt->pan_off = pt->pan_to; pt->osc.width = pt->wide_to; }
+        }
     float drift = v->pitch_drift != 0.0f ? (va_random(v->rng) * 2.0f - 1.0f) * v->pitch_drift * V_DRIFT : 0.0f;
     for (int u = 0; u < v->s.n; u++) {
         float off = v->s.uni_size > 1 ? (va_random(v->rng) * 2.0f - 1.0f) * V_UNI_PHASE : 0.0f;
