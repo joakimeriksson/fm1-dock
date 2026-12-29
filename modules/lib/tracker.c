@@ -571,6 +571,18 @@ uint32_t tr_buttons(uint32_t *lit)
            (song_view ? 0u : 1u << HB_BTN_SEQ);
 }
 
+#if TR_SONG_KEY
+uint32_t tr_has_song(void)
+{
+    const uint8_t *b = (const uint8_t *)S.c[S.order[0]];
+    uint32_t i;
+    for (i = 0; i < sizeof S.c[0]; i++) if (b[i]) return 1;
+    return S.n_order > 1u;
+}
+void tr_view(uint32_t song) { song_view = (uint8_t)song; }
+void tr_song_key(void) { t_req = tr_run ? REQ_STOP : REQ_SONG; }
+#endif
+
 void tr_flush(void)                             /* the tracker's notes out over MIDI (before, between and after
                                                  * the drawing: a page drawn takes some ms) */
 {

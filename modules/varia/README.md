@@ -321,13 +321,15 @@ the kit as MULTI and DRUMS have them, which the song may set:
 A part's notes wait for its patch while a program change loads it (the first note after the change has its new
 sound, on time). While a song plays, the page follows it: the pattern playing and its row (not while REC).
 
+**Just playing the song**: PLAY (SEQ PLAY) on VARIA's PLAY page, from the top; again stops it (0.4.2).
+
 **The TRACKER page**: FX after DRUMS' KIT (FX x8 from PLAY); HOME back to PLAY; on the SMK-37 `<` `>` too.
 
 | FM-1 (SMK-37) | |
 | --- | --- |
-| PLAY (SEQ PLAY) | play / stop: the pattern, or on the song view the song from the top |
+| PLAY (SEQ PLAY) | play / stop: on the song view the song from the top, else the pattern |
 | REC | edit: the keys write the cell (a chord: keys within 40 ms), then the next row |
-| GLO (GLOBE) | the song view: PRESETS the place, SELECT its pattern, KNOB1 that pattern's length, FX a place inserted, EDIT one gone |
+| GLO (GLOBE) | the song view: PRESETS the place, SELECT its pattern, KNOB1 that pattern's length; with REC on, FX a place inserted, EDIT one gone. The page opens on it when there is a song |
 | SAVE (BT) | the song to flash (NOT SAVED: it does not fit two banks) |
 | PRESETS (K4) / SELECT (K2) | the row / the track (the keys then play its part, or the drums) |
 | ALGORITHM (K3) | the tempo |

@@ -654,7 +654,7 @@ FX8 = [f"{t}:2" for t in range(0, 8 * 250, 250)]  # FX x8 from PLAY: MULTI x3, D
 
 def s_tracker(wd):
     """the tracker (modules/lib/tracker.c) playing VARIA: Lift Off (modules/varia/songs/lift-off.hbk) written into the
-    banks (a .hbk, as the page's Presets box or dock.py bank-put), FX x8 to the TRACKER page, GLO (the song view), PLAY:
+    banks (a .hbk, as the page's Presets box or dock.py bank-put), FX x8 to the TRACKER page (on its song view), PLAY:
     its first row sets the parts (program changes: the set's #18 #1 #60 #29, levels 127 120 127 127) and the CLUB kit,
     the parts and the drums sound; REC, a key writes a cell, SAVE: after a restart it is there; a pack sent after keeps
     the song (its banks are not the patches')"""
@@ -663,7 +663,7 @@ def s_tracker(wd):
     put, t = bank_put(ROOT / "modules/varia/songs/lift-off.hbk", 3000)
     t0 = int(t) + 3000
     keys = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)]
-    keys += [f"{t0 + 2500}:7", f"{t0 + 2800}:12"]          # GLO, PLAY
+    keys += [f"{t0 + 2800}:12"]                             # PLAY (a song there: the page opens on its song view)
     x, log = run(keys, t0 + 2800 + 24000, wd, f)
     syms = lambda n, k=4: ram(wd, n, k)                    # noqa: E731
     sel = int.from_bytes(syms("sel"), "little", signed=True)
@@ -690,9 +690,9 @@ def s_tracker(wd):
                 f"REC {led[13]}, FX {led[2]}, HOME {led[8]}, SAVE {led[9]} (2 the glow)")
     import shutil
     shutil.copy(Path(wd) / "audio.wav", Path(wd) / "lift-off.wav")
-    # REC, a key (key 7: C4, 60) writes pattern 1 row 1 track 1 (the setup row's cell), SAVE; a restart
+    # GLO (the pattern), REC, a key (key 7: C4, 60) writes pattern 1 row 1 track 1 (the setup row's cell), SAVE; a restart
     keys = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)]
-    keys += [f"{t0 + 2500}:13", f"{t0 + 2800}:21", f"{t0 + 3000}:21^", f"{t0 + 3400}:9"]
+    keys += [f"{t0 + 2300}:7", f"{t0 + 2500}:13", f"{t0 + 2800}:21", f"{t0 + 3000}:21^", f"{t0 + 3400}:9"]
     run(keys, t0 + 6000, wd, f)
     run([], 4000, wd, f)
     c = syms("tr_song", 210)
@@ -706,6 +706,29 @@ def s_tracker(wd):
     return ok
 
 
+def s_play_song(wd):
+    """PLAY on VARIA's own page plays the song from the top and stops it; from another page it only goes back; no song: it
+    does nothing. The TRACKER page opens on the song view, where FX and EDIT change the song's order with REC on only"""
+    f = tracker_flash(wd)
+    put, t = bank_put(ROOT / "modules/varia/songs/lift-off.hbk", 3000)
+    t0, img = int(t) + 3000, f.read_bytes()
+    fx8 = [f"{t0 + 250 * i}:2" for i in range(8)]
+    tr = t0 + 2300
+    d = side_by_side(wd, [("plays", put + [f"{t0}:12"], t0 + 6000, img),
+                          ("stops", put + [f"{t0}:12", f"{t0 + 4000}:12"], t0 + 6000, img),
+                          ("back", put + [f"{t0}:2", f"{t0 + 500}:12"], t0 + 3000, img),
+                          ("none", ["4000:12"], 7000, img),
+                          ("over", put + fx8 + [f"{tr}:6", f"{tr + 300}:2"], tr + 1000, img),
+                          ("rec", put + fx8 + [f"{tr}:13", f"{tr + 300}:2"], tr + 1000, img)])
+    g = {k: (ram(d[k], "tr_run", 1)[0], ram(d[k], "sec", 1)[0], ram(d[k], "t_sv", 1)[0], ram(d[k], "tr_song", 6)[5]) for k in d}
+    n = g["plays"][3]                           # the song's places
+    return check("playsong", g["plays"][:2] == (1, 0) and g["stops"][:2] == (0, 0) and g["back"][:2] == (0, 0)
+                 and g["none"][0] == 0 and g["none"][2] == 0 and g["over"][1] == 10 and g["over"][3] == n
+                 and g["rec"][2] == 1 and g["rec"][3] == n + 1,
+                 f"(playing, page, song view, places): PLAY {g['plays']}, again {g['stops']}, from MULTI {g['back']}, no song "
+                 f"{g['none']}; TRACKER's EDIT, FX {g['over']} (out, the song as it was), with REC on FX {g['rec']} (one more)")
+
+
 def s_song_stop(wd):
     """a song stopped gives the user's setup back, and the patch changes again (as on a real FM-1: Lift Off played,
     then SELECT did nothing): before the song, PLAY's SELECT +2 (OWN 3) and MULTI's part 2 on patch 6; the song (its
@@ -717,7 +740,7 @@ def s_song_stop(wd):
     keys = put + [f"{t0}:e0:2", f"{t0 + 1000}:2", f"{t0 + 1300}:e3:5"]
     keys += [f"{t0 + 1600 + 250 * i}:2" for i in range(7)]                 # on to the TRACKER page
     tp = t0 + 4000
-    keys += [f"{tp}:7", f"{tp + 300}:12", f"{tp + 6300}:12", f"{tp + 6600}:7"]   # GLO, PLAY, 6 s, PLAY (stop), GLO
+    keys += [f"{tp + 300}:12", f"{tp + 6300}:12"]   # PLAY, 6 s, PLAY (stop)
     keys += [f"{tp + 7600}:2", f"{tp + 8600}:8", f"{tp + 9600}:e0:1", f"{tp + 11000}:21", f"{tp + 12000}:21^"]
     x, log = run(keys, tp + 13000, wd, f)
     sec, sel = ram(wd, "sec")[0], int.from_bytes(ram(wd, "sel"), "little", signed=True)
@@ -1102,7 +1125,7 @@ def s_mix_keep(wd):
     f = tracker_flash(wd)
     put, t = bank_put(ROOT / "modules/varia/songs/wide-open.hbk", 3000)
     t0 = int(t) + 3000
-    pre = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)] + [f"{t0 + 2500}:7"]
+    pre = put + [f"{t0 + k}" + e[e.index(":"):] for k, e in ((int(e.split(":")[0]), e) for e in FX8)]
     img, p = f.read_bytes(), [f"{t0 + 2800}:12"]
     d = side_by_side(wd, [("before", pre, t0 + 3500, img), ("song", pre + p, t0 + 7000, img),
                           ("after", pre + p + [f"{t0 + 8800}:12", f"{t0 + 9400}:12", f"{t0 + 12000}:12"], t0 + 13500, img)])
@@ -1182,7 +1205,7 @@ def bank_keys(src, t0):
 def song_view(put, t):
     """the script on to the TRACKER page and its song view; the time from which PLAY may come"""
     t0 = int(t) + 3000
-    return put + [f"{t0 + 250 * i}:2" for i in range(8)] + [f"{t0 + 2500}:7"], t0 + 2800
+    return put + [f"{t0 + 250 * i}:2" for i in range(8)], t0 + 2800
 
 
 def s_swing_clk(wd):
@@ -1335,7 +1358,7 @@ def s_kit_rest(wd):
     return check("kitrest", pk["rest"] > .02 and abs(r) < .15, f"the kick's first 5 ms after a rim and 2 s: {r:+.2f} dB of a rested kit's")
 
 
-SCEN = {"tracker": s_tracker, "monomulti": s_mono_multi, "songstop": s_song_stop, "drums": s_drums, "drumsui": s_drums_ui, "cutoff": s_cutoff, "mute": s_mute, "form": s_form, "tempo": s_tempo, "mono": s_mono, "save": s_save,
+SCEN = {"tracker": s_tracker, "monomulti": s_mono_multi, "songstop": s_song_stop, "playsong": s_play_song, "drums": s_drums, "drumsui": s_drums_ui, "cutoff": s_cutoff, "mute": s_mute, "form": s_form, "tempo": s_tempo, "mono": s_mono, "save": s_save,
         "mtxvel": s_mtx_vel, "mtxlfo": s_mtx_lfo, "mtxmod": s_mtx_mod, "mtxsave": s_mtx_save,
         "fadpage": s_fad_page, "fadperf": s_fad_perf, "fadmix": s_fad_mix, "xbtn": s_xbtn,
         "arptime": s_arp_time, "arpmode": s_arp_modes, "arpswing": s_arp_swing, "arpclock": s_arp_clock,

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """VARIA's songs as audio, from fm1-dock's emulator running the unit's firmware with VARIA (build/fm1-dock.fwsc):
 the public set in the banks (sent as send.py sends it), the song's .hbk written into VARIA's song banks (as
-tools/dock.py bank-put), the TRACKER page (FX x8), the song view (GLO), PLAY: the song from the top, and 3 s after.
+tools/dock.py bank-put), the TRACKER page (FX x8: on its song view), PLAY: the song from the top, and 3 s after.
 
     modules/varia/songs/render.py OUT_DIR [SONG ...]      SONG: a name in songs/ (default: every .hbk there)
 OUT_DIR/NAME.wav as the unit plays it (its level, unchanged), and with --mp3 docs/varia/audio/NAME.mp3: normalised to
@@ -43,7 +43,7 @@ def render(name, out, flash):
     t0 = int(t) + 3000
     keys = put + [f"{t0 + int(e.split(':')[0])}" + e[e.index(":"):] for e in E.FX8]
     play = t0 + 2800
-    keys += [f"{t0 + 2500}:7", f"{play}:12"]
+    keys += [f"{play}:12"]
     E.run(keys, play + int(seconds(mid) * 1000) + 4000, wd, f)
     sr, d = wavfile.read(wd / "audio.wav")
     loud = np.flatnonzero(np.abs(d).max(axis=1) > 8)
