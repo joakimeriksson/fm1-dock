@@ -20,17 +20,21 @@ static uint32_t mask = (1u << GR_TRACKS) - 1u;
 static const gr_clip_t EMPTY;
 
 enum { REQ_NONE, REQ_SONG, REQ_SCENE, REQ_STOP };
-static volatile uint8_t t_req, t_arg, t_next = NONE;
+static volatile uint8_t t_req, t_arg, t_next = NONE, t_next_e = NONE;
 static volatile int8_t live_want;
 volatile uint8_t gr_run;
 static uint8_t t_song, t_scene, t_row, t_at, t_time, t_setup, t_muted;   /* t_at: the entry; t_time: its times done */
 static uint8_t t_pass[GR_LOOPS];                /* each loop's passes done */
 static int32_t live;                            /* gr_transpose's, as it sounds now */
+static uint8_t t_shown;                         /* the scene of the row played last */
 static uint32_t acc, step, last_lr;
 static uint8_t swing = 50, clk_age = 0xFF, clk_tick, clk_off;
+static uint16_t hit[GR_TRACKS];                 /* the drum notes a track's hits left on (bits) */
+static volatile uint8_t mute_want, go_want;
+static uint8_t t_live;                          /* gr_mute's, as it sounds now */
 static uint8_t snd[GR_TRACKS][GR_NOTES], svel[GR_TRACKS], rpt[GR_TRACKS], rpt_n[GR_TRACKS], fresh[GR_TRACKS];
 
-#define OQ 64u
+#define OQ 128u
 static struct { uint8_t st, d1, d2; } oq[OQ];
 static volatile uint32_t oq_w, oq_r;
 static void out_put(uint32_t st, uint32_t d1, uint32_t d2)
@@ -61,6 +65,8 @@ static void t_off(uint32_t tr)                  /* (what was struck, whatever th
 {
     for (uint32_t i = 0; i < GR_NOTES; i++)
         if (snd[tr][i]) { t_note(tr, snd[tr][i], 0); snd[tr][i] = 0; }
+    for (uint32_t i = 0; hit[tr]; i++)
+        if (hit[tr] >> i & 1u) { hit[tr] &= (uint16_t)~(1u << i); t_note(tr, S.drum[i], 0); }
 }
 static void t_all_off(void) { for (uint32_t tr = 0; tr < GR_TRACKS; tr++) t_off(tr); }
 static void fx_out(uint32_t tr, uint32_t fc, uint32_t fv)   /* a CC or a program change */
@@ -107,6 +113,15 @@ static void scene_end(void)
     uint32_t i, q = t_next;
     t_row = 0;
     live = live_want;
+    if (t_next_e != NONE) {                     /* the song queued: from its entry */
+        t_at = t_next_e < S.n_chain ? t_next_e : 0u;
+        t_next_e = NONE;
+        t_song = 1;
+        clear_loops();
+        if (has_setup()) { t_setup = 1; if (!t_at) t_at = 1; }
+        enter();
+        return;
+    }
     if (q != NONE) {                            /* one queued: it, round and round */
         t_next = NONE;
         t_song = 0; t_muted = 0;
@@ -131,29 +146,45 @@ static void row_fire(void)
     for (tr = 0; tr < GR_TRACKS; tr++) {
         const uint8_t (*f)[2] = clip(s->fx[tr])->fx[t_row];
         const uint8_t *n = clip(s->note[tr])->note[t_row].n;
-        uint32_t vel = clip(s->note[tr])->note[t_row].vel, own = 0;
+        uint32_t vel = clip(s->note[tr])->note[t_row].vel, own = 0, sld = 0;
         if (!(mask >> tr & 1u)) continue;
         for (k = 0; k < GR_FX; k++) {           /* the FX first (tracker.c row_fire) */
             uint32_t fc = f[k][0], fv = f[k][1];
             if (fc == TR_SWG) swing = swing_of(fv);
             else if (fc == TR_RPT) { rpt[tr] = (uint8_t)fv; rpt_n[tr] = 0; fresh[tr] = 1; own = 1; }
+            else if (fc == GR_SLD) sld = 1;
             else if (fc && fc <= TR_PC) fx_out(tr, fc, fv);
         }
         if (!n[0]) continue;
+        uint8_t was[GR_NOTES] = {0, 0, 0};      /* a slide's: let go after the new ones */
+        if (sld && n[0] < 128u && !((t_muted | t_live) >> tr & 1u))
+            for (i = 0; i < GR_NOTES; i++) { was[i] = snd[tr][i]; snd[tr][i] = 0; }
         t_off(tr);
         if (!own || n[0] == TR_OFF) rpt[tr] = 0;
         rpt_n[tr] = 0; fresh[tr] = 1;
-        svel[tr] = (uint8_t)(vel ? vel : 100u);
-        if (n[0] == TR_OFF || (t_muted >> tr & 1u)) continue;
+        svel[tr] = (uint8_t)(vel ? vel : S.vel);
+        if (n[0] == TR_OFF || ((t_muted | t_live) >> tr & 1u)) continue;
+        if (n[0] == GR_HITS) {
+            uint32_t m = n[1] | (uint32_t)n[2] << 8;
+            for (i = 0; i < 16u; i++)
+                if ((m >> i & 1u) && S.drum[i]) { hit[tr] |= (uint16_t)(1u << i); t_note(tr, S.drum[i], svel[tr]); }
+            continue;
+        }
         for (i = 0; i < GR_NOTES; i++)
             if (n[i] && n[i] < 128u) {
                 int32_t p = (int32_t)n[i] + (tr < GR_PITCHED ? s->semi[tr] + live : 0);
                 if (p < 1 || p > 127) continue;
                 snd[tr][i] = (uint8_t)p;
+                if (p == was[0] || p == was[1] || p == was[2]) {   /* (a slide to a note held: it goes on) */
+                    for (k = 0; k < GR_NOTES; k++) if (was[k] == p) was[k] = 0;
+                    continue;
+                }
                 t_note(tr, (uint32_t)p, svel[tr]);
             }
+        for (i = 0; i < GR_NOTES; i++) if (was[i]) t_note(tr, was[i], 0);
     }
     last_lr = t_row;
+    t_shown = t_scene;
     if (++t_row >= s->len) scene_end();
 }
 static void t_clock(void)                       /* tracker.c t_clock */
@@ -167,6 +198,8 @@ static void t_clock(void)                       /* tracker.c t_clock */
         rpt_n[tr] = 0;
         for (i = 0; i < GR_NOTES; i++)
             if (snd[tr][i]) { t_note(tr, snd[tr][i], 0); t_note(tr, snd[tr][i], svel[tr]); }
+        for (i = 0; i < 16u; i++)
+            if (hit[tr] >> i & 1u) { t_note(tr, S.drum[i], 0); t_note(tr, S.drum[i], svel[tr]); }
     }
 }
 static void t_start(uint32_t song, uint32_t at, uint32_t ext)
@@ -177,13 +210,16 @@ static void t_start(uint32_t song, uint32_t at, uint32_t ext)
     t_song = (uint8_t)song;
     t_setup = 0;
     t_muted = 0;
-    t_next = NONE;
+    t_next = t_next_e = NONE;
     live = live_want;
     if (song) {
         t_at = (uint8_t)(at < S.n_chain ? at : 0u);
         if (has_setup() && (ext || t_at)) { t_setup = 1; if (!t_at) t_at = 1; }   /* (from the middle: the sounds first) */
         enter();
-    } else t_scene = (uint8_t)at;
+    } else {
+        t_scene = (uint8_t)at;
+        t_setup = (uint8_t)(has_setup() && S.chain[0].scene != at);   /* (a scene alone has its sounds too) */
+    }
     t_row = 0;
     acc = CLK_UNIT;
     swing = 50;
@@ -207,12 +243,26 @@ static void ask(uint32_t req, uint32_t arg) { t_req = REQ_NONE; BARRIER(); t_arg
 void gr_play(uint32_t entry) { ask(REQ_SONG, entry < S.n_chain ? entry : 0u); }
 void gr_loop_scene(uint32_t scene) { if (scene < GR_SCENES) ask(REQ_SCENE, scene); }
 void gr_halt(void) { ask(REQ_STOP, 0); }
-void gr_queue(uint32_t scene) { if (scene < GR_SCENES) t_next = (uint8_t)scene; }
+void gr_queue(uint32_t scene) { if (scene < GR_SCENES) { t_next_e = NONE; t_next = (uint8_t)scene; } }
+void gr_queue_song(uint32_t entry) { if (entry < S.n_chain) { t_next = NONE; t_next_e = (uint8_t)entry; } }
 void gr_transpose(int32_t semi) { live_want = (int8_t)(semi < -48 ? -48 : semi > 48 ? 48 : semi); }
+
+void gr_mute(uint32_t bits) { mute_want = (uint8_t)bits; }
+void gr_let_go(uint32_t tr) { go_want |= (uint8_t)(1u << tr); }
+void gr_where(gr_pos_t *p)
+{
+    p->song = t_song; p->scene = t_shown; p->row = (uint8_t)last_lr; p->entry = t_at; p->next = t_next_e != NONE ? S.chain[t_next_e].scene : t_next;
+    p->muted = (uint8_t)(t_muted | mute_want); p->semi = live_want;
+}
 
 uint32_t gr_begin(void)
 {
-    uint32_t r = 0, req = t_req;
+    uint32_t r = 0, req = t_req, go = go_want | (uint32_t)(mute_want & ~t_live);
+    if (go) {
+        go_want = 0;                            /* (a bit set again by a race only lets go once more) */
+        for (uint32_t tr = 0; tr < GR_TRACKS; tr++) if (go >> tr & 1u) t_off(tr);
+    }
+    t_live = mute_want;
     step = (uint32_t)S.bpm * 4u * 256u;
     if (req) {
         if (req == REQ_STOP) gr_stop();
@@ -245,12 +295,16 @@ uint32_t gr_step(uint32_t k)                    /* tracker.c tr_step */
     return k;
 }
 
+/* a new song's hits: KITBOX's eleven first, by their General MIDI notes */
+static const uint8_t GM16[16] = {36, 38, 39, 42, 46, 49, 41, 45, 48, 37, 56, 51, 54, 70, 75, 76};
 void gr_new(void)
 {
     uint8_t *b = (uint8_t *)&S;
     for (uint32_t i = 0; i < sizeof S; i++) b[i] = 0;
     S.magic = GR_MAGIC;
     S.bpm = 120;
+    S.vel = 90;                                 /* (100 is an accent to ACID1 and KITBOX) */
+    for (uint32_t i = 0; i < 16u; i++) S.drum[i] = GM16[i];
     S.n_chain = 1;
     S.chain[0].times = 1;
     for (uint32_t i = 0; i < GR_SCENES; i++) S.scene[i].len = GR_ROWS;
@@ -258,8 +312,10 @@ void gr_new(void)
 int gr_check(void)
 {
     uint32_t i, t;
-    if (S.magic != GR_MAGIC || S.bpm < 40u || S.bpm > 240u || !S.n_chain || S.n_chain > GR_CHAIN || S.n_loops > GR_LOOPS)
+    if (S.magic != GR_MAGIC || S.bpm < 40u || S.bpm > 240u || !S.n_chain || S.n_chain > GR_CHAIN || S.n_loops > GR_LOOPS ||
+        !S.vel || S.vel > 127u)
         return -1;
+    for (i = 0; i < 16u; i++) if (S.drum[i] > 127u) return -1;
     for (i = 0; i < S.n_chain; i++)
         if (S.chain[i].scene >= GR_SCENES || !S.chain[i].times || S.chain[i].times > GR_TIMES) return -1;
     for (i = 0; i < S.n_loops; i++) {
@@ -274,7 +330,49 @@ int gr_check(void)
     }
     return 0;
 }
-void gr_load(void) { if (!CB->load || CB->load(&S, sizeof S) || gr_check()) gr_new(); }
+#define Z_MAGIC 0x315A5256u                     /* "VRZ1" */
+void gr_pack(void (*put)(uint32_t b))
+{
+    const uint8_t *p = (const uint8_t *)&S;
+    uint32_t i, j;
+    for (i = 0; i < 4u; i++) put(Z_MAGIC >> 8u * i & 255u);
+    for (i = 0; i < 4u; i++) put((uint32_t)sizeof S >> 8u * i & 255u);
+    for (i = 0; i < sizeof S; ) {
+        if (p[i]) { put(p[i++]); continue; }
+        for (j = i; j < sizeof S && !p[j] && j - i < 255u; j++) ;
+        put(0); put(j - i);
+        i = j;
+    }
+}
+int gr_unpack(int (*get)(void))
+{
+    uint8_t *o = (uint8_t *)&S;
+    uint32_t i, h[2] = {0, 0}, at = 0;
+    int c, n;
+    for (i = 0; i < 8u; i++) { if ((c = get()) < 0) return -1; h[i / 4u] |= (uint32_t)c << 8u * (i & 3u); }
+    if (h[0] != Z_MAGIC || h[1] != sizeof S) return -1;
+    while (at < sizeof S) {
+        if ((c = get()) < 0) return -1;
+        if (c) { o[at++] = (uint8_t)c; continue; }
+        if ((n = get()) <= 0 || (uint32_t)n > sizeof S - at) return -1;
+        while (n--) o[at++] = 0;
+    }
+    return 0;
+}
+#ifdef GR_DEFAULT_SONG
+#include "gr_default_song.h"
+static uint32_t def_at;
+static int def_get(void) { return def_at < sizeof gr_default_song ? gr_default_song[def_at++] : -1; }
+#endif
+void gr_load(void)
+{
+    if (CB->load && !CB->load(&S, sizeof S) && !gr_check()) return;
+#ifdef GR_DEFAULT_SONG
+    def_at = 0;
+    if (!gr_unpack(def_get) && !gr_check()) return;
+#endif
+    gr_new();
+}
 uint32_t gr_uses(uint32_t id)
 {
     uint32_t n = 0;
@@ -288,9 +386,11 @@ void gr_init(const hb_host_t *h, const tr_cb_t *cb, const uint8_t *ch)
     for (uint32_t i = 0; i < GR_TRACKS; i++) {
         CH[i] = ch[i];
         rpt[i] = fresh[i] = 0;
+        hit[i] = 0;
         for (uint32_t k = 0; k < GR_NOTES; k++) snd[i][k] = 0;
     }
     oq_w = oq_r = 0;
-    gr_run = 0; t_req = REQ_NONE; t_next = NONE; clk_age = 0xFF; live_want = 0; live = 0;
-    t_song = t_scene = t_row = t_at = 0;
+    gr_run = 0; t_req = REQ_NONE; t_next = t_next_e = NONE; clk_age = 0xFF; live_want = 0; live = 0;
+    mute_want = go_want = t_live = t_muted = 0;
+    t_song = t_scene = t_row = t_at = t_shown = 0; last_lr = 0;
 }

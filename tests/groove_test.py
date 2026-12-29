@@ -93,14 +93,18 @@ print("ok 150 random songs, both clocks")
 
 
 # groove.c's own parts: two one-note scenes on track 0, a drum on track 4
-def song(chain, loops=(), semi=(0, 0)):
-    c1 = bytes([60, 0, 0, 100]) + bytes(60)
+def song(chain, loops=(), semi=(0, 0), first=None, fx=None, drums=None, vel=100):
+    c1 = first or bytes([60, 0, 0, 100]) + bytes(60)
     c2 = bytes([62, 0, 0, 100]) + bytes(60)
-    dr = bytes([36, 0, 0, 100]) + bytes(60)
-    sc = [struct.pack("<5B5B4bBx", i + 1, 0, 0, 0, 3, *[0] * 5, semi[i], 0, 0, 0, 16) for i in range(2)]
-    o = struct.pack("<IBBBx", g.G_MAGIC, 120, len(chain), len(loops)) + b"".join(struct.pack("<BBBx", *x) for x in loops)
+    dr = drums or bytes([36, 0, 0, 100]) + bytes(60)
+    sc = [struct.pack("<5B5B4bBx", i + 1, 0, 0, 0, 3, 4 if fx and not i else 0, *[0] * 4, semi[i], 0, 0, 0, 16) for i in range(2)]
+    o = struct.pack("<IBBBB", g.G_MAGIC, 120, len(chain), len(loops), vel) + g.GM16 + b"".join(struct.pack("<BBBx", *x) for x in loops)
     o += bytes(4 * (4 - len(loops))) + b"".join(struct.pack("<BBBx", *e) for e in chain) + bytes(4 * (128 - len(chain)))
-    return o + b"".join(sc) + struct.pack("<14xBx", 16) * 62 + c1 + c2 + dr + bytes(64 * 252)
+    return o + b"".join(sc) + struct.pack("<14xBx", 16) * 62 + c1 + c2 + dr + (fx or bytes(64)) + bytes(64 * 251)
+
+
+def rows(d):
+    return b"".join(bytes(d.get(i, (0, 0, 0, 0))) for i in range(16))
 
 
 def ons(txt, tr):
@@ -132,7 +136,33 @@ assert ons(t, 0) == [65, 55] and ons(t, 4) == [36, 36]
 t = play("gr", song([(0, 1, 0)]), n(4), script=f"t{n(1.5)}:-5 s{n(3.5)}:0")
 assert ons(t, 0) == [60, 60, 55, 55] and ons(t, 4) == [36] * 4   # at the scene's end, the drums not
 assert not balanced(t)                                           # a note let go is the one struck
+s = bytearray(song([(0, 1, 0), (1, 1, 0)], first=bytes(64), fx=rows({0: (74, 33, 0, 0)})))
+s[24 + 16 + 512 + 14] = 4                                        # scene 0: four rows, only FX: a setup
+s[24 + 16 + 512 + 4] = 0
+t = play("gr", bytes(s), n(2), script="l1:1")
+assert " F 0 74 33" in t and ons(t, 0) == [62, 62]               # a scene looped from a stop: the setup's FX first
 t = play("gr", song([(0, 1, 0)]), n(4), script=f"q{n(1.5)}:1")
 assert ons(t, 0) == [60, 60, 62, 62]
 assert ons(play("gr", song([(0, 1, 0), (1, 1, 0)], semi=(120, 0)), n(2)), 0) == [62]   # above 127: not played
-print("ok times, loops, mutes, transpose, queue")
+t = play("gr", song([(0, 1, 0), (1, 1, 0)]), n(5), script=f"q{n(.5)}:0 e{n(2.5)}:1")
+assert ons(t, 0) == [60, 60, 60, 62, 60]                         # a scene round and round, then the song from entry 1
+
+
+def notes(txt, tr):
+    return [tuple(map(int, x[3:])) for x in (li.split() for li in txt.splitlines()) if x[1] == "N" and int(x[2]) == tr]
+
+
+one = [(0, 1, 0)]
+two = rows({0: (60, 0, 0, 0), 4: (63, 0, 0, 110), 8: (63, 0, 0, 0), 12: (255, 0, 0, 0)})
+t = play("gr", song(one, first=two, vel=90), n(1))
+assert notes(t, 0) == [(60, 90), (60, 0), (63, 110), (63, 0), (63, 90), (63, 0)]          # the song's velocity
+t = play("gr", song(one, first=two, fx=rows({4: (131, 0, 0, 0), 8: (131, 0, 0, 0)}), vel=90), n(1))
+assert notes(t, 0) == [(60, 90), (63, 110), (60, 0), (63, 0)]   # a slide: on before off; to the note held: it goes on
+hits = rows({0: (254, 0b00001111, 0b00000100, 0), 2: (254, 1, 0, 127), 4: (255, 0, 0, 0)})
+t = play("gr", song(one, drums=hits, vel=90), n(1))
+assert notes(t, 4) == [(36, 90), (38, 90), (39, 90), (42, 90), (56, 90), (36, 0), (38, 0), (39, 0), (42, 0), (56, 0),
+                       (36, 127), (36, 0)]
+t = play("gr", song(one), n(4), script=f"m{n(1.5)}:1 m{n(2.5)}:0")
+assert ons(t, 0) == [60, 60, 60] and ons(t, 4) == [36] * 4       # a live mute: at once, and back
+assert notes(t, 0)[3] == (60, 0) and "Z ok" in play("gr", song(one, first=two), 1, script="z0:0")
+print("ok times, loops, mutes, transpose, queue, slide, hits, velocity, live mute, packing")

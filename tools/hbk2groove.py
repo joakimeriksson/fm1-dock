@@ -18,7 +18,8 @@ T_MAGIC, G_MAGIC, Z_MAGIC = 0x31545256, 0x31565247, 0x315A5256
 TRACKS, PITCHED, PATS, ROWS, ORDER = 5, 4, 64, 16, 128
 CLIPS, SCENES, CHAIN, LOOPS, TIMES = 255, 64, 128, 4, 16
 T_SIZE = 8 + PATS + ORDER + PATS * ROWS * TRACKS * 8
-G_SIZE = 8 + LOOPS * 4 + CHAIN * 4 + SCENES * 16 + CLIPS * 64
+G_SIZE = 24 + LOOPS * 4 + CHAIN * 4 + SCENES * 16 + CLIPS * 64
+GM16 = bytes([36, 38, 39, 42, 46, 49, 41, 45, 48, 37, 56, 51, 54, 70, 75, 76])   # (groove.c GM16)
 BANK, MAX_BANKS, FIRST = 8176, 2, 10
 
 
@@ -92,6 +93,8 @@ def convert(song):
         note, fx, semi = [], [], []
         for t in range(TRACKS):
             n, f = split(song, p, t)
+            if any(128 <= n[i] < 255 for i in range(0, 64, 4)):
+                raise SystemExit("a note past 127: not a song of the tracker's")
             by = 0
             first = next((v for i, v in enumerate(n) if i % 4 < 3 and 0 < v < 128), None)
             if not any(n):
@@ -119,7 +122,7 @@ def convert(song):
         else:
             chain.append([where[p], 1])
     empty = struct.pack("<14xBx", ROWS)
-    out = struct.pack("<IBBBx", G_MAGIC, bpm, len(chain), 0) + bytes(LOOPS * 4)
+    out = struct.pack("<IBBBB", G_MAGIC, bpm, len(chain), 0, 100) + GM16 + bytes(LOOPS * 4)   # (100: the tracker's)
     out += b"".join(struct.pack("<BBBx", s, n, 0) for s, n in chain) + bytes(4 * (CHAIN - len(chain)))
     out += b"".join(scenes) + empty * (SCENES - len(scenes))
     out += b"".join(clips) + bytes(64 * (CLIPS - len(clips)))

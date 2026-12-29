@@ -24,6 +24,24 @@ static void note(uint32_t t, uint32_t n, uint32_t v) { printf("%lu N %u %u %u\n"
 static void fx(uint32_t t, uint32_t c, uint32_t v) { printf("%lu F %u %u %u\n", at, t, c, v); }
 static void tick(void) { printf("%lu T\n", at); }
 static void midi(uint32_t a, uint32_t b, uint32_t c) { printf("%lu M %02x %u %u\n", at, a, b, c); }
+#ifndef USE_TRACKER
+static uint8_t z[40000];
+static uint32_t zn, zr;
+static void zput(uint32_t b) { z[zn++] = (uint8_t)b; }
+static int zget(void) { return zr < zn ? z[zr++] : -1; }
+static void ztrip(void)                         /* packed, unpacked: the same; cut short anywhere: refused */
+{
+    static gr_song_t was;
+    uint32_t all;
+    was = gr_song;
+    gr_pack(zput);
+    memset(&gr_song, 0xA5, sizeof gr_song);
+    if (gr_unpack(zget) || memcmp(&was, &gr_song, sizeof was)) { puts("0 Z bad"); return; }
+    for (all = zn, zn = 0; zn < all; zn++) { zr = 0; if (!gr_unpack(zget)) { puts("0 Z cut"); return; } }
+    gr_song = was;
+    puts("0 Z ok");
+}
+#endif
 int main(int argc, char **argv)
 {
     static hb_host_t h;
@@ -53,6 +71,7 @@ int main(int argc, char **argv)
         { char k; unsigned long when; int v, n; const char *p = script;   /* "q100:3 t200:-2 s400:0" */
           while (sscanf(p, " %c%lu:%d%n", &k, &when, &v, &n) == 3) {
               if (when == b) { if (k == 'q') gr_queue((uint32_t)v); if (k == 't') gr_transpose(v); if (k == 's') gr_halt();
+                               if (k == 'l') gr_loop_scene((uint32_t)v); if (k == 'e') gr_queue_song((uint32_t)v); if (k == 'm') gr_mute((uint32_t)v); if (k == 'z') ztrip();
                                if (k == 'p') gr_play((uint32_t)v); }
               p += n; } }
 #else

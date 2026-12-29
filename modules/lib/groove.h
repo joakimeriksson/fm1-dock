@@ -31,10 +31,15 @@
 #define GR_FX 2u
 #define GR_TIMES 16u                            /* an entry's times, a loop's passes, at most */
 #define GR_MAGIC 0x31565247u                    /* "GRV1" */
+#define GR_HITS 0xFEu                           /* a note row's n[0]: hits, n[1] | n[2] << 8 a bit for each of the song's
+                                                 * 16 drum notes, at the row's velocity (a drum track's row) */
+#define GR_SLD 131u                             /* an FX's number (with the tracker's): slide: the row's note is struck
+                                                 * before the one held is let go, so a mono synth glides to it */
 
 typedef union {
-    struct { uint8_t n[GR_NOTES], vel; } note[GR_ROWS];   /* as tr_cell_t's: n[0] 0 nothing, TR_OFF; vel 0: 100 */
-    uint8_t fx[GR_ROWS][GR_FX][2];              /* as tr_cell_t's: CC / TR_PC / TR_RPT / TR_SWG, value */
+    struct { uint8_t n[GR_NOTES], vel; } note[GR_ROWS];   /* as tr_cell_t's: n[0] 0 nothing, TR_OFF, or
+                                                 * GR_HITS; vel 0: the song's */
+    uint8_t fx[GR_ROWS][GR_FX][2];              /* as tr_cell_t's: CC / TR_PC / TR_RPT / TR_SWG / GR_SLD, value */
     uint8_t b[64];
 } gr_clip_t;
 typedef struct {
@@ -48,7 +53,8 @@ typedef struct { uint8_t first, last, times, spare; } gr_loop_t;    /* entries f
                                                  * never overlapping */
 typedef struct {
     uint32_t magic;
-    uint8_t bpm, n_chain, n_loops, spare;
+    uint8_t bpm, n_chain, n_loops, vel;         /* vel: a row's velocity when it gives none, 1..127 */
+    uint8_t drum[16];                           /* GR_HITS' notes, bit 0 first (0: none) */
     gr_loop_t loop[GR_LOOPS];
     gr_entry_t chain[GR_CHAIN];
     gr_scene_t scene[GR_SCENES];
@@ -62,7 +68,11 @@ void gr_init(const hb_host_t *h, const tr_cb_t *cb, const uint8_t *ch);
 void gr_new(void);                              /* an empty song: one empty scene */
 int gr_check(void);                             /* 0: gr_song is sound (every id and count within its range); a song
                                                  * from outside is played only after this */
-void gr_load(void);                             /* cb->load and gr_check, else a new one */
+void gr_load(void);                             /* cb->load and gr_check, else the module's own (GR_DEFAULT_SONG: its
+                                                 * gr_default_song.h, packed), else a new one */
+void gr_pack(void (*put)(uint32_t b));          /* gr_song as it is kept in flash ("VRZ1": its zeros as runs) */
+int gr_unpack(int (*get)(void));                /* and back (get: the next byte, -1 at the end); 0: gr_song is it, not
+                                                 * yet checked */
 uint32_t gr_uses(uint32_t id);                  /* how many scene slots name a clip: an editor says so, or copies it */
 /* the main loop's requests, taken at the next gr_begin() */
 void gr_play(uint32_t entry);                   /* the song from an entry */
@@ -70,7 +80,15 @@ void gr_loop_scene(uint32_t scene);             /* one scene round and round */
 void gr_halt(void);
 /* taken where the scene playing ends (a scene sounds, or the song goes round) */
 void gr_queue(uint32_t scene);                  /* this scene next, then round and round */
+void gr_queue_song(uint32_t entry);           /* the song from this entry next */
 void gr_transpose(int32_t semi);                /* every pitched track by this much more, live (not in the song) */
+/* taken at the next gr_begin() */
+void gr_mute(uint32_t bits);                    /* live, with the chain's mutes: bit t, track t strikes no note */
+void gr_let_go(uint32_t tr);                    /* what track tr holds is let go (its clip was changed under it) */
+/* where it is, for a page (the main loop reads them) */
+typedef struct { uint8_t song, scene, row, entry, next, muted; int8_t semi; } gr_pos_t;   /* row: the one played last;
+                                                 * next: the scene queued, 0xFF none; muted: both kinds */
+void gr_where(gr_pos_t *p);
 /* render(), midi() and the main loop: as tr_begin, tr_step, tr_rt, tr_stop, tr_set_mask, tr_flush */
 uint32_t gr_begin(void);
 uint32_t gr_step(uint32_t k);
