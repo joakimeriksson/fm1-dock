@@ -751,6 +751,45 @@
   "accent": "#ff9539",
   "alt": "ORRERY's screen: the setup DRIFT running at 75, the LEAD page with cutoff, resonance, glide and level"
  },
+ "cosmique": {
+  "file": "cosmique.dock",
+  "version": "4",
+  "source": "modules/cosmique: Santein/emuwave 791f7b6 (instruments/cosmique), fm1-dock",
+  "by": "Santein",
+  "songs": "",
+  "title": "COSMIQUE",
+  "module": "COSMIQUE",
+  "author_url": "https://github.com/Santein",
+  "original": "https://github.com/Santein/emuwave/tree/main/instruments/cosmique",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/Santein/emuwave/tree/main/instruments/cosmique"
+   },
+   {
+    "label": "Emuwave",
+    "url": "https://santein.github.io/emuwave/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "8 (poly), the lead, the bass and the stars",
+  "description": "A space disco machine: an eight-voice string orchestra with ensemble and filter, a whistling lead on your top note, a sequenced bass under your lowest, and the drums.",
+  "more": "In the manner of the late-seventies records that sent a string machine and a sequenced bass into orbit. The orchestra is STRINGS, BRASS, GLASS or VOX with 16' and 4' layers and a three-phase ENSEMBLE; THE LEAD glides, its vibrato coming in late; THE BASS plays octaves, sequence, gallop, off-beat, orbit or pedal. STARS, a bell twinkling your notes two octaves up; four-on-the-floor drums with the syndrum's pew; LIFTOFF, a riser into a boom and a laser; a phaser, a ping-pong echo and a hall the size of space. It opens at warp speed, COSMIQUE in chrome, and a ringed planet, a mirror ball and a neon floor that lights up under your notes.",
+  "save": "Press SAVE: the sound goes into a USER slot (PRESETS past the twelve). Edits are kept by themselves.",
+  "tags": [
+   "poly",
+   "space disco",
+   "string machine",
+   "bass line",
+   "drums",
+   "lead"
+  ],
+  "kind": "analog",
+  "untested": true,
+  "screenshot": "media/screen_cosmique.png",
+  "accent": "#b45cff",
+  "alt": "COSMIQUE's screen: a ringed planet, a mirror ball and a neon floor in space"
+ },
  "sine": {
   "hub": "dinghy",
   "title": "SINE",
