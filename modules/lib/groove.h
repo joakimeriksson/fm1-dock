@@ -85,6 +85,21 @@ void gr_transpose(int32_t semi);                /* every pitched track by this m
 /* taken at the next gr_begin() */
 void gr_mute(uint32_t bits);                    /* live, with the chain's mutes: bit t, track t strikes no note */
 void gr_let_go(uint32_t tr);                    /* what track tr holds is let go (its clip was changed under it) */
+/* writing, the main loop's only. A clip other scenes play too is copied to a free one before its first change, so
+ * what is written is heard in this scene alone. A row is one word, written in one store: the audio interrupt reads the
+ * old one or the new one, never a half */
+enum { GR_W_NO,                                 /* nothing to write: not playing, or a key not one of the take's */
+       GR_W_OK, GR_W_FULL,                      /* FULL: no clip free */
+       GR_W_SETUP,                              /* the song's setup scene: a note there would make it a bar of its own */
+       GR_W_RANGE };                            /* it does not fit: no drum of the song's, or outside 1..127 untransposed */
+uint32_t gr_key(uint32_t tr, uint32_t note, uint32_t vel);   /* a key played on track tr while it runs, over what is there:
+                                                 * vel > 0 its note on the nearest row; 0, the take's last key up: an
+                                                 * OFF there (not for drums), if that row is empty. The key itself is
+                                                 * not played: the module does. A key a little early is not struck
+                                                 * again by its own row */
+void gr_key_end(void);                          /* the take is over: the keys still down write nothing more */
+uint32_t gr_empty(uint32_t scene, uint32_t tr); /* an empty note clip there, this scene's own: cleared if it was, else a
+                                                 * free one, the old left to the others */
 /* where it is, for a page (the main loop reads them) */
 typedef struct { uint8_t song, scene, row, entry, next, muted; int8_t semi; } gr_pos_t;   /* row: the one played last;
                                                  * next: the scene queued, 0xFF none; muted: both kinds */

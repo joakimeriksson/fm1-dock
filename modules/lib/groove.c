@@ -28,7 +28,13 @@ static uint8_t t_pass[GR_LOOPS];                /* each loop's passes done */
 static int32_t live;                            /* gr_transpose's, as it sounds now */
 static uint8_t t_shown;                         /* the scene of the row played last */
 static uint32_t acc, step, last_lr;
-static uint8_t swing = 50, clk_age = 0xFF, clk_tick, clk_off;
+static uint8_t swing = 50, clk_age = 0xFF, clk_off;
+static volatile uint8_t clk_tick;
+static volatile uint32_t now_at, fired;         /* for a take: the row played last and the next, each scene | row << 8, the
+                                                 * next in the upper half; the rows played, ever */
+#define AHEAD 4u
+static volatile uint16_t ahead[GR_TRACKS][AHEAD];   /* notes a key struck before their row: AH(row, note), 0 none */
+#define AH(r, n) (uint16_t)(0x8000u | (r) << 8 | (n))
 static uint16_t hit[GR_TRACKS];                 /* the drum notes a track's hits left on (bits) */
 static volatile uint8_t mute_want, go_want;
 static uint8_t t_live;                          /* gr_mute's, as it sounds now */
@@ -138,6 +144,12 @@ static void scene_end(void)
     if (!t_at && has_setup()) { t_setup = 1; t_at = 1; }
     enter();
 }
+static void now_is(uint32_t s, uint32_t r) { now_at = s | r << 8 | (uint32_t)t_scene << 16 | (uint32_t)t_row << 24; fired++; }
+static uint32_t is_ahead(const uint16_t *a, uint32_t n)
+{
+    for (uint32_t i = 0; i < AHEAD; i++) if (a[i] == AH(t_row, n)) return 1;
+    return 0;
+}
 static void row_fire(void)
 {
     const gr_scene_t *s = &S.scene[t_scene];
@@ -147,6 +159,8 @@ static void row_fire(void)
         const uint8_t (*f)[2] = clip(s->fx[tr])->fx[t_row];
         const uint8_t *n = clip(s->note[tr])->note[t_row].n;
         uint32_t vel = clip(s->note[tr])->note[t_row].vel, own = 0, sld = 0;
+        uint16_t ah[AHEAD];
+        for (i = 0; i < AHEAD; i++) { ah[i] = ahead[tr][i]; if (ah[i]) ahead[tr][i] = 0; }
         if (!(mask >> tr & 1u)) continue;
         for (k = 0; k < GR_FX; k++) {           /* the FX first (tracker.c row_fire) */
             uint32_t fc = f[k][0], fv = f[k][1];
@@ -156,6 +170,8 @@ static void row_fire(void)
             else if (fc && fc <= TR_PC) fx_out(tr, fc, fv);
         }
         if (!n[0]) continue;
+        for (i = 0; i < GR_NOTES; i++)          /* (a note the key struck again just now is the key's to let go) */
+            if (snd[tr][i] && is_ahead(ah, snd[tr][i])) snd[tr][i] = 0;
         uint8_t was[GR_NOTES] = {0, 0, 0};      /* a slide's: let go after the new ones */
         if (sld && n[0] < 128u && !((t_muted | t_live) >> tr & 1u))
             for (i = 0; i < GR_NOTES; i++) { was[i] = snd[tr][i]; snd[tr][i] = 0; }
@@ -167,13 +183,13 @@ static void row_fire(void)
         if (n[0] == GR_HITS) {
             uint32_t m = n[1] | (uint32_t)n[2] << 8;
             for (i = 0; i < 16u; i++)
-                if ((m >> i & 1u) && S.drum[i]) { hit[tr] |= (uint16_t)(1u << i); t_note(tr, S.drum[i], svel[tr]); }
+                if ((m >> i & 1u) && S.drum[i] && !is_ahead(ah, S.drum[i])) { hit[tr] |= (uint16_t)(1u << i); t_note(tr, S.drum[i], svel[tr]); }
             continue;
         }
         for (i = 0; i < GR_NOTES; i++)
             if (n[i] && n[i] < 128u) {
                 int32_t p = (int32_t)n[i] + (tr < GR_PITCHED ? s->semi[tr] + live : 0);
-                if (p < 1 || p > 127) continue;
+                if (p < 1 || p > 127 || is_ahead(ah, (uint32_t)p)) continue;
                 snd[tr][i] = (uint8_t)p;
                 if (p == was[0] || p == was[1] || p == was[2]) {   /* (a slide to a note held: it goes on) */
                     for (k = 0; k < GR_NOTES; k++) if (was[k] == p) was[k] = 0;
@@ -186,6 +202,7 @@ static void row_fire(void)
     last_lr = t_row;
     t_shown = t_scene;
     if (++t_row >= s->len) scene_end();
+    now_is(t_shown, last_lr);
 }
 static void t_clock(void)                       /* tracker.c t_clock */
 {
@@ -225,6 +242,7 @@ static void t_start(uint32_t song, uint32_t at, uint32_t ext)
     swing = 50;
     clk_off = 0;
     clk_tick = 5;
+    now_is(t_scene, 0);
     gr_run = 1;
 }
 void gr_stop(void) { gr_run = 0; t_all_off(); }
@@ -295,7 +313,7 @@ uint32_t gr_step(uint32_t k)                    /* tracker.c tr_step */
     return k;
 }
 
-/* a new song's hits: KITBOX's eleven first, by their General MIDI notes */
+/* a new song's hits: DUNKA's eleven first, by their General MIDI notes */
 static const uint8_t GM16[16] = {36, 38, 39, 42, 46, 49, 41, 45, 48, 37, 56, 51, 54, 70, 75, 76};
 void gr_new(void)
 {
@@ -303,7 +321,7 @@ void gr_new(void)
     for (uint32_t i = 0; i < sizeof S; i++) b[i] = 0;
     S.magic = GR_MAGIC;
     S.bpm = 120;
-    S.vel = 90;                                 /* (100 is an accent to ACID1 and KITBOX) */
+    S.vel = 90;                                 /* (100 is an accent to ACID1 and DUNKA) */
     for (uint32_t i = 0; i < 16u; i++) S.drum[i] = GM16[i];
     S.n_chain = 1;
     S.chain[0].times = 1;
@@ -380,6 +398,130 @@ uint32_t gr_uses(uint32_t id)
         for (uint32_t t = 0; t < GR_TRACKS; t++) n += (S.scene[i].note[t] == id) + (S.scene[i].fx[t] == id);
     return n;
 }
+
+/* ---- writing (groove.h) */
+typedef uint32_t __attribute__((may_alias)) row_t;
+typedef char gr_rows_ok[(sizeof(uint32_t) * 2u + 16u + sizeof(gr_loop_t) * GR_LOOPS + sizeof(gr_entry_t) * GR_CHAIN +
+                         sizeof(gr_scene_t) * GR_SCENES) % 4u == 0 && sizeof(gr_song_t) % 4u == 0 ? 1 : -1];
+static void row_put(gr_clip_t *c, uint32_t r, const uint8_t *b)
+{
+    union { uint8_t b[4]; uint32_t w; } u = {{b[0], b[1], b[2], b[3]}};
+    *(volatile row_t *)(void *)c->note[r].n = u.w;
+}
+static struct { uint8_t tr, note; } held[8];    /* the take's keys down */
+static uint32_t n_held, on_at, on_fired;        /* where the last one was written (scene | row << 8), and when */
+
+static uint32_t free_clip(void)
+{
+    for (uint32_t i = 1; i <= GR_CLIPS; i++) if (!gr_uses(i)) return i;
+    return 0;
+}
+static uint32_t is_setup(uint32_t scene) { return S.chain[0].scene == scene && has_setup(); }
+/* the scene's own note clip, to write in: a shared one copied, none started; 0: no clip free */
+static gr_clip_t *own_clip(uint32_t scene, uint32_t tr, uint32_t copy)
+{
+    uint32_t id = S.scene[scene].note[tr], to;
+    if (id && gr_uses(id) == 1u) return &S.clip[id - 1u];
+    if (!(to = free_clip())) return 0;
+    S.clip[to - 1u] = id && copy ? S.clip[id - 1u] : EMPTY;
+    BARRIER();
+    S.scene[scene].note[tr] = (uint8_t)to;
+    return &S.clip[to - 1u];
+}
+uint32_t gr_empty(uint32_t scene, uint32_t tr)
+{
+    static const uint8_t none[4];
+    gr_clip_t *c;
+    if (scene >= GR_SCENES || tr >= GR_TRACKS) return GR_W_NO;
+    if (is_setup(scene)) return GR_W_SETUP;
+    if (!(c = own_clip(scene, tr, 0))) return GR_W_FULL;
+    for (uint32_t r = 0; r < GR_ROWS; r++) row_put(c, r, none);
+    gr_let_go(tr);
+    return GR_W_OK;
+}
+/* the row nearest now, scene | row << 8; *next: it is still to be played */
+static uint32_t nearest(uint32_t *next, uint32_t *f)
+{
+    uint32_t w, k;
+    do { *f = fired; BARRIER(); w = now_at; k = clk_tick; BARRIER(); } while (*f != fired);
+    *next = k >= 3u;                            /* (six clocks a row: past its middle) */
+    return *next ? w >> 16 : w & 0xFFFFu;
+}
+static uint32_t note_in(uint8_t *b, uint32_t n)     /* one more in the row; the oldest goes when it is full */
+{
+    uint32_t i;
+    if (b[0] >= 128u) b[0] = b[1] = b[2] = 0;
+    for (i = 0; i < GR_NOTES; i++) if (b[i] == n) return GR_W_OK;
+    for (i = 0; i < GR_NOTES && b[i]; i++) ;
+    if (i == GR_NOTES) { b[0] = b[1]; b[1] = b[2]; i = 2; }
+    b[i] = (uint8_t)n;
+    return GR_W_OK;
+}
+static uint32_t hit_in(uint8_t *b, uint32_t n)      /* one more hit; a row of plain notes becomes hits */
+{
+    uint32_t i, k, m = b[0] == GR_HITS ? b[1] | (uint32_t)b[2] << 8 : 0u, bit = 0;
+    for (i = 0; i < 16u; i++) {
+        if (!S.drum[i]) continue;
+        if (S.drum[i] == n && !bit) bit = 1u << i;
+        if (b[0] < 128u) for (k = 0; k < GR_NOTES; k++) if (b[k] == S.drum[i]) m |= 1u << i;
+    }
+    if (!bit) return GR_W_RANGE;
+    m |= bit;
+    b[0] = GR_HITS; b[1] = (uint8_t)m; b[2] = (uint8_t)(m >> 8);
+    return GR_W_OK;
+}
+static uint32_t key_on(uint32_t tr, uint32_t n, uint32_t vel)
+{
+    uint32_t next, f, at = nearest(&next, &f), sc = at & 255u, r = at >> 8, i, e;
+    int32_t p = (int32_t)n - (tr < GR_PITCHED ? S.scene[sc].semi[tr] + live : 0);
+    uint8_t b[4];
+    gr_clip_t *c;
+    if (is_setup(sc)) return GR_W_SETUP;
+    if (p < 1 || p > 127) return GR_W_RANGE;
+    for (i = 0; i < 4u; i++) b[i] = clip(S.scene[sc].note[tr])->b[r * 4u + i];
+    if ((e = tr < GR_PITCHED ? note_in(b, (uint32_t)p) : hit_in(b, n)) != GR_W_OK) return e;
+    b[3] = (uint8_t)vel;
+    if (!(c = own_clip(sc, tr, 1))) return GR_W_FULL;
+    if (next)                                   /* (before the row is written: its turn may come between) */
+        for (i = 0; i < AHEAD; i++) if (!ahead[tr][i]) { ahead[tr][i] = AH(r, n); break; }
+    BARRIER();
+    row_put(c, r, b);
+    if (tr < GR_PITCHED && n_held < 8u) { held[n_held].tr = (uint8_t)tr; held[n_held].note = (uint8_t)n; n_held++; }
+    on_at = at; on_fired = f;
+    return GR_W_OK;
+}
+static uint32_t key_off(uint32_t tr, uint32_t n)
+{
+    static const uint8_t none[4], off[4] = {TR_OFF, 0, 0, 0};
+    uint32_t i, next, f, at, sc, r, k;
+    gr_clip_t *c;
+    for (i = 0; i < n_held && (held[i].tr != tr || held[i].note != n); i++) ;
+    if (i == n_held) return GR_W_NO;
+    held[i] = held[--n_held];
+    if (n_held || !gr_run) return GR_W_NO;      /* (a chord ends with its last key) */
+    at = nearest(&next, &f);
+    if (f - on_fired >= GR_ROWS) return GR_W_NO;   /* (held all the way round: it rings on) */
+    sc = on_at & 255u; k = on_at >> 8;
+    if (at == on_at) at = k + 1u < S.scene[sc].len ? sc | (k + 1u) << 8 : sc;   /* (a row long at least) */
+    r = at >> 8;
+    if ((at & 255u) == sc && gr_uses(S.scene[sc].note[tr]) == 1u)   /* the OFFs of before under the key: gone */
+        for (c = &S.clip[S.scene[sc].note[tr] - 1u], k = (k + 1u) % S.scene[sc].len; k != r; k = (k + 1u) % S.scene[sc].len)
+            if (c->note[k].n[0] == TR_OFF) row_put(c, k, none);
+    sc = at & 255u;
+    if (is_setup(sc)) return GR_W_SETUP;
+    if (clip(S.scene[sc].note[tr])->note[r].n[0]) return GR_W_NO;
+    if (!(c = own_clip(sc, tr, 1))) return GR_W_FULL;
+    row_put(c, r, off);
+    return GR_W_OK;
+}
+uint32_t gr_key(uint32_t tr, uint32_t note, uint32_t vel)
+{
+    if (tr >= GR_TRACKS || note - 1u > 126u) return GR_W_NO;
+    if (!vel) return key_off(tr, note);
+    return gr_run ? key_on(tr, note, vel > 127u ? 127u : vel) : GR_W_NO;
+}
+void gr_key_end(void) { n_held = 0; }
+
 void gr_init(const hb_host_t *h, const tr_cb_t *cb, const uint8_t *ch)
 {
     H = h; CB = cb;
@@ -388,7 +530,9 @@ void gr_init(const hb_host_t *h, const tr_cb_t *cb, const uint8_t *ch)
         rpt[i] = fresh[i] = 0;
         hit[i] = 0;
         for (uint32_t k = 0; k < GR_NOTES; k++) snd[i][k] = 0;
+        for (uint32_t k = 0; k < AHEAD; k++) ahead[i][k] = 0;
     }
+    n_held = 0;
     oq_w = oq_r = 0;
     gr_run = 0; t_req = REQ_NONE; t_next = t_next_e = NONE; clk_age = 0xFF; live_want = 0; live = 0;
     mute_want = go_want = t_live = t_muted = 0;

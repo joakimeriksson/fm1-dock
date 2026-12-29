@@ -25,6 +25,16 @@ static void fx(uint32_t t, uint32_t c, uint32_t v) { printf("%lu F %u %u %u\n", 
 static void tick(void) { printf("%lu T\n", at); }
 static void midi(uint32_t a, uint32_t b, uint32_t c) { printf("%lu M %02x %u %u\n", at, a, b, c); }
 #ifndef USE_TRACKER
+static void rows_out(uint32_t sc, uint32_t t)   /* a scene's note clip: its id, how many use it, its rows */
+{
+    uint32_t id = gr_song.scene[sc].note[t];
+    printf("%lu C %u %u %u %u", at, sc, t, id, gr_uses(id));
+    for (uint32_t r = 0; id && r < GR_ROWS; r++) {
+        const uint8_t *b = &gr_song.clip[id - 1u].b[r * 4u];
+        if (b[0] | b[1] | b[2] | b[3]) printf(" %u:%u,%u,%u,%u", r, b[0], b[1], b[2], b[3]);
+    }
+    puts("");
+}
 static uint8_t z[40000];
 static uint32_t zn, zr;
 static void zput(uint32_t b) { z[zn++] = (uint8_t)b; }
@@ -72,7 +82,11 @@ int main(int argc, char **argv)
           while (sscanf(p, " %c%lu:%d%n", &k, &when, &v, &n) == 3) {
               if (when == b) { if (k == 'q') gr_queue((uint32_t)v); if (k == 't') gr_transpose(v); if (k == 's') gr_halt();
                                if (k == 'l') gr_loop_scene((uint32_t)v); if (k == 'e') gr_queue_song((uint32_t)v); if (k == 'm') gr_mute((uint32_t)v); if (k == 'z') ztrip();
-                               if (k == 'p') gr_play((uint32_t)v); }
+                               if (k == 'p') gr_play((uint32_t)v);
+                               if (k == 'k') { at = b * 256ul; printf("%lu K %u %d %d %d\n", at, gr_key((uint32_t)v >> 16, (uint32_t)v >> 8 & 255u, (uint32_t)v & 255u), v >> 16, v >> 8 & 255, v & 255); }
+                               if (k == 'c') { at = b * 256ul; printf("%lu E %u\n", at, gr_empty((uint32_t)v >> 8, (uint32_t)v & 255u)); }
+                               if (k == 'x') gr_key_end();
+                               if (k == 'd') rows_out((uint32_t)v >> 8, (uint32_t)v & 255u); }
               p += n; } }
 #else
         (void)script;
