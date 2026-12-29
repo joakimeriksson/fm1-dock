@@ -20,7 +20,7 @@ The sectors that differ from the package's fresh flash are the ?flash= file (rec
 at most 256). The scripts are the unit's own keys only (no MIDI: fm1-emu's page has no USB entries in a script).
 
   tools/tryit_varia.py OUT_DIR --fwsc PKG [--smk37 PKG] [--check DIR] [--mhz 240]
-      OUT_DIR/varia-fm1.flash, play-fm1.txt (FX x8 to the TRACKER, GLO the song view, PLAY: the song from the top);
+      OUT_DIR/varia-fm1.flash, play-fm1.txt (PLAY: the song from the top);
       with --smk37: varia-smk37.flash, play-smk37.txt; the packages copied in; index.json for the page;
       --check DIR: each flash booted again in fm1-live at --mhz, the script played: DIR/<board>.wav, .png (it
       fails if a second after 6 s is silent)
@@ -51,10 +51,9 @@ SONG = SRC / "modules/varia/songs/lift-off.hbk"
 SECTOR = 4096
 MAX_SECTORS = 256                               # fm1-emu web/tryout.js parseSectors
 
-# the visitor's script: from VARIA's PLAY page, FX eight times to the TRACKER page (MULTI's PATCHES, LEVELS, KEYS,
-# the DRUMS pages to KIT, then TRACKER), GLO its song view, PLAY: the song from the top. Then the unit is the visitor's.
-PLAY_FM1 = ["FX"] * 8 + ["GLO", "PLAY"]
-PLAY_SMK = ["FX"] * 8 + ["GLOBE", "SEQPLAY"]
+# the visitor's script: PLAY on VARIA's PLAY page, the song from the top. Then the unit is the visitor's.
+PLAY_FM1 = ["PLAY"]
+PLAY_SMK = ["SEQPLAY"]
 SCRIPT_AT, SCRIPT_STEP = 2500, 250              # ms after the boot (VARIA is up by ~1.2 s), between the presses
 
 

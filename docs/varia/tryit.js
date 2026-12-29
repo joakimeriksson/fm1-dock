@@ -143,9 +143,9 @@ export async function mount(root = document.getElementById("tryit-app")) {
   function show() {
     for (const b of root.querySelectorAll("[data-board]")) b.setAttribute("aria-pressed", String(b.dataset.board === S.board));
     for (const b of root.querySelectorAll("[data-song]")) b.setAttribute("aria-pressed", String((b.dataset.song === "1") === S.song));
-    const B = BOARDS[S.board], btn = S.board === "fm1" ? "FX eight times, GLO, PLAY" : "FX eight times, GLOBE, SEQ PLAY";
+    const B = BOARDS[S.board], btn = S.board === "fm1" ? "PLAY" : "SEQ PLAY";
     $(".vt-what").textContent = S.song
-      ? `VARIA on an emulated ${B.label}; after the boot it presses ${btn}: the TRACKER page plays Lift Off (128 BPM, 94 s). Then it is yours.`
+      ? `VARIA on an emulated ${B.label}; after the boot it presses ${btn}: the song Lift Off plays (128 BPM, 94 s). Then it is yours.`
       : `VARIA on an emulated ${B.label}, on its PLAY page: play it and turn through its 9 own patches and the 64 of the set.`;
     $("[data-act=open]").href = emulatorUrl(index, S.board, { song: S.song }).href;
     $(".vt-keys").innerHTML = HOW[S.board];

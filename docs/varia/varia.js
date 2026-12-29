@@ -225,7 +225,7 @@ async function loadSong(bytes, title) {
     const kept = new Set(entries.map((e) => e.idx));
     for (const b of (await S.dock.banks()).banks)
       if (b.name === NAME && SONG_BANKS.includes(b.idx) && !kept.has(b.idx)) await S.dock.bankErase(b);
-    return `${title} is on the unit. To play it: FX until the screen says PAT or SONG, GLO (SMK-37: GLOBE) if it says PAT, then PLAY (SEQ PLAY).`;
+    return `${title} is on the unit. To play it: PLAY (SMK-37: SEQ PLAY) on VARIA's main page; again stops it.`;
   });
 }
 

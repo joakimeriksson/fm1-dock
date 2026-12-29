@@ -103,6 +103,11 @@ void tr_ui(uint32_t ev, int32_t arg);           /* the page's controls (docs/TRA
 void tr_draw(uint32_t full);                    /* the page */
 uint32_t tr_buttons(uint32_t *lit);             /* the page's buttons that do something now (bit id), *lit those lit
                                                  * (PLAY playing, REC editing, GLO the song): for a host of its own lights */
+#if TR_SONG_KEY                                 /* (a host whose own page plays the song: VARIA's PLAY; main loop) */
+uint32_t tr_has_song(void);                     /* the song has more than one place, or something in its first pattern */
+void tr_view(uint32_t song);                    /* the page on the song view (1) or the pattern (0) */
+void tr_song_key(void);                         /* the song from the top, or whatever plays stopped */
+#endif
 void tr_flush(void);                            /* what it played, out over MIDI (main loop: before and after drawing) */
 
 #endif

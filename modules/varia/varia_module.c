@@ -263,6 +263,7 @@ static volatile uint32_t cut_reset;             /* the song stopped: every part'
 static int16_t cbase[NPARTS][4];                /* each part's cutoffs as its patch has them (CC 74 moves from them) */
 static uint8_t cut_cc[NPARTS] = {64, 64, 64, 64};
 static uint32_t tk_off;                         /* where in the block the row plays */
+static int splash(void);
 static uint32_t t_sv, t_ed;                     /* the tracker's song view, its editing (its GLO, its REC: followed) */
 static void cut_base(uint32_t k)                /* part k's patch as loaded: CC 74 moves its cutoffs from here */
 {
@@ -2269,11 +2270,12 @@ static void ui(uint32_t ev, int32_t arg)
                                                  * PLAY), OCT- / OCT+ (the keys) and the SMK-37's own buttons (< >) */
     if (sec == SEC_TRACK && (kind == HB_EV_ENC || ((kind == HB_EV_BTN_DOWN || kind == HB_EV_BTN_UP) && id != HB_BTN_HOME
                                                    && id != HB_BTN_OCT_DOWN && id != HB_BTN_OCT_UP && id < HB_BTN_KNOB_BANK))) {
-        if (kind == HB_EV_BTN_DOWN && id == HB_BTN_FX && !t_sv && !t_ed) {   /* FX (not editing, not the song view):
+        if (kind == HB_EV_BTN_DOWN && id == HB_BTN_FX && !t_ed) {   /* FX (not editing):
                                                  * on round the pages, to MULTI (as from DRUMS' KIT to here) */
             sec = SEC_MULTI; pg[SEC_MULTI] = 0; ui_gen++;
             return;
         }
+        if (id == HB_BTN_EDIT && t_sv && !t_ed && kind != HB_EV_ENC) return;   /* (the song's order: changed with REC on only) */
         if (kind == HB_EV_BTN_DOWN && id == HB_BTN_GLO) t_sv ^= 1u;   /* (its song view, its editing, followed) */
         if (kind == HB_EV_BTN_DOWN && id == HB_BTN_REC) t_ed ^= 1u;
         tr_ui(ev, arg);
@@ -2328,6 +2330,7 @@ static void ui(uint32_t ev, int32_t arg)
         case HB_BTN_SAVE: if (sec == SEC_SAVE) do_save(); else goto_sec(SEC_SAVE); return;
         case HB_BTN_PLAY:
             if (sec == SEC_STEP) { keys_play ^= 1u; ui_gen++; }   /* the step editor's keys: steps / notes */
+            TRACK(else if (sec == SEC_PLAY && !splash()) { if (tr_run || tr_has_song()) tr_song_key(); })   /* the song: from the top / stopped */
             else goto_sec(SEC_PLAY);
             return;
         case HB_BTN_FX:                         /* MULTI: the parts; again: its next page (DRUMS: after KEYS) */
@@ -2942,7 +2945,7 @@ static void draw_step_page(void)
 /* PLAY: a splash while VARIA starts (its wordmark, its version, the tables' build as a bar), then the patch: its
  * label and number, its name, its partials as waveform icons (the pairs' link between), the voices and both cores as
  * bars (at most every 200 ms: draw()), the four knobs' values */
-#define VARIA_VERSION "0.4.1"
+#define VARIA_VERSION "0.4.2"
 static uint32_t t_start;
 static uint32_t played;                         /* VARIA has played since it started (a patch change: no splash) */
 static int splash(void)
@@ -3062,7 +3065,7 @@ static void draw_play(void)
     {                                           /* the legend (as draw_legend(220); beside the SMK-37's faders) */
         int32_t w = smk ? 152 : 240;
         H->cv_begin(w, 18, 0);
-        cv_center(0, 1, w, 0, legend(), HB_RGB(235, 200, 110));
+        cv_center(0, 1, w, 0, legend(), TRACK(tr_run ? HB_RGB(110, 220, 120) :) HB_RGB(235, 200, 110));
         H->cv_blit(0, 220);
     }
 }
@@ -3367,6 +3370,7 @@ static void pc_sync(void)
         mine.keys = settings.keys;
         __builtin_memcpy(&mine.kit, &dcfg, sizeof dcfg);
         was_run = 1;
+        ui_gen++;                               /* (PLAY's page says it plays) */
     } else if (!tr_run && was_run) {
         was_run = 0;
         for (uint32_t k = 0; k <= NPARTS; k++) pc_req[k] = 0;
@@ -3552,7 +3556,10 @@ static void leds(void)
 static const char *legend(void)                 /* what the buttons do on this page, a line */
 {
     switch (sec) {
-    case SEC_PLAY: return smk ? "FX: MULTI > DRUMS" : "FX: MULTI > DRUMS > TRACK";
+    case SEC_PLAY:
+        TRACK(if (tr_run) return smk ? "SEQ PLAY: STOP" : "PLAYING   PLAY: STOP";
+              if (tr_has_song()) return smk ? "SEQ PLAY: SONG" : "PLAY: SONG   FX: MULTI";)
+        return smk ? "FX: MULTI > DRUMS" : "FX: MULTI > DRUMS > TRACK";
     case SEC_SEL: return "SEL: PART   K2: MUTE";
     case SEC_EDIT: return "EDIT: NEXT   HOLD: MATRIX";
     case SEC_MTX: return "EDIT: SLOT   ALG: ROW";
@@ -3804,7 +3811,7 @@ static int init(const hb_host_t *h)
     va_set_tempo((float)settings.tempo);
     __builtin_memset(key_on, HB_NO_NOTE, sizeof key_on);
     hb_play_entry(H, key_play);                 /* PLAY's arpeggio and sequencer play VARIA (key_play) */
-    TRACK(tr_init(H, &TKCB, TCH, HB_TOP + 16); tr_load(); tr_set_mask(0x1Fu);)   /* (its page under the legend) */
+    TRACK(tr_init(H, &TKCB, TCH, HB_TOP + 16); tr_load(); tr_set_mask(0x1Fu); tr_view(t_sv = tr_has_song());)   /* (its page under the legend) */
     keys_to(settings.keys);
     octave_k = 2;
     sec = SEC_PLAY;

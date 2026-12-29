@@ -37,7 +37,7 @@
       <h1 id="top-h">VARIA<br><span>four partials, four parts.</span></h1>
       <p class="lede">A four-partial virtual-analog synth for the M-VAVE FM-1 and SMK-37 on fm1-dock.</p>
       <ul class="va-facts" aria-label="At a glance">
-        <li class="pill acc">version 0.4.1, for feedback</li>
+        <li class="pill acc">version 0.4.2, for feedback</li>
         <li class="pill">GPL-3.0</li>
         <li class="pill">by Joakim Eriksson</li>
       </ul>
@@ -183,12 +183,11 @@
     <div class="box">
       <div class="box-h"><h3>4. Play the song</h3></div>
       <ol class="va-req">
-        <li><b>HOME</b> (SMK-37: <b>PATCH</b>), a short press: VARIA's PLAY page.</li>
-        <li><b>FX</b>, up to 8 times: stop when the screen's top says <b>PAT</b> or <b>SONG</b> and the BPM.</li>
-        <li>If it says PAT, <b>GLO</b> (SMK-37: <b>GLOBE</b>) once: now it says <b>SONG</b>. If it already does, leave it.</li>
-        <li><b>PLAY</b> (SMK-37: <b>SEQ PLAY</b>) starts the song, and stops it.</li>
+        <li>On VARIA's main page, press <b>PLAY</b> (SMK-37: <b>SEQ PLAY</b>): the song plays from the top.</li>
+        <li>Press it again: it stops.</li>
       </ol>
-      <p class="dim">In SONG, each FX press adds a pattern to the song. Pressed it once too often? Load the song again.</p>
+      <p class="dim">On another page? The first press goes to the main page. This needs VARIA 0.4.2: with an older one,
+        press Install VARIA first.</p>
     </div>
     <div class="box">
       <div class="box-h"><h3>What it needs</h3></div>
@@ -228,8 +227,8 @@
         <tr><td>FX again</td><td>FX again</td><td>DRUMS: SOUND, SHAPE, MIX, KIT. SELECT the instrument, ALGORITHM plays it</td></tr>
         <tr><td>FX again</td><td>FX again</td><td>TRACKER: the song editor (after DRUMS' KIT; FX &times;8 from PLAY)</td></tr>
         <tr><td>KEYS = DRUMS</td><td>KEYS = DRUMS</td><td>MULTI's KEYS on 5: the keys play the kit; OCT&minus; twice puts it on the keys. The SMK-37's pads always do</td></tr>
-        <tr><td>GLO</td><td>GLOBE</td><td>On the TRACKER page: the song view (the order of patterns)</td></tr>
-        <tr><td>PLAY</td><td>SEQ PLAY</td><td>On the TRACKER page: play and stop the pattern, or the song from the song view</td></tr>
+        <tr><td>GLO</td><td>GLOBE</td><td>On the TRACKER page: the song view (the order of patterns; with REC on, FX adds a place and EDIT takes one out) or one pattern</td></tr>
+        <tr><td>PLAY</td><td>SEQ PLAY</td><td>On the PLAY page: play and stop the song. On the TRACKER page: the song, or the pattern when GLO shows one</td></tr>
         <tr><td>REC</td><td>REC</td><td>On the TRACKER page: record; the keys write the cell, then the next row</td></tr>
         <tr><td>SAVE</td><td>BT</td><td>The patch (a name, then SAVE again); on the TRACKER page the song to flash</td></tr>
         <tr><td>HOME</td><td>PATCH</td><td>Short: back to PLAY. Held: fm1-dock's list of synths</td></tr>
@@ -295,7 +294,7 @@
 
 <section id="feedback" aria-labelledby="feedback-h">
   <div class="sec-h"><h2 id="feedback-h">Feedback</h2></div>
-  <p class="sub">This is 0.4.1. Open an issue on <a href="https://github.com/joakimeriksson/fm1-dock/issues">GitHub</a>
+  <p class="sub">This is 0.4.2. Open an issue on <a href="https://github.com/joakimeriksson/fm1-dock/issues">GitHub</a>
     titled &ldquo;VARIA: &hellip;&rdquo;, with your unit (FM-1, or the SMK-37 model), the patch and what you did.</p>
   <div class="panel">
     <ul class="va-list">
