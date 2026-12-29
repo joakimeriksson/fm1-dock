@@ -406,7 +406,10 @@ typedef char gr_rows_ok[(sizeof(uint32_t) * 2u + 16u + sizeof(gr_loop_t) * GR_LO
 static void row_put(gr_clip_t *c, uint32_t r, const uint8_t *b)
 {
     union { uint8_t b[4]; uint32_t w; } u = {{b[0], b[1], b[2], b[3]}};
-    *(volatile row_t *)(void *)c->note[r].n = u.w;
+    row_t *w = (row_t *)(void *)c->note[r].n;
+    BARRIER();                                  /* (one store of an aligned word: the audio interrupt reads the old row or the new) */
+    *w = u.w;
+    BARRIER();
 }
 static struct { uint8_t tr, note; } held[8];    /* the take's keys down */
 static uint32_t n_held, on_at, on_fired;        /* where the last one was written (scene | row << 8), and when */
