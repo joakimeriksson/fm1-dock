@@ -577,6 +577,45 @@
   "accent": "#3cdcbe",
   "alt": "ESQ-1's screen: fourteen-segment characters, the sequencer playing The Entertainer at 84"
  },
+ "carpenterian": {
+  "file": "carpenterian.dock",
+  "version": "4",
+  "source": "modules/carpenterian: Santein/emuwave 791f7b6 (instruments/carpenterian), fm1-dock",
+  "by": "Santein",
+  "songs": "",
+  "title": "CARPENTERIAN",
+  "module": "CARPENTERIAN",
+  "author_url": "https://github.com/Santein",
+  "original": "https://github.com/Santein/emuwave/tree/main/instruments/carpenterian",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/Santein/emuwave/tree/main/instruments/carpenterian"
+   },
+   {
+    "label": "Emuwave",
+    "url": "https://santein.github.io/emuwave/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "8 (poly), and the pulse",
+  "description": "A night synth in the manner of the late-seventies horror and action scores: eight detuned voices doubled by a piano, a pulsing ostinato under your lowest key, DMX-style drums.",
+  "more": "The eight voices are detuned saws, squares and PWM under a slow resonant filter, with analog drift. THE PULSE plays a bass or piano ostinato (eighths, sixteenths, octaves, 3+2 in 5/4, half-steps, gallops); the drums play heartbeat, ticking clock, stalk, march and drive. The STINGER is a jump-scare cluster with a boom; a big dark hall, an echo and a chorus. It opens with its title coming at you out of the black, and a foggy street at night that your notes light like headlights.",
+  "save": "Press SAVE: the sound goes into a USER slot (PRESETS past the twelve). Edits are kept by themselves.",
+  "tags": [
+   "poly",
+   "horror",
+   "film score",
+   "5/4",
+   "sequencer",
+   "drums"
+  ],
+  "kind": "analog",
+  "untested": true,
+  "screenshot": "media/screen_carpenterian.png",
+  "accent": "#ff6418",
+  "alt": "CARPENTERIAN's screen: a street at night in the fog, its windows and lamp lit"
+ },
  "arp2600": {
   "file": "arp2600.dock",
   "version": "1",
