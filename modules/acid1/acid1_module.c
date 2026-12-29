@@ -283,6 +283,37 @@ static void render(int32_t *out, uint32_t n)
     }
 }
 
+#ifdef HB_PART
+/* a pack may render this part on the second core (modules/lib/pack.c, PACK_CORE1): all that render() changes, kept
+ * before the job and put back when core 1 did not finish it, so that the same block is made again from its start.
+ * Both from the pack's render() only, with no job out (the main loop is held off: nothing else writes here) */
+static struct {
+    ac_voice_t voice;
+    seq_t seq;
+    __typeof__(stk) stk;
+    int n_stk, cur_note, pedal, seq_owns;
+    uint32_t playing, r_tail;
+} kept;
+void acid1_keep(void)
+{
+    uint32_t i;
+    kept.voice = voice;
+    kept.seq = seq;
+    for (i = 0; i < STACK; i++) kept.stk[i] = stk[i];
+    kept.n_stk = n_stk; kept.cur_note = cur_note; kept.pedal = pedal; kept.seq_owns = seq_owns;
+    kept.playing = playing; kept.r_tail = r_tail;
+}
+void acid1_put_back(void)
+{
+    uint32_t i;
+    voice = kept.voice;
+    seq = kept.seq;
+    for (i = 0; i < STACK; i++) stk[i] = kept.stk[i];
+    n_stk = kept.n_stk; cur_note = kept.cur_note; pedal = kept.pedal; seq_owns = kept.seq_owns;
+    playing = kept.playing; r_tail = kept.r_tail;
+}
+#endif
+
 /* realtime MIDI, in the audio interrupt (HB_F_MIDI_RT); the rest in the main loop */
 static void note(uint32_t ch, uint32_t key, uint32_t vel);
 static void cc(uint32_t ch, uint32_t num, uint32_t val);

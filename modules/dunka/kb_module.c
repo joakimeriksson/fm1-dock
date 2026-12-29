@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* KITBOX: an 808 / 909-style drum machine, every voice synthesized (kb_engine.c), as a fm1-dock module.
+/* DUNKA: an 808 / 909-style drum machine, every voice synthesized (kb_engine.c), as a fm1-dock module.
  * The wrapper's pattern (strikes passed to the engine, the screen by kk_ui.h, the kit on the PRESETS encoder) is
  * fm1-dock's modules/robodrums rd_module.c (GPL-3.0-only, fm1-dock).
  *
@@ -128,7 +128,7 @@ static void draw(uint32_t full)
         if (drawn_sel != sel || drawn_mode != p->mode || drawn_kit != kb.kit_no) {
             char t[24], *q = kk_put_s(t, VNAME[sel]);
             kk_put_s(q, sel == KB_COW ? "" : p->mode ? "  909" : "  808");
-            kk_head(H, "KITBOX", kb.kit.name, "", t);
+            kk_head(H, "DUNKA", kb.kit.name, "", t);
             H->text(4, 150, 232, 0, "PRESETS / PROGRAM: KIT", KK_GREY, 1);
             H->text(4, 176, 232, 0, "BLACK KEYS / GM NOTES", KK_DIM, 1);
             for (k = 0; k < 4u; k++) drawn_vals[k] = ~0u;
@@ -151,7 +151,7 @@ static int init(const hb_host_t *h)
     for (i = 0; i < sizeof shown; i++) shown[i] = 0;
     drawn_sel = drawn_mode = drawn_kit = ~0u;
     screen_dirty = 1;
-    H->log("kitbox: ready");
+    H->log("dunka: ready");
     return 0;
 }
 static void release(void)
@@ -161,4 +161,4 @@ static void release(void)
     for (i = 0; i < sizeof shown; i++) if (shown[i]) { H->led(i, 0); shown[i] = 0; }
 }
 
-HB_DESC = {HB_ABI, "KITBOX", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+HB_DESC = {HB_ABI, "DUNKA", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};

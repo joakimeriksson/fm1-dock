@@ -155,6 +155,10 @@ static void give(uint32_t how, uint32_t st, uint32_t d1, uint32_t d2)   /* (to t
 /* ---- the tracker's song (the pack's bank): tracker.c plays the first four parts, by these */
 #define S tr_song
 #ifdef PACK_GROOVE
+static uint8_t cut[8];                          /* what a song takes off a part's level, 0..127: 127 less its CC 7 */
+static uint8_t drv[8];                          /* a part's DRIVE, 0..127: a song's CC 12 on its track (0: off) */
+#endif
+#ifdef PACK_GROOVE
 /* the groove's tracks: the part on channel 10 is the drums' (the last), the others the pitched ones, in their order */
 static uint8_t tpart[GR_TRACKS];                /* a track's part; 0xFF none */
 static uint32_t tracks_of(uint8_t *ch)          /* fills tpart and each track's channel (0xFF none); the tracks played */
@@ -171,6 +175,8 @@ static void tr_note_cb(uint32_t tr, uint32_t n, uint32_t vel) { if (tpart[tr] < 
 static void tr_fx_cb(uint32_t tr, uint32_t c, uint32_t v)
 {
     if (tpart[tr] >= N_PART) return;
+    if (c == 12u) { drv[tpart[tr]] = (uint8_t)(v & 127u); return; }
+    if (c == 7u && PART[tpart[tr]].ch != 9u) { cut[tpart[tr]] = (uint8_t)(127u - (v & 127u)); return; }   /* (the drums have their own) */
     if (c == TR_PC) give(Q_MIDI, 0xC0u | PART[tpart[tr]].ch, v, 0);
     else give(Q_CC, PART[tpart[tr]].ch, c, v);
 }
@@ -290,17 +296,99 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
 /* a part's level: 0..100 %, a square law (100: as the part makes it, rendered straight into the block; 0: rendered
  * all the same, its time kept, and not heard) */
 static int32_t pbuf[2u * 256u];                 /* (a part below 100 %: rendered here first) */
+static uint32_t part_level(uint32_t i)
+{
+#ifdef PACK_GROOVE
+    return lv.lvl[i] * (127u - cut[i]) / 127u;  /* (the song's own balance, under the mix page's) */
+#else
+    return lv.lvl[i];
+#endif
+}
+/* a part's own overdrive, before its level: lifted 1x to 20x (slowly at first), shaped by FXDRIVE's smooth cubic
+ * (1.5 x - 0.5 x^3, flat at the top), and set back so that it gets dense rather than loud. It keeps nothing from one
+ * sample to the next: a block made again (c1_take) is the same */
+#ifdef PACK_GROOVE
+static uint32_t driven(uint32_t i) { return drv[i]; }
+static void drive(uint32_t i, int32_t *b, uint32_t k)
+{
+    int32_t d = drv[i], g = 256 + d * d * 4864 / 16129, back;
+    uint32_t j;
+    if (!d) return;
+    back = 256 * 256 / (256 + (g - 256) * 2 / 5);   /* Q8: 1 / (1 + 0.4 (g - 1)), at least 0.42 */
+    if (back < 108) back = 108;
+    for (j = 0; j < 2u * k; j++) {
+        int32_t t = (b[j] * g) >> 8;            /* (a part's peaks are below 2^18: no overflow) */
+        if (t > 32767) t = 32767;
+        if (t < -32767) t = -32767;
+        t = (3 * t - ((((t * t) >> 15) * t) >> 15)) >> 1;
+        b[j] = (t * back) >> 8;
+    }
+}
+#else
+static uint32_t driven(uint32_t i) { (void)i; return 0; }
+static void drive(uint32_t i, int32_t *b, uint32_t k) { (void)i; (void)b; (void)k; }
+#endif
 static void render_part(uint32_t i, int32_t *out, uint32_t k)
 {
-    uint32_t l = lv.lvl[i], j;
+    uint32_t l = part_level(i), j;
     int32_t g;
-    if (l >= 100u) { PART[i].m->render(out, k); return; }
+    if (l >= 100u && !driven(i)) { PART[i].m->render(out, k); return; }
     for (j = 0; j < 2u * k; j++) pbuf[j] = 0;
     PART[i].m->render(pbuf, k);
+    drive(i, pbuf, k);
     g = (int32_t)(l * l * 4096u / 10000u);     /* Q12 */
     if (g)
         for (j = 0; j < 2u * k; j++) out[j] += (pbuf[j] * g) >> 12;
 }
+
+#ifdef PACK_CORE1
+/* one part on the second core while core 0 renders the others: module.cfg's -DPACK_CORE1=acid1, a part whose render()
+ * calls nothing of the host's and that has acid1_keep() / acid1_put_back(): what its render() changes, kept before the
+ * job and put back when core 1 did not finish it (then it is held for good, and the part renders here, as it does
+ * when there is no second core). The samples are the same either way */
+#define C1_CAT_(a, b) a##b
+#define C1_CAT(a, b) C1_CAT_(a, b)
+#define C1_PART C1_CAT(pack_, PACK_CORE1)
+#define C1_KEEP C1_CAT(PACK_CORE1, _keep)
+#define C1_PUT_BACK C1_CAT(PACK_CORE1, _put_back)
+void C1_KEEP(void);
+void C1_PUT_BACK(void);
+static int32_t c1_buf[2u * 256u];
+static uint8_t c1_held;                         /* core 1 let a job go: not asked again */
+static uint32_t c1_i;                           /* its number */
+static void c1_job(uint32_t k)
+{
+    uint32_t j;
+    for (j = 0; j < 2u * k; j++) c1_buf[j] = 0;
+    C1_PART.render(c1_buf, k);
+    drive(c1_i, c1_buf, k);
+}
+static int c1_give(uint32_t i, uint32_t k)      /* 1: core 1 has part i */
+{
+    c1_i = i;
+    if (c1_held || k > 256u || !HB_HOST_HAS(H, c1_wait))
+        return 0;
+    C1_KEEP();
+    return H->c1_run(c1_job, k);
+}
+static void c1_take(uint32_t i, int32_t *out, uint32_t k)   /* waited for, and added at the part's level */
+{
+    uint32_t l = part_level(i), j;
+    int32_t g = (int32_t)(l * l * 4096u / 10000u), bad = H->c1_wait();
+    if (bad) c1_held = 1;
+#ifdef PACK_C1_REDO                             /* (a test build: every job made again, as if it had not been finished) */
+    bad = 1;
+#endif
+    if (bad) {
+        C1_PUT_BACK();
+        c1_job(k);
+    }
+    if (l >= 100u)
+        for (j = 0; j < 2u * k; j++) out[j] += c1_buf[j];
+    else if (g)
+        for (j = 0; j < 2u * k; j++) out[j] += (c1_buf[j] * g) >> 12;
+}
+#endif
 
 static void render(int32_t *out, uint32_t n)
 {
@@ -324,9 +412,17 @@ static void render(int32_t *out, uint32_t n)
     if ((r & TR_OWN) && (r & (TR_STARTED | TR_STOPPED))) rt_parts(r & TR_STOPPED ? 0xFCu : 0xFAu);
     while (done < n) {
         uint32_t k = tr_step(n - done);         /* (the rows due: played; with our clock to the parts) */
+        uint32_t c1 = N_PART;                   /* the part core 1 has (N_PART: none) */
+#ifdef PACK_CORE1
         for (i = 0; i < N_PART; i++)
-            if (on_mask >> i & 1u)
+            if (PART[i].m == &C1_PART && (on_mask >> i & 1u) && c1_give(i, k)) c1 = i;
+#endif
+        for (i = 0; i < N_PART; i++)
+            if ((on_mask >> i & 1u) && i != c1)
                 render_part(i, out + 2u * done, k);
+#ifdef PACK_CORE1
+        if (c1 < N_PART) c1_take(c1, out + 2u * done, k);
+#endif
         done += k;
     }
     in_irq = 0;

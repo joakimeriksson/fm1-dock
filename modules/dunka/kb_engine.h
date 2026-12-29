@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* KITBOX: an integer engine of struck drum voices in the manner of the Roland TR-808 and TR-909, every voice
+/* DUNKA: an integer engine of struck drum voices in the manner of the Roland TR-808 and TR-909, every voice
  * synthesized, each switchable between the two machines' ways (kb_vpar_t.mode).
  *
  * The layout (strike requests from the main loop counted through to render(), a kit of per-voice tune / decay /

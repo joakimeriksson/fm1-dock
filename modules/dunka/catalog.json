@@ -1,6 +1,6 @@
 {
-  "title": "KITBOX",
-  "module": "KITBOX",
+  "title": "DUNKA",
+  "module": "DUNKA",
   "by": "Joakim Eriksson",
   "author_url": "https://github.com/joakimeriksson",
   "license": "GPL-3.0-only; its engine's layout from fm1-dock's ROBODRUMS (GPL-3.0-only)",
@@ -11,6 +11,6 @@
   "tags": ["drums", "vintage"],
   "kind": "analog",
   "accent": "#ff7a1a",
-  "alt": "KITBOX's screen: the kit, the selected voice and its 808 or 909 way, and its TUNE, DECAY, TONE and LEVEL",
+  "alt": "DUNKA's screen: the kit, the selected voice and its 808 or 909 way, and its TUNE, DECAY, TONE and LEVEL",
   "links": [{"label": "source", "url": "https://github.com/joakimeriksson/fm1-dock-mf/tree/main/modules/kitbox"}]
 }

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The KITBOX engine (kb_engine.h).
+/* The DUNKA engine (kb_engine.h).
  *
  * Adapted from fm1-dock's modules/robodrums/rd_engine.c (GPL-3.0-only, fm1-dock): expo(), the strike requests
  * taken at the top of render(), the shared noise, the Chamberlin SVF and the output stage. The voices are new,

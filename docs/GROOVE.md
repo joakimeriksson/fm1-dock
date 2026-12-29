@@ -11,10 +11,10 @@ have the same FX numbers, clock, swing and repeats.
 | The song | an order of patterns | a chain of scenes, with times, mutes and loops |
 | The same bass in another key | another pattern | the same clip, another transpose |
 | RAM, five tracks | 41,160 bytes (VARIA's 64 patterns) | 17,896 bytes (255 clips, 64 scenes) |
-| A page on the unit | writes the cells | plays the scenes (writing a clip: not yet) |
+| A page on the unit | writes the cells | plays the scenes (writing a clip: `gr_key()`, no buttons yet) |
 
-**Status:** GROOVEBOX (`modules/groovebox`) plays it. Everything here has run on a computer only: not built for the FM-1,
-not in fm1-emu, its load not measured.
+**Status:** GUNGA (`modules/gunga`) plays it, built for the FM-1 and measured in fm1-emu (docs/GROOVEBOX-PLAN.md);
+not yet on an FM-1. Writing a clip is in `groove.c`, with its tests; its buttons are not on the page yet.
 
 ## The format: `gr_song_t` ("GRV1", little endian)
 
@@ -35,7 +35,11 @@ do (`TR_OFF`, `TR_PC`, `TR_RPT`, `TR_SWG`), with two more:
 - **Slide** (`GR_SLD`, FX 131): the row's note is struck before the one held is let go. A mono synth with legato glides
   (ACID1). A slide to the note already held lets it go on.
 
-Velocity 0 is the song's `vel`: 90 in a new one, since ACID1 and KITBOX play 100 and up as an accent; a converted song has
+In a song two numbers are the pack's own (`modules/lib/pack.c`, not sent to the part): **CC 12**, the part's DRIVE (0 off,
+127 about 20 times into a smooth shaper), and **CC 7** on a pitched track, its level under the mix page's (DUNKA has a
+CC 7 of its own).
+
+Velocity 0 is the song's `vel`: 90 in a new one, since ACID1 and DUNKA play 100 and up as an accent; a converted song has
 the tracker's 100. A clip does not say which kind it is: the slot naming it does.
 The bytes given as 0 are reserved: write 0.
 
@@ -77,6 +81,23 @@ channel 10 is track 5, the others tracks 1..4 in their order. `-DGR_DEFAULT_SONG
 
 One clip may be in many scenes, and an edit is heard in all of them. An editor should show `gr_uses(id)` and offer a copy
 when it is above 1. Recording into a transposed scene must take `semi` (and the live transpose) off each note first.
+`gr_key()` and `gr_empty()` do both.
+
+## Writing a clip
+
+`gr_key(track, note, vel)` writes a key played while the groove runs over what the clip holds. It does not play the key:
+the module does.
+
+- **The nearest row:** past a row's middle it is the next one, the next scene's first row at the end.
+- **Early:** the key has just been heard, so its own row does not strike it again. From the next time round it does.
+- **Length:** the last key up writes an OFF on the nearest row, a row after the key at least, if that row is empty. OFFs
+  from before that lie under the key go. A key held a whole bar writes none. Drums have no OFFs.
+- **A row holds three notes** and one velocity, the newest key's; a fourth note takes the oldest one's place.
+- **Drums** become hits. A note that is not one of the song's 16 drums is not written (`GR_W_RANGE`).
+- **Shared clips** are copied to a free one before the first change, so the other scenes keep theirs. With no clip free
+  nothing is written (`GR_W_FULL`), and the setup scene is never written in (`GR_W_SETUP`).
+- **`gr_empty(scene, track)`** gives the scene an empty clip of its own.
+- A row is written in one store, so the audio interrupt never reads half of one.
 
 ## Songs from the tracker
 
@@ -98,5 +119,5 @@ Zero-G Circuit takes 252 of the 255 clips.
 
 ## Not here yet
 
-Writing a clip on the unit, recording; a clip launched on one track alone; chance, conditions and nudge a step (as new FX numbers, 131 and
+The buttons for writing a clip; an FX clip written on the unit; a clip launched on one track alone; chance, conditions and nudge a step (as new FX numbers, 131 and
 up); a transpose that keeps to the scale (now A minor down a third is F minor).
