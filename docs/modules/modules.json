@@ -453,6 +453,45 @@
   "accent": "#f0a030",
   "alt": "BASSLINE's screen: C Minor, the Finger bass, a recorded loop playing and the Sound page"
  },
+ "effin": {
+  "file": "effin.dock",
+  "version": "4",
+  "source": "modules/effin: Santein/emuwave 791f7b6 (instruments/effin), fm1-dock",
+  "by": "Santein",
+  "songs": "",
+  "title": "EFFIN GUITARS",
+  "module": "EFFIN GUITARS",
+  "author_url": "https://github.com/Santein",
+  "original": "https://github.com/Santein/emuwave/tree/main/instruments/effin",
+  "links": [
+   {
+    "label": "source",
+    "url": "https://github.com/Santein/emuwave/tree/main/instruments/effin"
+   },
+   {
+    "label": "Emuwave",
+    "url": "https://santein.github.io/emuwave/"
+   }
+  ],
+  "license": "GPL-3.0-only",
+  "voices": "6 strings (poly, power chords, octaves), or 1 (legato, with hammer-ons)",
+  "description": "An electric guitar: six plucked strings with real pickups into a nine-pedal board, a two-stage amp and a cabinet. Bends, wah, palm mute and twelve styles, CLEAN to METAL.",
+  "more": "The pickups go from neck to bridge, humbuckers too; the pedals are COMP, WAH, DRIVE, PHASER, FLANGER, CHORUS, TREMOLO, DELAY and REVERB, and the amp has BASS, MID and TREBLE. ALGORITHM bends the notes you hold, SELECT is the wah pedal, REC held palm-mutes, PLAY is the solo boost. It opens on a painted electric guitar, lit by its own lick.",
+  "save": "Press SAVE: the sound goes into a USER slot (PRESETS past the twelve). Edits are kept by themselves.",
+  "tags": [
+   "guitar",
+   "electric",
+   "distortion",
+   "bend",
+   "pedalboard",
+   "amp"
+  ],
+  "kind": "analog",
+  "untested": true,
+  "screenshot": "media/screen_effin.png",
+  "accent": "#ff5a28",
+  "alt": "EFFIN GUITARS' screen: its title over a painted electric guitar, lit by its own lick"
+ },
  "flat20": {
   "file": "flat20.dock",
   "version": "0.3.2",
