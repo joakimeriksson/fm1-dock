@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* tests/groove_test.py's: a song file played by tracker.c (-DUSE_TRACKER) or groove.c, each callback and MIDI message
+ * with its frame, on stdout. argv: song, blocks, clock (0 our own, 1 MIDI clock), a script for groove.c's own parts */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef USE_TRACKER
+#include "../modules/lib/tracker.c"
+#define SONG tr_song
+#define BEGIN tr_begin
+#define STEP tr_step
+#define RT tr_rt
+#define FLUSH tr_flush
+#else
+#include "../modules/lib/groove.c"
+#define SONG gr_song
+#define BEGIN gr_begin
+#define STEP gr_step
+#define RT gr_rt
+#define FLUSH gr_flush
+#endif
+static unsigned long at;
+static void note(uint32_t t, uint32_t n, uint32_t v) { printf("%lu N %u %u %u\n", at, t, n, v); }
+static void fx(uint32_t t, uint32_t c, uint32_t v) { printf("%lu F %u %u %u\n", at, t, c, v); }
+static void tick(void) { printf("%lu T\n", at); }
+static void midi(uint32_t a, uint32_t b, uint32_t c) { printf("%lu M %02x %u %u\n", at, a, b, c); }
+int main(int argc, char **argv)
+{
+    static hb_host_t h;
+    static const tr_cb_t cb = {note, fx, tick, 0, 0, 0};
+    static const uint8_t ch[5] = {0, 1, 2, 3, 9};
+    unsigned long blocks = strtoul(argv[2], 0, 10), b;
+    int ext = atoi(argv[3]);
+    const char *script = argc > 4 ? argv[4] : "";
+    FILE *f = fopen(argv[1], "rb");
+    h.size = sizeof h;
+    h.midi_send = (__typeof__(h.midi_send))midi;
+#ifdef USE_TRACKER
+    tr_init(&h, &cb, ch, 0);
+#else
+    gr_init(&h, &cb, ch);
+#endif
+    if (!f || fread(&SONG, 1, sizeof SONG, f) != sizeof SONG || fgetc(f) != EOF) return 2;
+#ifdef USE_TRACKER
+    if (ext) t_song = 1; else t_req = REQ_SONG;
+#else
+    if (gr_check()) return 3;
+    if (ext) t_song = 1; else gr_play(0);
+#endif
+    if (ext) { RT(0xF8); RT(0xFA); }
+    for (b = 0; b < blocks; b++) {
+#ifndef USE_TRACKER
+        { char k; unsigned long when; int v, n; const char *p = script;   /* "q100:3 t200:-2 s400:0" */
+          while (sscanf(p, " %c%lu:%d%n", &k, &when, &v, &n) == 3) {
+              if (when == b) { if (k == 'q') gr_queue((uint32_t)v); if (k == 't') gr_transpose(v); if (k == 's') gr_halt();
+                               if (k == 'p') gr_play((uint32_t)v); }
+              p += n; } }
+#else
+        (void)script;
+#endif
+        if (ext && b % 4u == 0u) RT(0xF8);
+        BEGIN();
+        for (uint32_t d = 0, k; d < 256u; d += k) { at = b * 256ul + d; k = STEP(256u - d); if (!k) return 4; }
+        at = b * 256ul + 255u;
+        FLUSH();
+    }
+    return 0;
+}
