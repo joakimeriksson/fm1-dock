@@ -225,7 +225,7 @@ async function loadSong(bytes, title) {
     const kept = new Set(entries.map((e) => e.idx));
     for (const b of (await S.dock.banks()).banks)
       if (b.name === NAME && SONG_BANKS.includes(b.idx) && !kept.has(b.idx)) await S.dock.bankErase(b);
-    return `${title} is on the unit. On VARIA: FX until the TRACKER page, GLO for the song view, PLAY.`;
+    return `${title} is on the unit. To play it: FX until the page is TRACKER, GLO (SMK-37: GLOBE) for SONG, then PLAY (SEQ PLAY).`;
   });
 }
 
