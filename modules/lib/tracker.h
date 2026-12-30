@@ -48,6 +48,17 @@
 #endif
 #define TR_OFF 0xFFu                            /* a cell's n[0]: OFF (0: nothing, the note before goes on) */
 #define TR_PC 128u                              /* an FX's CC number: a program change (its value the program) */
+/* Song timing metadata, first row of an FX-only setup. A valid marker
+ * opts in to immediate setup and carries hundredths of a BPM (0..99).
+ * Older readers ignore the tag. Never forward it as a MIDI controller. */
+#define TR_FAST 132u
+#define TR_TIMED 255u
+static inline uint32_t tr_increment(uint32_t bpm, uint32_t fine)
+{
+    /* The existing clock uses 1024 units/BPM. Keep its residual and swing. */
+    return bpm * 1024u + (fine < 100u && bpm < 240u ? (fine * 1024u + 50u) / 100u : 0u);
+}
+
 #define TR_RPT 129u                             /* an FX's CC number: a repeat: the track's notes struck again every
                                                  * value clocks (6 a row: 3 32nds, 2 triplets, 4 16th triplets), while
                                                  * they last; 0 stops it */

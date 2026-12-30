@@ -283,3 +283,41 @@ for seed in range(60):
     t = play("gr", song([(0, 2, 0), (1, 1, 0)], semi=(3, -4)), at_ + 420, script=sc + f"s{at_ + 400}:0 z{at_ + 410}:0")
     assert t.count(" K 1 ") > 20 and not sounding(t) and "Z ok" in t, (seed, sounding(t))
 print("ok writing: nearest row, OFFs, chords, transpose, drums, shared clips copied, emptied, full, setup, 60 takes at random")
+
+# Internal start is deliberately opt-in. FX 132 on the setup row is metadata,
+# independent of the instrument mask. Both transports must agree including
+# external clock start, loop boundaries and song conversion.
+def transport_fixture(bpm, fine, length=8):
+    raw = bytearray(g.T_SIZE)
+    struct.pack_into("<IBBBB", raw, 0, g.T_MAGIC, bpm, 2, 255, 0)
+    raw[8:72] = bytes([length] + [16] * 63)
+    raw[72:74] = bytes([0, 1])
+    raw[204:206] = bytes([128, 2])  # track 0 PC, before first note
+    if fine is not None:
+        raw[228:230] = bytes([132, fine])
+    raw[840:844] = bytes([60, 0, 0, 110])
+    return bytes(raw)
+
+
+for whole, fraction in ((127, 40), (110, 0), (137, 93), (240, 99), (40, 1),
+                        (120, None), (120, 100), (120, 255)):
+    packed = transport_fixture(whole, fraction)
+    converted, _ = g.convert(packed)
+    for external in (0, 1):
+        output = play("tr", packed, 4000, external)
+        assert output == play("gr", converted, 4000, external)
+        lines = output.splitlines()
+        hits = [int(l.split()[0]) for l in lines if l.endswith(" N 0 60 110")]
+        assert hits and lines.index("0 F 0 128 2") < lines.index(f"{hits[0]} N 0 60 110")
+        assert not any(" F 3 132 " in l for l in lines)
+        if external:
+            assert hits[0] == 0 and hits[1] == 16 * 6 * 4 * 256
+        else:
+            tagged = fraction is not None and fraction < 100
+            delta = fraction if tagged and whole < 240 else 0
+            inc = 1024 * whole + (delta * 1024 + 50) // 100
+            for index, frame in enumerate(hits):
+                row = 16 * index + (0 if tagged else 8)
+                expected = row * 44100 * 15 * 1024 / inc
+                assert 0 <= frame - expected < 32, (whole, fraction, index, frame, expected)
+print("ok fast setup, fractional tempo, bounds, legacy lead-in, external clock and loop timing")

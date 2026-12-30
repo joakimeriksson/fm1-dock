@@ -82,6 +82,17 @@ static uint32_t has_setup(void)
     for (r = 0; r < S.len[p]; r++) for (tr = 0; tr < TR_TRACKS; tr++) if (S.c[p][r][tr].n[0]) return 0;
     return 1;
 }
+static uint8_t t_fine = TR_TIMED;               /* latched on transport start */
+static uint32_t tr_timing(void)
+{
+    if (!has_setup()) return TR_TIMED;
+    for (uint32_t t = 0; t < TR_TRACKS; t++)
+        for (uint32_t i = 0; i < TR_FX; i++) {
+            const uint8_t *f = S.c[S.order[0]][0][t].fx[i];
+            if (f[0] == TR_FAST && f[1] < 100u) return f[1];
+        }
+    return TR_TIMED;
+}
 static void setup_fire(void)
 {
     uint32_t p = S.order[0], r, tr, k;
@@ -169,8 +180,9 @@ static void t_start(uint32_t song, uint32_t pat, uint32_t ext)   /* ext: by MIDI
     uint32_t tr;
     t_all_off();
     for (tr = 0; tr < TR_TRACKS; tr++) rpt[tr] = 0;
+    t_fine = (uint8_t)tr_timing();
     t_song = (uint8_t)song;
-    t_setup = (uint8_t)(song && ext && has_setup());
+    t_setup = (uint8_t)(song && (ext || t_fine != TR_TIMED) && has_setup());
     t_opos = t_setup;
     t_pat = (uint8_t)(song ? S.order[t_opos] : pat);
     t_row = 0;
@@ -205,7 +217,6 @@ void tr_rt(uint32_t st)
 uint32_t tr_begin(void)
 {
     uint32_t r = 0;
-    step = (uint32_t)S.bpm * 4u * 256u;
     if (t_req) {
         uint32_t req = t_req;
         if (req == REQ_STOP) tr_stop();
@@ -213,6 +224,7 @@ uint32_t tr_begin(void)
         r = (req == REQ_STOP ? TR_STOPPED : TR_STARTED) | (clk_age > 50u ? TR_OWN : 0u);
         t_req = REQ_NONE;
     }
+    step = tr_increment(S.bpm, t_fine);
     if (clk_age < 0xFFu) clk_age++;
     return r;
 }
@@ -507,6 +519,8 @@ void tr_draw(uint32_t full)
         c = &S.c[e_pat][e_row][e_tr];
     }
     h = mix(mix(mix(mix(mix(mix(2166136261u, e_pat), S.bpm), tr_run), editing), song_view), say ? 1u + (uint32_t)say[0] : 0u);
+    uint32_t fine = tr_timing();
+    h = mix(h, fine);
     if (full || h != top_key) {
         top_key = h;
         H->cv_begin(240, 36, C_BG);
@@ -514,7 +528,8 @@ void tr_draw(uint32_t full)
         if (!song_view) o = num(o, e_pat + 1u, 1);
         o = put(o, "  ");
         o = num(o, S.bpm, 1);
-        put(o, " BPM");
+        if (fine < 100u && S.bpm < 240u) { *o++ = '.'; num(o, fine, 2); }
+        else put(o, " BPM");
         H->cv_text(4, 2, 0, t, 0xFFFFu);
         H->cv_text(140, 2, 0, say ? say : tr_run ? "PLAY" : "STOP", say ? HB_RGB(255, 210, 80) : tr_run ? HB_RGB(110, 220, 120) : C_DIM);
         if (editing) H->cv_text(204, 2, 0, "REC", HB_RGB(255, 90, 90));
@@ -549,6 +564,7 @@ void tr_draw(uint32_t full)
             if (TR_FX > 1u) { o = put(o, "  F"); o = num(o, e_fx + 1u, 1); }
             if (fx[0] == TR_PC) { o = put(o, "  PC "); num(o, fx[1], 1); }
             else if (fx[0] == TR_RPT) { o = put(o, "  RPT "); num(o, fx[1], 1); }
+            else if (fx[0] == TR_FAST) { o = put(o, " FAST "); num(o, fx[1], 2); }
             else if (fx[0] == TR_SWG) { o = put(o, "  SWG "); num(o, fx[1], 1); }
             else if (fx[0]) { o = put(o, "  CC"); o = num(o, fx[0], 1); o = put(o, "="); num(o, fx[1], 1); }
         } else {

@@ -155,6 +155,8 @@ static void draw_top(const gr_pos_t *p, uint32_t full)
     char t[24], *o;
     uint32_t q = gr_run && p->next != NONE ? p->next : NONE, h = mix(mix(mix(mix(mix(2166136261u, scene), song_mode), gr_run), q), S.bpm);
     h = mix(mix(mix(h, p->entry), S.n_chain), gr_run ? p->scene : NONE);
+    uint32_t fine = gr_timing();
+    h = mix(h, fine);
     if (!full && h == key_top) return;
     key_top = h;
     H->cv_begin(240, 40, C_BG);
@@ -163,7 +165,12 @@ static void draw_top(const gr_pos_t *p, uint32_t full)
     H->cv_text(4, 0, 1, t, C_WHITE);
     num(put(t, song_mode ? "SONG " : "LOOP "), song_mode ? (int32_t)p->entry + 1 : (int32_t)(gr_run ? p->scene : scene) + 1, 0);
     H->cv_text(164, 0, 0, t, gr_run ? C_RUN : C_DIM);
-    if (q != NONE) num(put(t, "NEXT "), (int32_t)q + 1, 0); else num(put(t, "BPM "), S.bpm, 0);
+    if (q != NONE) num(put(t, "NEXT "), (int32_t)q + 1, 0); else {
+        o = num(put(t, "BPM "), S.bpm, 0);
+        if (fine < 100u && S.bpm < 240u) {
+            *o++ = '.'; *o++ = (char)('0' + fine / 10u); *o++ = (char)('0' + fine % 10u); *o = 0;
+        }
+    }
     H->cv_text(164, 18, 0, t, q != NONE ? C_WAIT : C_DIM);
     H->cv_blit(0, 0);
 }

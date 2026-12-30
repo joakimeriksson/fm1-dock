@@ -91,6 +91,17 @@ static uint32_t has_setup(void)
         for (uint32_t r = 0; r < s->len; r++) if (clip(s->note[tr])->note[r].n[0]) return 0;
     return 1;
 }
+static uint8_t t_fine = TR_TIMED;               /* latched on transport start */
+uint32_t gr_timing(void)
+{
+    if (!has_setup()) return TR_TIMED;
+    for (uint32_t t = 0; t < GR_TRACKS; t++)
+        for (uint32_t i = 0; i < GR_FX; i++) {
+            const uint8_t *f = clip(S.scene[S.chain[0].scene].fx[t])->fx[0][i];
+            if (f[0] == TR_FAST && f[1] < 100u) return f[1];
+        }
+    return TR_TIMED;
+}
 static void setup_fire(void)
 {
     const gr_scene_t *s = &S.scene[S.chain[0].scene];
@@ -224,6 +235,7 @@ static void t_start(uint32_t song, uint32_t at, uint32_t ext)
     t_all_off();
     for (uint32_t tr = 0; tr < GR_TRACKS; tr++) rpt[tr] = 0;
     clear_loops();
+    t_fine = (uint8_t)gr_timing();
     t_song = (uint8_t)song;
     t_setup = 0;
     t_muted = 0;
@@ -231,7 +243,7 @@ static void t_start(uint32_t song, uint32_t at, uint32_t ext)
     live = live_want;
     if (song) {
         t_at = (uint8_t)(at < S.n_chain ? at : 0u);
-        if (has_setup() && (ext || t_at)) { t_setup = 1; if (!t_at) t_at = 1; }   /* (from the middle: the sounds first) */
+        if (has_setup() && (ext || t_at || t_fine != TR_TIMED)) { t_setup = 1; if (!t_at) t_at = 1; }   /* (from the middle: the sounds first) */
         enter();
     } else {
         t_scene = (uint8_t)at;
@@ -281,13 +293,13 @@ uint32_t gr_begin(void)
         for (uint32_t tr = 0; tr < GR_TRACKS; tr++) if (go >> tr & 1u) t_off(tr);
     }
     t_live = mute_want;
-    step = (uint32_t)S.bpm * 4u * 256u;
     if (req) {
         if (req == REQ_STOP) gr_stop();
         else t_start(req == REQ_SONG, t_arg, clk_age <= 50u);
         r = (req == REQ_STOP ? TR_STOPPED : TR_STARTED) | (clk_age > 50u ? TR_OWN : 0u);
         t_req = REQ_NONE;
     }
+    step = tr_increment(S.bpm, t_fine);
     if (clk_age < 0xFFu) clk_age++;
     return r;
 }

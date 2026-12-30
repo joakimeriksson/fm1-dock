@@ -91,7 +91,7 @@ int main(int argc, char **argv)
 #else
         (void)script;
 #endif
-        if (ext && b % 4u == 0u) RT(0xF8);
+        if (ext && b % 4u == 0u) { at = b * 256ul; RT(0xF8); }
         BEGIN();
         for (uint32_t d = 0, k; d < 256u; d += k) { at = b * 256ul + d; k = STEP(256u - d); if (!k) return 4; }
         at = b * 256ul + 255u;

@@ -65,6 +65,7 @@ extern gr_song_t gr_song;
 extern volatile uint8_t gr_run;
 
 void gr_init(const hb_host_t *h, const tr_cb_t *cb, const uint8_t *ch);
+uint32_t gr_timing(void);                       /* TR_TIMED, or hundredths for immediate setup */
 void gr_new(void);                              /* an empty song: one empty scene */
 int gr_check(void);                             /* 0: gr_song is sound (every id and count within its range); a song
                                                  * from outside is played only after this */
