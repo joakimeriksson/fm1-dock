@@ -1,0 +1,16 @@
+{
+  "title": "ACID1",
+  "module": "ACID1",
+  "by": "Joakim Eriksson",
+  "author_url": "https://github.com/joakimeriksson",
+  "license": "GPL-3.0-only; its voice from ATEK303: GPL-3.0-or-later (Open303: MIT, fastmath.h: MPL-2.0)",
+  "voices": "1 (mono), with its sequencer and songs",
+  "description": "A TB-303 style bass line with a sequencer of its own: 8 patterns of 16 steps, written on the white keys, chained into 4 songs; the keys light the step that plays.",
+  "more": "Patterns are written in two passes, as on the 303: the pitches (with DOWN, UP, ACCENT and SLIDE), then the times (NOTE, TIE, REST). Every button that does something on a page glows, and the one that is on is lit. It runs on its own tempo, 60 to 200 BPM, or follows MIDI clock. The voice is ATEK303's: Open303 with a diode ladder.",
+  "save": "Nothing to press: the patterns, the songs, the tempo and the knobs are saved by themselves a moment after the music stops, and come back at the next start.",
+  "tags": ["synth", "mono", "acid", "sequencer", "songs"],
+  "kind": "analog",
+  "accent": "#ffc21a",
+  "alt": "ACID1's screen: SAW, INT 125, the 16 steps of pattern 1, and the knobs CUTOFF, RESO, ENV MOD, DECAY, ACCENT, TUNE, SLIDE, EXTRAS",
+  "links": [{"label": "source", "url": "https://github.com/joakimeriksson/fm1-dock-mf/tree/main/modules/acid1"}]
+}

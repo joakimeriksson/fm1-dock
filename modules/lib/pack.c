@@ -40,6 +40,18 @@
 #include "hb_module.h"
 #include "pack_parts.h"                         /* PACK_NAME, PACK_SAYS, PACK_PARTS: X(descriptor, channel - 1) ... */
 #include "tracker.h"                             /* the tracker (modules/lib/tracker.c): its song, playing, page */
+#ifdef PACK_GROOVE                              /* module.cfg `cflags = -DPACK_GROOVE`: the groove (docs/GROOVE.md) plays */
+#include "groove_page.h"                        /* the parts in the tracker's place, its page where the tracker's was */
+#define tr_run gr_run
+#define tr_begin gr_begin
+#define tr_step gr_step
+#define tr_rt gr_rt
+#define tr_ui gp_ui
+#define tr_draw gp_draw
+#define tr_buttons gp_buttons
+#define tr_flush gr_flush
+#define tr_set_mask gr_set_mask
+#endif
 
 #define X(d, c) extern const hb_module_t d;
 PACK_PARTS
@@ -142,6 +154,72 @@ static void give(uint32_t how, uint32_t st, uint32_t d1, uint32_t d2)   /* (to t
 
 /* ---- the tracker's song (the pack's bank): tracker.c plays the first four parts, by these */
 #define S tr_song
+#ifdef PACK_GROOVE
+static uint8_t cut[8];                          /* what a song takes off a part's level, 0..127: 127 less its CC 7 */
+static uint8_t drv[8];                          /* a part's DRIVE, 0..127: a song's CC 12 on its track (0: off) */
+#endif
+#ifdef PACK_GROOVE
+/* the groove's tracks: the part on channel 10 is the drums' (the last), the others the pitched ones, in their order */
+static uint8_t tpart[GR_TRACKS];                /* a track's part; 0xFF none */
+static uint32_t tracks_of(uint8_t *ch)          /* fills tpart and each track's channel (0xFF none); the tracks played */
+{
+    uint32_t i, t = 0, m = 0;
+    for (i = 0; i < GR_TRACKS; i++) tpart[i] = ch[i] = 0xFFu;
+    for (i = 0; i < N_PART; i++) {
+        uint32_t at = PART[i].ch == 9u ? GR_PITCHED : t < GR_PITCHED ? t++ : GR_TRACKS;
+        if (at < GR_TRACKS) { tpart[at] = (uint8_t)i; ch[at] = PART[i].ch; if (on_mask >> i & 1u) m |= 1u << at; }
+    }
+    return m;
+}
+static void tr_note_cb(uint32_t tr, uint32_t n, uint32_t vel) { if (tpart[tr] < N_PART) give(Q_NOTE, PART[tpart[tr]].ch, n, vel); }
+static void tr_fx_cb(uint32_t tr, uint32_t c, uint32_t v)
+{
+    if (tpart[tr] >= N_PART) return;
+    if (c == 12u) { drv[tpart[tr]] = (uint8_t)(v & 127u); return; }
+    if (c == 7u && PART[tpart[tr]].ch != 9u) { cut[tpart[tr]] = (uint8_t)(127u - (v & 127u)); return; }   /* (the drums have their own) */
+    if (c == TR_PC) give(Q_MIDI, 0xC0u | PART[tpart[tr]].ch, v, 0);
+    else give(Q_CC, PART[tpart[tr]].ch, c, v);
+}
+static const char *tr_name_cb(uint32_t tr) { return tpart[tr] < N_PART ? PART[tpart[tr]].m->name : "-"; }
+/* the song, packed, over the pack's banks 1 and 2 (a bank at a time through zb) */
+#define Z_BANKS 2u
+static uint8_t zb[HB_BANK_MAX];
+static uint32_t z_n, z_bank, z_len, z_err;
+static void z_count(uint32_t b) { (void)b; z_n++; }
+static void z_flush(void) { if (z_n && H->bank_save_n(1u + z_bank, zb, z_n) < 0) z_err = 1; z_bank++; z_n = 0; }
+static void z_put(uint32_t b) { zb[z_n++] = (uint8_t)b; if (z_n == sizeof zb) z_flush(); }
+static int z_get(void)
+{
+    if (z_n == z_len) {
+        int r = z_bank < Z_BANKS ? H->bank_load_n(1u + z_bank, zb, sizeof zb) : -1;
+        z_bank++;
+        if (r <= 0) return -1;
+        z_len = (uint32_t)r;
+        z_n = 0;
+    }
+    return zb[z_n++];
+}
+static int tr_load_cb(void *p, uint32_t n)      /* (into gr_song, which is p) */
+{
+    (void)p; (void)n;
+    if (!HB_HOST_HAS(H, bank_free)) return -1;
+    z_n = z_len = z_bank = 0;
+    return gr_unpack(z_get);
+}
+static int tr_save_cb(const void *p, uint32_t n)
+{
+    (void)p; (void)n;
+    if (!HB_HOST_HAS(H, bank_free)) return -1;
+    z_n = 0;
+    gr_pack(z_count);
+    if (z_n > Z_BANKS * sizeof zb) return -1;
+    z_n = z_bank = z_err = 0;
+    gr_pack(z_put);
+    if (z_n) z_flush();
+    while (z_bank < Z_BANKS) H->bank_save_n(1u + z_bank++, 0, 0);   /* (a bank it no longer needs) */
+    return z_err ? -1 : 0;
+}
+#else
 #define T_TR (N_PART < TR_TRACKS ? N_PART : TR_TRACKS)
 static void tr_note_cb(uint32_t tr, uint32_t n, uint32_t vel) { give(Q_NOTE, PART[tr].ch, n, vel); }
 static void tr_fx_cb(uint32_t tr, uint32_t c, uint32_t v)
@@ -149,11 +227,12 @@ static void tr_fx_cb(uint32_t tr, uint32_t c, uint32_t v)
     if (c == TR_PC) give(Q_MIDI, 0xC0u | PART[tr].ch, v, 0);
     else give(Q_CC, PART[tr].ch, c, v);
 }
-static void rt_parts(uint32_t st);
-static void tr_tick_cb(void) { rt_parts(0xF8u); }
 static const char *tr_name_cb(uint32_t tr) { return PART[tr].m->name; }
 static int tr_load_cb(void *p, uint32_t n) { return HB_HOST_HAS(H, bank_load) ? H->bank_load(p, n) : -1; }
 static int tr_save_cb(const void *p, uint32_t n) { return HB_HOST_HAS(H, bank_save) ? H->bank_save(p, n) : -1; }
+#endif
+static void rt_parts(uint32_t st);
+static void tr_tick_cb(void) { rt_parts(0xF8u); }
 static tr_cb_t TCB = {tr_note_cb, tr_fx_cb, tr_tick_cb, tr_name_cb, tr_load_cb, tr_save_cb};
 
 #define C_BG   0x0000u
@@ -192,8 +271,10 @@ static void rt_parts(uint32_t st)                /* clock and transport to the p
 static void note(uint32_t ch, uint32_t key, uint32_t vel)
 {
     ch &= 15u;
+#ifndef PACK_GROOVE
     if (focus == TRK)
         tr_key(ch, key, vel);                   /* (editing: the key writes the tracker's cell) */
+#endif
     q_put(Q_NOTE, ch, key, vel);
 }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { q_put(Q_CC, ch & 15u, num, val); }
@@ -215,17 +296,99 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
 /* a part's level: 0..100 %, a square law (100: as the part makes it, rendered straight into the block; 0: rendered
  * all the same, its time kept, and not heard) */
 static int32_t pbuf[2u * 256u];                 /* (a part below 100 %: rendered here first) */
+static uint32_t part_level(uint32_t i)
+{
+#ifdef PACK_GROOVE
+    return lv.lvl[i] * (127u - cut[i]) / 127u;  /* (the song's own balance, under the mix page's) */
+#else
+    return lv.lvl[i];
+#endif
+}
+/* a part's own overdrive, before its level: lifted 1x to 20x (slowly at first), shaped by FXDRIVE's smooth cubic
+ * (1.5 x - 0.5 x^3, flat at the top), and set back so that it gets dense rather than loud. It keeps nothing from one
+ * sample to the next: a block made again (c1_take) is the same */
+#ifdef PACK_GROOVE
+static uint32_t driven(uint32_t i) { return drv[i]; }
+static void drive(uint32_t i, int32_t *b, uint32_t k)
+{
+    int32_t d = drv[i], g = 256 + d * d * 4864 / 16129, back;
+    uint32_t j;
+    if (!d) return;
+    back = 256 * 256 / (256 + (g - 256) * 2 / 5);   /* Q8: 1 / (1 + 0.4 (g - 1)), at least 0.42 */
+    if (back < 108) back = 108;
+    for (j = 0; j < 2u * k; j++) {
+        int32_t t = (b[j] * g) >> 8;            /* (a part's peaks are below 2^18: no overflow) */
+        if (t > 32767) t = 32767;
+        if (t < -32767) t = -32767;
+        t = (3 * t - ((((t * t) >> 15) * t) >> 15)) >> 1;
+        b[j] = (t * back) >> 8;
+    }
+}
+#else
+static uint32_t driven(uint32_t i) { (void)i; return 0; }
+static void drive(uint32_t i, int32_t *b, uint32_t k) { (void)i; (void)b; (void)k; }
+#endif
 static void render_part(uint32_t i, int32_t *out, uint32_t k)
 {
-    uint32_t l = lv.lvl[i], j;
+    uint32_t l = part_level(i), j;
     int32_t g;
-    if (l >= 100u) { PART[i].m->render(out, k); return; }
+    if (l >= 100u && !driven(i)) { PART[i].m->render(out, k); return; }
     for (j = 0; j < 2u * k; j++) pbuf[j] = 0;
     PART[i].m->render(pbuf, k);
+    drive(i, pbuf, k);
     g = (int32_t)(l * l * 4096u / 10000u);     /* Q12 */
     if (g)
         for (j = 0; j < 2u * k; j++) out[j] += (pbuf[j] * g) >> 12;
 }
+
+#ifdef PACK_CORE1
+/* one part on the second core while core 0 renders the others: module.cfg's -DPACK_CORE1=acid1, a part whose render()
+ * calls nothing of the host's and that has acid1_keep() / acid1_put_back(): what its render() changes, kept before the
+ * job and put back when core 1 did not finish it (then it is held for good, and the part renders here, as it does
+ * when there is no second core). The samples are the same either way */
+#define C1_CAT_(a, b) a##b
+#define C1_CAT(a, b) C1_CAT_(a, b)
+#define C1_PART C1_CAT(pack_, PACK_CORE1)
+#define C1_KEEP C1_CAT(PACK_CORE1, _keep)
+#define C1_PUT_BACK C1_CAT(PACK_CORE1, _put_back)
+void C1_KEEP(void);
+void C1_PUT_BACK(void);
+static int32_t c1_buf[2u * 256u];
+static uint8_t c1_held;                         /* core 1 let a job go: not asked again */
+static uint32_t c1_i;                           /* its number */
+static void c1_job(uint32_t k)
+{
+    uint32_t j;
+    for (j = 0; j < 2u * k; j++) c1_buf[j] = 0;
+    C1_PART.render(c1_buf, k);
+    drive(c1_i, c1_buf, k);
+}
+static int c1_give(uint32_t i, uint32_t k)      /* 1: core 1 has part i */
+{
+    c1_i = i;
+    if (c1_held || k > 256u || !HB_HOST_HAS(H, c1_wait))
+        return 0;
+    C1_KEEP();
+    return H->c1_run(c1_job, k);
+}
+static void c1_take(uint32_t i, int32_t *out, uint32_t k)   /* waited for, and added at the part's level */
+{
+    uint32_t l = part_level(i), j;
+    int32_t g = (int32_t)(l * l * 4096u / 10000u), bad = H->c1_wait();
+    if (bad) c1_held = 1;
+#ifdef PACK_C1_REDO                             /* (a test build: every job made again, as if it had not been finished) */
+    bad = 1;
+#endif
+    if (bad) {
+        C1_PUT_BACK();
+        c1_job(k);
+    }
+    if (l >= 100u)
+        for (j = 0; j < 2u * k; j++) out[j] += c1_buf[j];
+    else if (g)
+        for (j = 0; j < 2u * k; j++) out[j] += (c1_buf[j] * g) >> 12;
+}
+#endif
 
 static void render(int32_t *out, uint32_t n)
 {
@@ -249,9 +412,17 @@ static void render(int32_t *out, uint32_t n)
     if ((r & TR_OWN) && (r & (TR_STARTED | TR_STOPPED))) rt_parts(r & TR_STOPPED ? 0xFCu : 0xFAu);
     while (done < n) {
         uint32_t k = tr_step(n - done);         /* (the rows due: played; with our clock to the parts) */
+        uint32_t c1 = N_PART;                   /* the part core 1 has (N_PART: none) */
+#ifdef PACK_CORE1
         for (i = 0; i < N_PART; i++)
-            if (on_mask >> i & 1u)
+            if (PART[i].m == &C1_PART && (on_mask >> i & 1u) && c1_give(i, k)) c1 = i;
+#endif
+        for (i = 0; i < N_PART; i++)
+            if ((on_mask >> i & 1u) && i != c1)
                 render_part(i, out + 2u * done, k);
+#ifdef PACK_CORE1
+        if (c1 < N_PART) c1_take(c1, out + 2u * done, k);
+#endif
         done += k;
     }
     in_irq = 0;
@@ -262,6 +433,11 @@ static void render(int32_t *out, uint32_t n)
  * parts); SEQ the sequencer of the part last turned (one with its own, kept by clock): OWN, it runs with the
  * tracker, or TRACKER, it stays off and the tracker's notes play the part; PLAY the tracker's. Kept two seconds after
  * a change */
+#ifdef PACK_GROOVE
+#define SEQ_SAYS "SEQ GROOVE"
+#else
+#define SEQ_SAYS "SEQ TRACKER"
+#endif
 static uint32_t m_off, lv_dirty, lv_t, m_key[4], m_top, m_sel;
 static uint32_t has_seq(uint32_t p) { return p < N_PART && (PART[p].m->flags & HB_F_MIDI_RT) && PART[p].m->midi; }
 static void m_ui(uint32_t ev, int32_t arg)
@@ -332,7 +508,7 @@ static void m_draw(uint32_t full)
             num(o, PART[p].ch + 1u, 1);
             H->cv_text(4, 2, 0, t, !(on_mask >> p & 1u) ? C_DIM : p == m_sel ? HB_RGB(255, 210, 80) : 0xFFFFu);
             if (has_seq(p))
-                H->cv_text(120, 2, 0, lv.own >> p & 1u ? "SEQ OWN" : "SEQ TRACKER", lv.own >> p & 1u ? C_DIM : TCOL[p % 4u]);
+                H->cv_text(120, 2, 0, lv.own >> p & 1u ? "SEQ OWN" : SEQ_SAYS, lv.own >> p & 1u ? C_DIM : TCOL[p % 4u]);
             H->cv_text(196, 2, 0, KN[smk][r], C_DIM);
             H->cv_rect(4, 22, 180, 14, HB_RGB(40, 40, 48));
             H->cv_rect(4, 22, (int32_t)(180u * l / 100u), 14, TCOL[p % 4u]);
@@ -353,7 +529,11 @@ static void m_draw(uint32_t full)
 static void say_front(void)                     /* the part in front: its channel to the host, its name a moment */
 {
     if (HB_HOST_HAS(H, key_ch))
+#ifdef PACK_GROOVE
+        H->key_ch(PART[focus < TRK ? focus : tpart[gp_tr] < N_PART ? tpart[gp_tr] : 0u].ch);
+#else
         H->key_ch(focus >= TRK ? PART[tr_e_tr].ch : PART[focus].ch);
+#endif
     if (focus < N_PART)                         /* a part in front: the tracker's or the mix page's lights off, the */
         leds(0u, 0u);                           /* part's full draw sets its own (one using fewer would keep them) */
     banner_t = H->ms() | 1u;
@@ -389,7 +569,13 @@ static void ui(uint32_t ev, int32_t arg)
     }
 }
 
-static const char *front_name(void) { return focus == TRK ? "TRACKER" : focus == MIXP ? "MIX" : PART[focus].m->name; }
+static const char *front_name(void) { return focus == TRK ?
+#ifdef PACK_GROOVE
+    "GROOVE"
+#else
+    "TRACKER"
+#endif
+     : focus == MIXP ? "MIX" : PART[focus].m->name; }
 static void top(void)                           /* a part that leaves the top rows to the host: the pack's line there */
 {
     char t[24] = PACK_NAME;
@@ -449,6 +635,7 @@ static void draw(uint32_t full)
     oq_flush();
 }
 
+#ifndef PACK_GROOVE
 /* the song's words to their part (by its data(), if it has one): all cleared, then each line */
 static void words_give(void)
 {
@@ -477,6 +664,7 @@ static void words_give(void)
     }
     cur = N_PART;
 }
+#endif
 
 static int init(const hb_host_t *h)
 {
@@ -499,17 +687,38 @@ static int init(const hb_host_t *h)
     if (HB_HOST_HAS(&ph, key_ch)) ph.key_ch = p_key_ch;
     q_w = q_r = 0;
     in_irq = 0;
+#ifdef PACK_GROOVE
+    on_mask = 0;
+    {
+        uint8_t ch[GR_TRACKS];
+        tracks_of(ch);
+        gp_init(H, &TCB, ch);
+    }
+    gr_load();
+#else
     {
         uint8_t ch[TR_TRACKS];
         for (i = 0; i < TR_TRACKS; i++) ch[i] = PART[i < N_PART ? i : 0].ch;
         tr_init(H, &TCB, ch, 0);
     }
     tr_load();
+#endif
     if (H->load(&lv, sizeof lv) || lv.magic != LV_MAGIC) {   /* (the levels: all as the parts make them; their
                                                  * own sequencers with the tracker) */
         lv.magic = LV_MAGIC;
+#ifdef PACK_LEVELS                              /* module.cfg's: each part's level at first, so that all at once fit */
+        {
+            static const uint8_t L[8] = {PACK_LEVELS};
+            for (i = 0; i < 8u; i++) lv.lvl[i] = L[i];
+        }
+#else
         for (i = 0; i < 8u; i++) lv.lvl[i] = 100;
+#endif
+#ifdef PACK_GROOVE
+        lv.own = 0;                             /* (the groove plays them: ACID1's own sequencer would play its song) */
+#else
         lv.own = 0xFFu;
+#endif
     }
     rt_stop = 0;
     m_sel = 0;
@@ -528,10 +737,20 @@ static int init(const hb_host_t *h)
     cur = N_PART;
     if (!on_mask)
         return 1;
+#ifdef PACK_GROOVE
+    {
+        uint8_t ch[GR_TRACKS];
+        tr_set_mask(tracks_of(ch));
+    }
+#else
     tr_set_mask(on_mask & ((1u << T_TR) - 1u));
     words_give();
+#endif
     if (!(on_mask & 1u))
         for (focus = 0; !(on_mask >> focus & 1u); focus++) ;
+#ifdef PACK_GROOVE
+    focus = TRK;                                /* (a groovebox starts on its scenes) */
+#endif
     say_front();
     banner_t = 0;
     H->log(PACK_SAYS);
