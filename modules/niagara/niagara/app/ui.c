@@ -2706,8 +2706,10 @@ static void draw_splash(uint32_t t0)
         sp_text(14, 214, y0, &FONT_S, ver, tq, SP_INK, SP_PALE);
         if (lit < 16) {                                              /* from black, and back to it */
             uint32_t i, n = cv_w * cv_h;
-            for (i = 0; i < n; i++)
+            for (i = 0; i < n; i++) {
+                if (!(i & 511u)) hbf_breathe();                      /* fm1-dock (take.py) */
                 cv_px[i] = swap16(blend(K_BG, swap16(cv_px[i]), lit, 16));
+            }
         }
         cv_blit(0, (uint32_t)y0);
     }

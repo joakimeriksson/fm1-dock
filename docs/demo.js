@@ -118,7 +118,7 @@ class Device {
 
   modules() {
     return [...(this.scene.package || PACKAGE).map(([name, kind, size], i) => ({ name, kind, size, at: kind ? 0x02035000 + i * 0x10000 : 0 })),
-      ...this.deployed.map((m) => ({ name: m.name, kind: m.kind || 2, size: m.size, at: 0x02000000 + m.at - 0x4000 }))];
+      ...this.deployed.map((m) => ({ name: m.name, kind: m.kind || 2, size: m.size, at: 0x02000000 + m.at - 0x4000, version: m.version }))];
   }
 
   gaps() {                                      // dock.c's dp_place: the free pieces of the deploy areas
@@ -236,7 +236,7 @@ class Device {
         break;
       }
       case CMD.LIST:
-        mods.forEach((m, i) => this.reply(cmd, seq, [0, i, 0, m.kind, ...u32(1), ...u32(m.size), ...u32(m.at), ...name24(m.name)], 2 + i));
+        mods.forEach((m, i) => this.reply(cmd, seq, [0, i, 0, m.kind, ...u32(m.version || 1), ...u32(m.size), ...u32(m.at), ...name24(m.name)], 2 + i));
         this.reply(cmd, seq, [0, 0xFF], 4 + mods.length);
         break;
       case CMD.LOG: {
@@ -272,7 +272,7 @@ class Device {
         if (!gap) { this.reply(cmd, seq, [4], 300); this.log("deploy: no space"); break; }
         const pack = !!(rd32(rx.got, 8) & 0x1000);     // (HB_F_PACK: a data pack, LIST's kind 6; the synth playing goes on)
         const playing = mods[this.cur] && mods[this.cur].name;
-        this.deployed.push({ name: rx.name, size: rx.size, at: gap[0], kind: pack ? 6 : 2 });
+        this.deployed.push({ name: rx.name, size: rx.size, at: gap[0], kind: pack ? 6 : 2, version: rd32(rx.got, 36) });
         this.cur = this.modules().findIndex((m) => m.name === (pack ? playing : rx.name));
         if (this.cur < 0) this.cur = 0;
         this.log("deploy: done", `started ${pack ? playing : rx.name}`);

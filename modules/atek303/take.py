@@ -17,6 +17,7 @@ ATEK303's own sources and off in its own build (its package stays byte for byte 
 And for fm1-dock's PLAY (hb_module.h "Keys and notes"), in app.c's input(): a key of the play layer asks the host for
 its note (TRANSPOSE, PLAY's scale lock; none: it plays nothing), and a key's key up ends the note its key down played
 (it was worked out again at the octave of the moment)."""
+import re
 import shutil
 import subprocess
 import sys
@@ -69,6 +70,20 @@ sub("app.c", '            continue;                          /* (its release: a 
     '            key_held[k] = (uint8_t)note;       /* fm1-dock (take.py) */\n            continue;                          /* (its release: a note off for nothing, harmless) */\n        }')
 sub("app.c", '            } else\n                post(EV_NOTE_ON, (uint32_t)note, v);\n            midi_note_out(note, v ? v : 1u);\n        } else if (!(keys & bit) && (ui.keys & bit)) {\n',
     '            } else {                           /* fm1-dock: the note asked of the host (TRANSPOSE, PLAY; take.py) */\n                note = (int32_t)hb_key_note(H, (uint32_t)note, k, v ? v : 1u);\n                if (note == (int32_t)HB_NO_NOTE) {\n                    key_held[k] = 0xFFu;\n                    continue;\n                }\n                post(EV_NOTE_ON, (uint32_t)note, v);\n            }\n            key_held[k] = (uint8_t)note;\n            midi_note_out(note, v ? v : 1u);\n        } else if (!(keys & bit) && (ui.keys & bit)) {\n            if (key_held[k] == 0xFFu)          /* fm1-dock: no note at key down: none to end; else the one played */\n                continue;\n            note = key_held[k];\n')
+# the ride and the dials take up to 23 ms to work out: MIDI that comes meanwhile is taken at every 32nd column of the
+# ride's layers and every fourth row of a dial (hb_fm1.h's hbf_breathe; the app's MIDI is a queue its render reads)
+t = (out / "app.c").read_text()
+i = t.index("static void draw_ride_at(int32_t at_y, float bike_x, int with_oct)\n{")
+j = t.index("\n}\n", i)
+b = t[i:j]
+col = "    for (x = 0; x < 240; x++) {"
+assert b.count(col) >= 2, b.count(col)
+b = re.sub(r"(    for \(x = 0; x < 240; x\+\+\) \{[^\n]*\n)", r"\1        if (!(x & 31)) hbf_breathe();          /* fm1-dock (take.py) */\n", b)
+t = t[:i] + b + t[j:]
+row = "    for (y = y0; y < y1; y++) {\n        float dy = (float)y + 0.5f - cy, dy2 = dy * dy, ho2 = (R + 1.0f) * (R + 1.0f) - dy2, ho, hi, hc;\n        int32_t xo0, xo1, xi0, xi1;\n"
+assert t.count(row) == 1, t.count(row)
+t = t.replace(row, row + "        if (!(y & 3)) hbf_breathe();           /* fm1-dock (take.py) */\n")
+(out / "app.c").write_text(t)
 for f in list(out.glob("*.[ch]")) + list(out.glob("dsp/*.[ch]")):
     assert POOL not in f.read_text(), f
 rev = subprocess.run(["git", "-C", str(src), "describe", "--tags", "--always"], capture_output=True, text=True).stdout.strip()

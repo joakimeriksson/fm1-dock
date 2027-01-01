@@ -81,8 +81,12 @@ static void cv_blit_from(uint32_t x, uint32_t y, uint32_t r0)
         lcd_blit(x, y + r0, cv_w, cv_h - r0, cv_px + r0 * cv_w);
 }
 
+/* fm1-dock: MIDI that comes while a picture is worked out is taken every 512 pixels, 8 rectangles (take.py) */
+static uint32_t cv_nb;
+#define CV_BREATHE(n) do { if ((cv_nb += (n)) >= 512u) { cv_nb = 0; hbf_breathe(); } } while (0)
 static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
 {
+    CV_BREATHE(1u);
     y += cv_oy;
     if ((uint32_t)x < cv_w && (uint32_t)y < cv_h)
         cv_px[(uint32_t)y * cv_w + (uint32_t)x] = swap16(c);
@@ -92,6 +96,7 @@ static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 {
     int32_t x1 = x + w, y1 = y + h + cv_oy, i;
     uint16_t sc = swap16(c);
+    CV_BREATHE(64u);
     y += cv_oy;                             /* clipped once, then filled row by row */
     if (x < 0)
         x = 0;
@@ -146,6 +151,7 @@ static int32_t cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char
     for (a = 0; a < 16u; a++)
         ramp[a] = (uint16_t)(((r * a / 15u) << 11) | ((g * a / 15u) << 5) | (b * a / 15u));
     for (; *s; s++) {
+        CV_BREATHE(128u);
         uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w, bpr;
         const uint8_t *gd;
         w = f->bw[gi];

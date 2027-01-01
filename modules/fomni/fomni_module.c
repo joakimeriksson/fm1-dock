@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* FOMNI: Charles Vestal's FoMni (github.com/charlesvestal/fm1-fomni, 0.5.1 ba47976; its files in fomni/ unchanged, see
+/* FOMNI: Charles Vestal's FoMni (github.com/charlesvestal/fm1-fomni, 0.5.2; its files in fomni/ unchanged, see
  * take.py), a chord harp after the Omnichord, as a fm1-dock module: chords on the black keys, strummed on the white
  * ones, a chord section, a bass and a rhythm box, through a plate. Its app on fm1-dock's host (fomni_platform.inc: its
  * platform calls); its engine renders in the host's audio interrupt, as on its own firmware (one core), with the FPU
@@ -24,9 +24,10 @@ static void fomni_render(int32_t *out, uint32_t n)
 }
 
 static void fomni_ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void fomni_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void fomni_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void fomni_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void fomni_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, midi_in); }
+static void fomni_note(uint32_t ch, uint32_t key, uint32_t vel) { fomni_midi(0x90u | (ch & 15u), key, vel); }
+static void fomni_cc(uint32_t ch, uint32_t num, uint32_t val) { fomni_midi(0xB0u | (ch & 15u), num, val); }
 
 static uint32_t om_last_frame;
 static void fomni_draw(uint32_t full)
@@ -59,7 +60,7 @@ static int fomni_init(const hb_host_t *h)
     project_apply();
     ui_init();
     om_lights(1);
-    H->log("fomni: FoMni (charlesvestal/fm1-fomni 0.5.1)");
+    H->log("fomni: FoMni (charlesvestal/fm1-fomni 0.5.2)");
     return 0;
 }
 
@@ -70,4 +71,4 @@ static void fomni_release(void)
 }
 
 HB_DESC = {HB_ABI, "FOMNI", fomni_init, fomni_release, fomni_note, fomni_cc, fomni_render, fomni_ui, fomni_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL, fomni_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI, fomni_midi};

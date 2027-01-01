@@ -54,6 +54,7 @@ MOD_RAM, MOD_RAM_SIZE = 0x01C30000, 0x44000
 MOD_RT, MOD_RT_SIZE = 0x01C04000, 0x4000
 PROBE_RAM, PROBE_RAM_SIZE, PROBE_FILE = 0x01C60000, 0x14000, 0x30000
 HB_F_PROBE = 0x100
+HB_F_DRAW_MIDI = 0x80                           # in the descriptor (hb_module.h), as the module says it
 HB_F_FX = 0x800                                 # an effect (hb_module.h "Effects"): kind = effect, modules/fx.ld
 HB_F_BLE = 0x2000                               # BLUETOOTH (hb_module.h "BLUETOOTH"): kind = ble, modules/ble.ld
 BLE_RAM, BLE_RAM_SIZE, BLE_RT, BLE_RT_SIZE = 0x01C18000, 0x2000, 0x01C03F00, 0x100
@@ -395,7 +396,29 @@ def build_module(d):
     print(f"{cfg['kind']} {cfg['name']:<10} {path.relative_to(SRC)}: code {code} B, data {data} B, bss {h['bss_size']} B, "
           f"ram_text {rt} B, {len(relocs)} relocs" + (f", {len(ram_relocs)} RAM relocs (ALONG)" if along else "")
           + f", crc {h['crc']:08x}")
+    if cfg["kind"] == "module" and draw_waits(img_a):
+        print(f"  warning: {cfg['name']}: MIDI notes wait while it draws (no HB_F_DRAW_MIDI): see docs/RESPONSIVE.md and measure it, tests/midi_late_test.py")
+    if soft_floats(dis):                         # (FM-106's tape effect ran so: over a block's time, and the host stopped it)
+        print(f"  warning: {cfg['name']}: float maths in software, slow in render(): cflags = -mcpu=r3 -mfprev1 -ffp-contract=off (the FPU)")
     return path
+
+
+def soft_floats(dis):
+    """The module's own functions that call float maths done in software (not libm's: it is built so)."""
+    fn, found = "", set()
+    for line in dis.splitlines():
+        m = re.match(r"([A-Za-z_.$][\w.$]*):\s*$", line)
+        if m:
+            fn = m[1]
+        elif "call" in line and re.search(r"\b__(add|sub|mul|div)sf3\b", line) and not fn.startswith("__"):
+            found.add(fn)
+    return sorted(found)
+
+
+def draw_waits(image):
+    """a module that draws and has not said its MIDI is safe meanwhile (hb_module.h HB_F_DRAW_MIDI)"""
+    draw, flags = struct.unpack_from("<I", image, 32)[0], struct.unpack_from("<I", image, 44)[0]   # (hb_module_t)
+    return bool(draw) and not flags & HB_F_DRAW_MIDI
 
 
 def make_pack(name, data, version=1, out=None):

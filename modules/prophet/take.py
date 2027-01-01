@@ -17,7 +17,7 @@ own copy of a bank to the module instead (prophet_module.c, HB_F_DATA).
 
 The adapter under it (Melodee's track / voice / allocator, patch.c's mod_patch, dsp.c's dither, the second core) is
 prophet_module.c. Run it again on a new Melodee:
-    modules/prophet/take.py ~/src/melodee        (Melodee adca3a3, branch next, 2.0.0-beta.1+19)"""
+    modules/prophet/take.py ~/src/melodee        (Melodee 1b21cad, branch next, 2.0.0-beta.1+19)"""
 import math
 import shutil
 import sys

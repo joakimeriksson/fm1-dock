@@ -994,10 +994,10 @@ static void draw(uint32_t full)
         H->fill(0, HB_TOP, 240, 240 - HB_TOP, 0);
         d_cur = d_page = d_voices = d_c1 = d_ed = d_sv = ~0u;
     }
-    if (cur != d_cur || edited != d_ed || saving != d_sv || (saving && save_to != d_sv >> 8)) {
+    if (cur != d_cur || edited != d_ed || (saving ? 1u | save_to << 8 : 0u) != d_sv) {
         d_cur = cur;
         d_ed = edited;
-        d_sv = saving | save_to << 8;
+        d_sv = saving ? 1u | save_to << 8 : 0u;
         s[0] = 0;
         if (saving) {
             cat(s, "SAVE TO U");
@@ -1098,4 +1098,4 @@ static void release(void)
     saving = 0;
 }
 
-HB_DESC = {HB_ABI, "FMINI-1", init, release, note, cc, render, ui, draw, 0, 0, 0, midi};
+HB_DESC = {HB_ABI, "FMINI-1", init, release, note, cc, render, ui, draw, 0, 0, HB_F_DRAW_MIDI, midi};

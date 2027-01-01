@@ -164,7 +164,10 @@ static volatile uint32_t so_w, so_r;
 
 /* MIDI rings: 4-byte USB-MIDI event packets */
 #define MQ 64u
-static uint32_t midi_in_q[MQ], midi_out_q[MQ];
+#ifndef MIQ
+#define MIQ MQ                                  /* MIDI in's (fm1-dock: more, BLE shares it) */
+#endif
+static uint32_t midi_in_q[MIQ], midi_out_q[MQ];
 static volatile uint32_t mi_w, mi_r, mo_w, mo_r;
 static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
 {
@@ -758,8 +761,8 @@ static void midi_in_event(uint32_t pkt)
         APP_MIDI_RT(st);                               /* the app's (fm1-dock: to the module before its render) */
         return;
 #endif
-        if (mi_w - mi_r < MQ) {
-            midi_in_q[mi_w % MQ] = 0xFu | st << 8;
+        if (mi_w - mi_r < MIQ) {
+            midi_in_q[mi_w % MIQ] = 0xFu | st << 8;
             RING_PUBLISH();
             mi_w++;
         }
@@ -767,8 +770,15 @@ static void midi_in_event(uint32_t pkt)
     }
     if (cin >= 8u && cin <= 0xEu && (st >> 4) == cin && !((pkt >> 16) & 0x80u) &&
         (cin == 0xCu || cin == 0xDu || !(pkt & 0x80000000u))) {
-        if (mi_w - mi_r < MQ) {
-            midi_in_q[mi_w % MQ] = pkt;
+#ifdef APP_MIDI_BLE_TEST
+        if (APP_MIDI_BLE_TEST(pkt))
+            return;                                    /* (a test build: as if it came over BLE) */
+#endif
+        if (mi_w - mi_r < MIQ) {
+            midi_in_q[mi_w % MIQ] = pkt;
+#ifdef APP_MIDI_STAMP
+            APP_MIDI_STAMP(mi_w % MIQ);                /* (fm1-dock: its place among the other inputs') */
+#endif
             RING_PUBLISH();
             mi_w++;
         }
@@ -783,12 +793,14 @@ static void midi_in_event(uint32_t pkt)
  * note-off (0.9 dropped what did not fit: hanging notes), and 8 slots stay for the TRS input, which
  * shares the ring and cannot wait. The update loader never drains the ring: no back-pressure there.
  * (After Felucca 1.0.) */
+#ifndef EP1_ROOM
 #define EP1_ROOM (16u + 8u)
+#endif
 static int ep1_take(const uint8_t *b, uint32_t n)
 {
     uint32_t i;
 #ifndef FELUCCA_LOADER
-    if (MQ - (mi_w - mi_r) < EP1_ROOM)
+    if (MIQ - (mi_w - mi_r) < EP1_ROOM)
         return 0;
 #endif
     for (i = 0; i + 3u < n; i += 4u)

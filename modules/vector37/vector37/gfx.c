@@ -178,6 +178,7 @@ static int32_t cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char
     for (; *s; s++) {
         uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w, bpr;
         int32_t gl = x - f->pad;
+        hbf_breathe();                             /* fm1-dock (take.py) */
         const uint8_t *gd;
         w = f->bw[gi];
         if (gl >= cx1 || gl + (int32_t)w <= -cv_ox) {   /* (a glyph off the canvas: only its advance) */

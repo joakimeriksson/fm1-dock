@@ -1,0 +1,22 @@
+diff --git a/esq1/esq_module.c b/esq1/esq_module.c
+index 1b74789..8263a55 100644
+--- a/esq1/esq_module.c
++++ b/esq1/esq_module.c
+@@ -1168,4 +1168,4 @@ static int init(const hb_host_t *h)
+ }
+ static void release(void) { esq_all_off(&E); }
+ 
+-HB_DESC = {HB_ABI, "ESQ-1", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_DATA, midi, data};
++HB_DESC = {HB_ABI, "ESQ-1", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_DATA | HB_F_DRAW_MIDI, midi, data};
+diff --git a/esq1/module.cfg b/esq1/module.cfg
+index d511e27..0c86dba 100644
+--- a/esq1/module.cfg
++++ b/esq1/module.cfg
+@@ -1,6 +1,6 @@
+ # ESQ-1: the Ensoniq ESQ-1 (1986), eight voices of three DOC oscillators and an analog filter (../engine)
+ name = ESQ-1
+-version = 1
++version = 2
+ sources = ../engine/esq_engine.c
+ includes = ../engine
+ cflags = -O2

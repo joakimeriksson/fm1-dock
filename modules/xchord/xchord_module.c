@@ -133,4 +133,10 @@ static void draw(uint32_t full)
     xc_app_draw(&app, (int)full);
 }
 
-HB_DESC = {HB_ABI, "XCHORD", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+/* HB_F_DRAW_MIDI: MIDI reaches midi() while the host sends to the screen too: the clock steps the
+ * sequencer on time (EXT sync). It draws nothing, loads and saves nothing. */
+#ifndef HB_F_DRAW_MIDI
+#define HB_F_DRAW_MIDI 0u                       /* (an older fm1-dock's header) */
+#endif
+HB_DESC = {HB_ABI, "XCHORD", init, release, note, cc, render, ui, draw, 0, 0,
+           HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI, midi};

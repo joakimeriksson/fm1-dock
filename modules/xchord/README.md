@@ -7,8 +7,8 @@ notes, length, velocity and a CC per step; strum, velocity modes, two CC knob ba
 sound (EPIANO / DUBSTAB / PAD, OFF by default). Not a synth: what it plays goes out as MIDI.
 
 In the dock the module is FM1-xchord's platform-free core and app (`xchord.c`, `xc_app.c`, `xc_synth.c`, the same
-files its standalone firmware builds) and its dock glue (`xchord_module.c`), taken unchanged by `take.py` from
-v0.4.3 (74f5305). The standalone firmware's own parts (AMBx's platform, Optimist's BLE stack, Velo's key sensing,
+files its standalone firmware builds) and its dock glue (`xchord_module.c`), taken by `take.py` from
+v0.4.3 (74f5305) with one change: MIDI taken while the screen is drawn (HB_F_DRAW_MIDI, docs/RESPONSIVE.md; every edit asserted in take.py). The standalone firmware's own parts (AMBx's platform, Optimist's BLE stack, Velo's key sensing,
 its fonts) are not in this module:
 
 - **MIDI out** goes through the host's `midi_send`: USB-MIDI, and BLE-MIDI when fm1-dock's own BLUETOOTH add-on is
@@ -22,8 +22,8 @@ its fonts) are not in this module:
 - Saves: the settings in the module's record (220 bytes), the 16 presets and the sequence in its first bank
   (2,936 bytes, packed).
 
-`version = 404`: as the author's v0.4.3 release `xchord.dock` (the tag's own `dock/module.cfg` still says 403).
-Built here from v0.4.3 with fm1-dock's tools, the .dock is byte for byte the release's (SHA-256 `1e6c1ab0f09fdc2b
+`version = 405`: one more than the author's v0.4.3 release `xchord.dock`, for that change.
+Without it, built here from v0.4.3 with fm1-dock's tools, the .dock is byte for byte the release's (SHA-256 `1e6c1ab0f09fdc2b
 c0b9fa0fc576c550ce4b2428f589521d0c532374737a1311`, the release's SHA256SUMS).
 
 Build: `tools/hbmod.py modules/xchord` (-> `build/modules/xchord.dock`). Again from a newer FM1-xchord:

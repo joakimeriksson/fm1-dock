@@ -389,6 +389,17 @@ uv run --with python-rtmidi tools/dock.py bank-get [NAME] [-o FILE.hbk]       # 
 uv run --with python-rtmidi tools/dock.py bank-put FILE.hbk [NAME]            # a file's presets onto the unit
 ```
 
+**MIDI on time.** Drawing the screen takes 25 to 250 ms, and MIDI notes that come meanwhile wait for the end of `draw()`,
+unless the module says its MIDI handlers are safe during it (`HB_F_DRAW_MIDI` in hb_module.h: what that promises).
+Go through [the checklist](docs/RESPONSIVE.md) for every new or changed synth and measure it in fm1-emu; a pull request
+that adds or changes one is checked for a result:
+
+```sh
+./build.sh --midi-lat --only --modules none                                   # the test build (never for a real unit)
+python3 tests/midi_late_test.py build/modules/mysynth.dock                    # notes, clock and CCs from all inputs; a minute or two
+python3 tests/midi_late_test.py --record docs/modules/mysynth.dock            # ... kept in tests/golden/midi_late.json
+```
+
 **Data packs** (from 1.0): read-only data a synth uses but does not carry, such as wavetables or samples, added and
 deleted as a synth is. `tools/hbmod.py --pack NAME FILE` makes one; the module finds it by name
 (`hb_host_t.pack_find`, on a host that has it) and reads it in place from flash. A pack is never played and is not in

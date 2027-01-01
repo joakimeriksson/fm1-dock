@@ -97,6 +97,14 @@ sub("amb.c", """    float len = RPT_BEATS[r] * 4.0f * step_len;
     float len = RPT_BEATS[r] * 4.0f * step_len;
     while (len""")
 sub("amb.c", "    brate = r;\n", "    brate = asked;\n")
+sub("gfx.c", 'static inline void cv_pset(int32_t x, int32_t y, uint16_t c)\n{\n',
+    "/* fm1-dock: a picture takes up to 29 ms to work out: MIDI that comes meanwhile is taken every 512 pixels, at every line and\n * rectangle (take.py; hb_fm1.h's hbf_breathe) */\nstatic uint32_t cv_nb;\n#define CV_BREATHE(n) ((cv_nb += (n)) >= 512u ? (void)(cv_nb = 0, hbf_breathe()) : (void)0)\nstatic inline void cv_pset(int32_t x, int32_t y, uint16_t c)\n{\n    CV_BREATHE(1u);\n")
+sub("gfx.c", '    for (; *s; s++) {\n        uint32_t gi = glyph(',
+    '    for (; *s; s++) {\n        CV_BREATHE(128u);\n        uint32_t gi = glyph(')   # (a letter is unpacked: slow)
+sub("gfx.c", '    int32_t x1 = x + w, y1 = y + h + cv_oy, i;\n    uint16_t sc = swap16(c);\n',
+    '    int32_t x1 = x + w, y1 = y + h + cv_oy, i;\n    uint16_t sc = swap16(c);\n    CV_BREATHE(64u);\n')
+sub("ui.c", '    for (y = -r - 1; y <= r + 1; y++)\n        for (x = -r - 1; x <= r + 1; x++) {\n',
+    '    for (y = -r - 1; y <= r + 1; y++)\n        for (x = -r - 1, CV_BREATHE(128u); x <= r + 1; x++) {   /* fm1-dock (take.py) */\n')          # (a knob's ring: a row at a time)
 for f in out.glob("*.[ch]"):
     assert POOL not in f.read_text(), f
     assert 'section(".noinit")' not in f.read_text(), f

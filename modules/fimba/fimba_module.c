@@ -31,21 +31,25 @@ static void fimba_ui(uint32_t ev, int32_t arg)
     if (HB_EV_KIND(ev) != HB_EV_KEY_PRESSURE)
         hbf_event(ev, arg);
 }
-static void fimba_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void fimba_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void fimba_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void fimba_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, midi_in); }
+static void fimba_note(uint32_t ch, uint32_t key, uint32_t vel) { fimba_midi(0x90u | (ch & 15u), key, vel); }
+static void fimba_cc(uint32_t ch, uint32_t num, uint32_t val) { fimba_midi(0xB0u | (ch & 15u), num, val); }
 
 /* a band, a strip at a time (fimba_platform.inc): drawn again for each strip while the first one found it changed */
 static void strips(void (*draw)(void), uint32_t *sig)
 {
-    uint32_t was = *sig;
+    uint32_t was = *sig, now = was;
     for (cv_top = 0;; *sig = was) {
         cv_drawn = 0;
         draw();
+        if (!cv_top)
+            now = *sig;
         if (!cv_drawn || (cv_top += FIMBA_CV_ROWS) >= cv_band_h)
             break;
     }
     cv_top = 0;
+    *sig = now;                             /* (MIDI may change a value between two strips: all of it again next time) */
 }
 /* ui.c's ui_frame, the bands in strips */
 static void fimba_frame(void)
@@ -123,4 +127,4 @@ static int fimba_init(const hb_host_t *h)
 static void fimba_release(void) { km_panic(); }
 
 HB_DESC = {HB_ABI, "FIMBA", fimba_init, fimba_release, fimba_note, fimba_cc, fimba_render, fimba_ui, fimba_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, fimba_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, fimba_midi};

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MONK-1: Charles Vestal's twelve singers (github.com/charlesvestal/fm1-monk, a9d368a; its files in monk/, see take.py
+/* MONK-1: Charles Vestal's twelve singers (github.com/charlesvestal/fm1-monk, 0.10.2; its files in monk/, see take.py
  * for the little that changed and why), MonkSynth's formant voice (Jonathan Taylor, MIT) with the characters of its
  * iOS port, as a fm1-dock module: one voice of up to ten in unison, the vowel on ALGORITHM, the singer on PRESETS,
  * velocity and pressure from the FM-1's own keys, their notes asked of the host (TRANSPOSE, PLAY). Its app on
@@ -40,9 +40,10 @@ static void monk_mod_ui(uint32_t ev, int32_t arg)
         hbf_event(ev, arg);
     }
 }
-static void monk_mod_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void monk_mod_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void monk_mod_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void monk_mod_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, midi_in); }
+static void monk_mod_note(uint32_t ch, uint32_t key, uint32_t vel) { monk_mod_midi(0x90u | (ch & 15u), key, vel); }
+static void monk_mod_cc(uint32_t ch, uint32_t num, uint32_t val) { monk_mod_midi(0xB0u | (ch & 15u), num, val); }
 
 /* PLAY's arpeggio and sequence: a note as its keys play one, in one of ui.c's MK_PLAY slots after the keys' (take.py) */
 static void monk_mod_key_play(uint32_t note, uint32_t vel)
@@ -98,7 +99,7 @@ static int monk_mod_init(const hb_host_t *h)
     ui_init();
     mk_lights(1);
     hb_play_entry(H, monk_mod_key_play);
-    H->log("monk: MONK-1 (charlesvestal/fm1-monk a9d368a)");
+    H->log("monk: MONK-1 (charlesvestal/fm1-monk 0.10.2)");
     return 0;
 }
 
@@ -110,4 +111,4 @@ static void monk_mod_release(void)
 }
 
 HB_DESC = {HB_ABI, "MONK-1", monk_mod_init, monk_mod_release, monk_mod_note, monk_mod_cc, monk_mod_render, monk_mod_ui,
-           monk_mod_draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, monk_mod_midi};
+           monk_mod_draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, monk_mod_midi};

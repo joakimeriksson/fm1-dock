@@ -395,4 +395,4 @@ static int init(const hb_host_t *h)
 }
 static void release(void) { mm_run(&mm, 0); mm_all_off(&mm); }
 
-HB_DESC = {HB_ABI, "MINIMOOG", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "MINIMOOG", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK | HB_F_DRAW_MIDI, midi};

@@ -9,6 +9,7 @@ app (dinghy.c) unchanged, but for these changes (every one asserted: if B3 ORGAN
   * the delay lines' ORGAN_POOL and gfx.c's .pool land in .bss (a module's RAM is cleared by the host).
   * the battery in the corner goes: a module has no battery reading (the corner stays black).
   * a key asks the host for its note (hb_key_note: TRANSPOSE, PLAY's scale lock; HB_NO_NOTE: the key plays nothing).
+  * the loop's MIDI reader becomes midi_in(), which the module's midi() calls too (MIDI on time while the screen is drawn).
   * its `#include "platform.c"` finds b3/platform.c: fm1-dock's (b3_platform.inc copied in, see there).
 
 One b3/ serves both keyboards: dinghy.c has the FM-1's and the SMK-37's code, and b3_module.c's init() reads the host's board and sets b3_smk
@@ -101,6 +102,19 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
 ''')
 assert s.rstrip().endswith("    }\n}"), s[-40:]
 s = s.rstrip()[:-len("    }\n}")] + "    } while (0);\n}\n"
+
+# --- MIDI in: the loop's reader as a function of its own, for b3_module.c's midi() too (HB_F_DRAW_MIDI: a note plays while the
+# screen is sent, not after it). Everything in it changes values the next pass draws; it draws, loads and saves nothing
+a = s.index("        if (midi_in_overflow) {")
+e = s.index("\n        }\n        {\n            const uint8_t *sx;", a) + len("\n        }\n")
+reader = s[a:e]
+assert reader.count("while (midi_get(&st, &d1, &d2))") == 1 and "save" not in reader and "lcd" not in reader
+sub(reader, "        midi_in();\n")
+sub("        int32_t e, t_enc;\n        uint8_t st, d1, d2;\n", "        int32_t e, t_enc;\n")
+sub("static void app_init(void)                      /* fm1-dock: app_main up to its loop */\n",
+    "static void midi_in(void)                       /* fm1-dock: the loop's MIDI in, also from the module's midi() while the screen is sent */\n"
+    "{\n    uint8_t st, d1, d2;\n" + "".join(x[4:] if x.startswith("    ") else x for x in reader.splitlines(True)) + "}\n\n"
+    "static void app_init(void)                      /* fm1-dock: app_main up to its loop */\n")
 
 # --- the battery
 sub('''            uint32_t bs = battery_state(), sk, key = state_key(oct, &sk);

@@ -69,6 +69,15 @@ static volatile uint32_t hb_fl_lo = 0x93000u;
 #define APP_SYSEX hb_sysex
 #define APP_MIDI_OUT ble_out                    /* BLE-MIDI (src/ble/hx.h): out from the audio ISR, in from TIMER5 */
 #define APP_T5_POLL t5_poll                     /* TIMER5: the DIN jack's UART flushed, BLE-MIDI in */
+#define MIQ 128u                                /* MIDI in's ring, USB's and BLE's: USB may fill half of it (its packets wait */
+#define EP1_ROOM (16u + 64u)                    /* with the computer then), the rest is there for BLE, which cannot wait long */
+#define APP_MIDI_STAMP(i) (mi_at[i] = in_stamp())   /* (each message's place in the order all came: input.c) */
+static uint32_t mi_at[MIQ];
+static uint32_t in_stamp(void);
+#ifdef MIDI_LAT                                 /* tools/build.py --midi-lat (tests/midi_late_test.py) */
+static int lat_ble(uint32_t pkt);
+#define APP_MIDI_BLE_TEST(pkt) lat_ble(pkt)
+#endif
 #define APP_MIDI_RT rt_in                       /* USB-MIDI's clock and transport: rt_in, not the main loop's ring */
 #include <stdint.h>
 static void rt_in(uint32_t st);
@@ -101,37 +110,56 @@ static int hb_analog_drive(uint32_t col, uint32_t rowbit);
 
 /* ---- clock and transport, on time. They used to reach the module from the main loop, which goes round only
  * between screen frames: late and in bursts, so a module stepping on MIDI clock lost steps (ATEK303's 16ths from a
- * Digitakt on the DIN jack at 120 BPM came every ~177 ms instead of 125 on an FM-1). Now USB's (usb.c, APP_MIDI_RT), BLE's and the DIN jack's go into rt_q from
- * TIMER5, and the audio interrupt hands them to the module just before its render (HB_F_MIDI_RT), else on to
- * rt_late for the main loop, as before. TIMER5 skips its part while a render runs (in_audio), so the two never
- * meet; each queue has one writer and one reader */
+ * Digitakt on the DIN jack at 120 BPM came every ~177 ms instead of 125 on an FM-1). Now, for a module with
+ * HB_F_MIDI_RT, USB's (usb.c, APP_MIDI_RT), BLE's and the DIN jack's go into rt_q from TIMER5, and the audio
+ * interrupt hands them to it just before its render; for any other into rt_late, for the main loop, each with its
+ * place among the notes (in_stamp: a Start is not passed by the note sent after it, nor a Stop by the one before).
+ * One exception to the order, for HB_F_MIDI_RT alone: its clock and transport do not wait for the notes before them
+ * (that is what it asks for), so a Start sent just after a note can reach it first, by as long as that note waits.
+ * TIMER5 skips its part while a render runs (in_audio), so the two never meet; each queue has one writer and one reader */
 #define RTQ 64u
 static volatile uint8_t rt_q[RTQ], rt_late[RTQ];
+static uint32_t rl_at[RTQ];
+#ifdef MIDI_LAT
+static uint32_t lat_rl[RTQ];
+#endif
+#define RT_ROOM(st, n) ((n) < ((st) == 0xF8u ? RTQ - 16u : RTQ))   /* (clock ticks leave room: a start or stop is never what goes) */
+static volatile uint8_t rt_lost;                /* ticks went (in_midi_take logs it) */
 static volatile uint32_t rt_w, rt_r, rl_w, rl_r;
 static volatile uint8_t st_q[RTQ];              /* the same again for the input stage (PLAY's tempo), in the main loop */
 static volatile uint32_t st_w, st_r;
+static const hb_module_t *volatile hb_active;   /* (below) */
+static volatile uint32_t din_fw;                /* (the jack's fifo, below) */
+/* The order MIDI in came in, over all inputs: TIMER5 takes it all, one after another. A message in a ring carries
+ * how many had been put in rings before it (16 bits) and how far the jack's bytes had come (16 bits, above): the
+ * jack's message that ended before that came before it */
+static volatile uint32_t in_seq;
+static uint32_t in_stamp(void) { return (in_seq++ & 0xFFFFu) | din_fw << 16; }   /* TIMER5 */
 static void rt_in(uint32_t st)                  /* TIMER5 */
 {
-    if (rt_w - rt_r < RTQ) {
-        rt_q[rt_w % RTQ] = (uint8_t)st;
+    const hb_module_t *m = hb_active;
+    if (m && m->midi && (m->flags & HB_F_MIDI_RT)) {
+        if (RT_ROOM(st, rt_w - rt_r)) {
+            rt_q[rt_w % RTQ] = (uint8_t)st;
+            RING_PUBLISH();
+            rt_w++;
+        } else
+            rt_lost = 1;
+    } else if (RT_ROOM(st, rl_w - rl_r)) {
+        rt_late[rl_w % RTQ] = (uint8_t)st;
+        rl_at[rl_w % RTQ] = in_stamp();
+#ifdef MIDI_LAT
+        lat_rl[rl_w % RTQ] = fm1_ticks();
+#endif
         RING_PUBLISH();
-        rt_w++;
-    }
-    if (st_w - st_r < RTQ) {
+        rl_w++;
+    } else
+        rt_lost = 1;
+    if (RT_ROOM(st, st_w - st_r)) {
         st_q[st_w % RTQ] = (uint8_t)st;
         RING_PUBLISH();
         st_w++;
     }
-}
-static int rt_late_get(uint8_t *st_, uint8_t *d1, uint8_t *d2)   /* main loop */
-{
-    if (rl_r == rl_w)
-        return 0;
-    *st_ = rt_late[rl_r % RTQ];
-    RING_PUBLISH();
-    rl_r++;
-    *d1 = *d2 = 0;
-    return 1;
 }
 
 #define C_ACC RGB(180, 140, 255)                /* lilac, as the logo */
@@ -881,6 +909,9 @@ static volatile uint8_t hx_live;                /* its TIMER5 and audio ISR part
 static uint8_t hx_built;                        /* the image has HX (the list's BLUETOOTH line); tools/build.py --no-ble: not */
 static uint8_t ble_rec[4 + HX_KEPT];            /* the settings record: [0] ON, then HX's (its address, the trims copy) */
 static int ble_flash_read(uint32_t off, void *dst, uint32_t n) { return flash_ok ? st_read(off, dst, n) : -1; }
+#ifdef MIDI_LAT
+static uint32_t lat_mi[MIQ];
+#endif
 static int ble_midi_in(uint32_t pkt)            /* TIMER5: the USB-MIDI ring's other producer, in the same ISR */
 {
     uint32_t st = (pkt >> 8) & 0xFFu;
@@ -888,13 +919,27 @@ static int ble_midi_in(uint32_t pkt)            /* TIMER5: the USB-MIDI ring's o
         rt_in(st);                              /* clock, transport: on time (rt_q) */
         return 1;
     }
-    if (mi_w - mi_r >= MQ)
-        return 0;
-    midi_in_q[mi_w % MQ] = pkt;
+    if (mi_w - mi_r >= MIQ)
+        return 0;                               /* (HX keeps it and tries again: hx.c) */
+    midi_in_q[mi_w % MIQ] = pkt;
+    mi_at[mi_w % MIQ] = in_stamp();
+#ifdef MIDI_LAT
+    lat_mi[mi_w % MIQ] = fm1_ticks() | 1u;      /* (bit 0: BLE's) */
+#endif
     RING_PUBLISH();
     mi_w++;
     return 1;
 }
+#ifdef MIDI_LAT
+static int lat_ble(uint32_t pkt)                /* USB's messages on channel 16 come in as BLE's, on channel 1 (the
+                                                 * emulator has no radio); every other's time is kept */
+{
+    if (((pkt >> 8) & 15u) == 15u)
+        return ble_midi_in(pkt & ~0xF00u), 1;
+    lat_mi[mi_w % MIQ] = fm1_ticks() & ~1u;
+    return 0;
+}
+#endif
 static const hx_host_t hx_host = {ble_flash_read, ble_midi_in, BOARD_SMK37 ? HB_BOARD_SMK37 : HB_BOARD_FM1};
 static void ble_out(uint32_t pkt)
 {
@@ -1141,9 +1186,15 @@ static uint8_t scr_hidden;                      /* 1: the picker on screen: the 
                                                  * host's note (save_failed) is: its drawing only, the LEDs are its own */
 static uint32_t h_ms(void) { return fm1_ms; }
 static uint32_t h_ticks(void) { return fm1_ticks(); }
+static uint8_t idle_in, idle_drew;              /* MIDI in handed over within a draw(); it drew there (in_idle) */
+static uint32_t scr_off(void)
+{
+    if (idle_in) idle_drew = 1;
+    return scr_hidden;
+}
 static void h_fill(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 {
-    if (scr_hidden)
+    if (scr_off())
         return;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
@@ -1155,12 +1206,13 @@ static void h_fill(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 static void h_text(int32_t x, int32_t y, int32_t w, uint32_t big, const char *s, uint16_t fg, uint32_t center)
 {
     const felucca_font_t *f = big ? &FONT_L : &FONT_S;
-    if (scr_hidden || x < 0 || y < 0 || w <= 0 || x + w > 240 || y + (int32_t)f->h > 240)
+    if (scr_off() || x < 0 || y < 0 || w <= 0 || x + w > 240 || y + (int32_t)f->h > 240)
         return;
     draw_text_box((uint32_t)x, (uint32_t)y, (uint32_t)w, f, s, fg, center ? 1 : 0);
 }
 static void h_cv_begin(int32_t w, int32_t h, uint16_t bg)
 {
+    if (idle_in) { idle_drew = 1; return; }
     if (w < 1) w = 1;
     if (w > 240) w = 240;
     if (h < 1) h = 1;
@@ -1220,7 +1272,7 @@ static uint32_t h_master(void) { return (uint32_t)master_q12; }
 static void h_blit(int32_t x, int32_t y, int32_t w, int32_t h, const uint16_t *px)
 {
     int32_t r, k;
-    if (scr_hidden || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 240 || y + h > 240)
+    if (scr_off() || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 240 || y + h > 240)
         return;
     for (r = 0; r < h; r += k) {                /* in strips of at most 11 520 bytes a DMA, as FM-1 SID does */
         k = h - r < 5760 / w ? h - r : 5760 / w;
@@ -1429,12 +1481,13 @@ static const void *h_pack_find(const char *name, uint32_t *size)   /* a data pac
 /* the synth's sound now (hb_host_t.sound_name: its own text, kept while it runs); none when another synth starts */
 static const char *mod_sound;
 static void h_sound_name(const char *s) { mod_sound = s; }
+static void h_breathe(void) { if (lcd_idle) lcd_idle(); }
 static const hb_host_t HOST = {
     HB_ABI, sizeof(hb_host_t), h_ms, h_ticks, hb_log, hb_log_u32,
     h_fill, h_text, h_cv_begin, cv_rect, cv_line, h_cv_pixel, h_cv_text, h_cv_blit,
     h_led, h_rand, mod_load, mod_save, h_midi_send, h_master, h_blit, h_text_w, h_bank_load, h_bank_save,
     h_sense_keys, h_key_sense, sense_cfg_set, h_bank_load_n, h_bank_save_n, h_bank_free, h_c1_run, h_c1_wait,
-    BOARD_SMK37 ? HB_BOARD_SMK37 : HB_BOARD_FM1, h_key_base, h_pack_find, h_key_note, h_play_entry, h_key_ch, h_sound_name,
+    BOARD_SMK37 ? HB_BOARD_SMK37 : HB_BOARD_FM1, h_key_base, h_pack_find, h_key_note, h_play_entry, h_key_ch, h_sound_name, h_breathe,
 };
 
 /* ---- the sound: the module renders (and the EQ filters), the host measures */
@@ -1445,13 +1498,8 @@ static void app_audio(int32_t *out, uint32_t n)
         uint32_t st = rt_q[rt_r % RTQ];
         RING_PUBLISH();
         rt_r++;
-        if (m && m->midi && (m->flags & HB_F_MIDI_RT))
+        if (m && m->midi && (m->flags & HB_F_MIDI_RT))   /* (else: the module changed meanwhile) */
             m->midi(st, 0, 0);
-        else if (rl_w - rl_r < RTQ) {
-            rt_late[rl_w % RTQ] = (uint8_t)st;
-            RING_PUBLISH();
-            rl_w++;
-        }
     }
     cpu1_screen_begin();                        /* the second core's screening, beside the render */
     if (m) {
@@ -1701,10 +1749,36 @@ static uint32_t din_r;
  * din_get in the main loop (a SysEx frame of a deploy waits there while the main loop is long) */
 #define DIN_FIFO 1024u
 static uint8_t din_fifo[DIN_FIFO];
-static volatile uint32_t din_fw, din_fr;
+static volatile uint32_t din_fr;
+static uint8_t din_skip;                        /* ... and what follows is passed over up to a message's start: never half a
+                                                 * message, data bytes for an older status, or a SysEx frame with a hole (TIMER5) */
+static volatile uint8_t din_lost;               /* the fifo was full: bytes went, perhaps a note's end (in_midi_take) */
+#ifdef MIDI_LAT                                 /* tools/build.py --midi-lat, for tests/midi_late_test.py: how long each
+                                                 * of the jack's bytes came */
+static uint16_t lat_ts[DIN_FIFO];               /* (ticks / 256) */
+#define LAT_N 2048u                             /* every message handed over, in that order: [0] ms << 16 | its wait (16 us), */
+uint32_t lat_log[LAT_N][2] __attribute__((section(".pool")));
+uint32_t lat_n, lat_dn;                         /* [1] where from (0 the jack, 1 USB, 2 BLE, 3 clock) << 24 | st << 16 | d1 << 8 | d2 */
+uint16_t lat_draw[512][5];                     /* passes over 2 ms from the first note on: ms, draw()'s length, the LCD
+                                                 * waited for in it, its longest without in_idle, the pass without draw() (16 us) */
+static uint32_t lat_last, lat_gap, lat_pass;
+#endif
+static void din_put(uint32_t b)
+{
+    din_fifo[din_fw % DIN_FIFO] = (uint8_t)b;
+#ifdef MIDI_LAT
+    lat_ts[din_fw % DIN_FIFO] = (uint16_t)(fm1_ticks() >> 8);
+#endif
+    RING_PUBLISH();
+    din_fw++;
+}
 static void __attribute__((unused)) din_pull(void)   /* (unused on the SMK-37: no MIDI in) */
 {
+    /* the running status as received, and how many data bytes of its message have come: after a loss the next message
+     * goes in with its status put back, or a sender that never repeats it would stay silent */
+    static uint8_t rs, rn;
     for (;;) {
+        uint32_t first, back;
         uint32_t b = din_ring[din_r];
         if (b == 0xFFu) {
             if (din_ring[(din_r + 1u) % DIN_RING] == 0xFFu)
@@ -1723,11 +1797,23 @@ static void __attribute__((unused)) din_pull(void)   /* (unused on the SMK-37: n
                 rt_in(b);
             continue;                           /* active sensing, reset: ignored */
         }
-        if (din_fw - din_fr < DIN_FIFO) {
-            din_fifo[din_fw % DIN_FIFO] = (uint8_t)b;
-            RING_PUBLISH();
-            din_fw++;
+        if (b >= 0x80u) {
+            rs = b < 0xF0u ? (uint8_t)b : 0u;
+            rn = 0;
+            first = b <= 0xF0u;
+        } else {
+            first = rs && !rn;
+            if (rs)
+                rn = (rs & 0xE0u) == 0xC0u ? 0u : rn ^ 1u;   /* (C0, D0: one data byte, else two) */
         }
+        back = din_skip && b < 0x80u;           /* (its status first) */
+        if (din_fw - din_fr + back < DIN_FIFO && (!din_skip || first)) {
+            din_skip = 0;
+            if (back)
+                din_put(rs);
+            din_put(b);
+        } else if (!din_skip)
+            din_lost = din_skip = 1;            /* (once for each loss, not for each byte of it) */
     }
 }
 static void hb_early_init(void)
@@ -1843,6 +1929,7 @@ static void draw_top(int32_t oct)
     if (ble_state() == HX_S_LINK || ble_state() == HX_S_READY)   /* a central connected */
         cv_text(236 - text_w(&FONT_S, s) - 12 - text_w(&FONT_S, c) - 12 - text_w(&FONT_S, "BT"), 2, &FONT_S, "BT", C_ACC);
     cv_rect(0, 19, 240, 1, C_OFF);
+    h_breathe();                                /* (in_top) */
     cv_blit(0, 0);
 }
 
@@ -3926,9 +4013,8 @@ static void app_main(void)
 
     for (;;) {
         uint32_t keys, down, up, rel, b, e, base = (uint32_t)(KEY0 + 12 * st.oct), panel, screen, sensed;
-        uint32_t local, kpanel, och, from;
+        uint32_t local, kpanel, och;
         int32_t tr;
-        uint8_t s, d1, d2;
         const hb_module_t *m;
         platform_poll();
         if (cpu1_said != cpu1_state) {          /* the second core's changes, each once */
@@ -4056,10 +4142,7 @@ static void app_main(void)
         else
             mcc7 = 128u;                        /* (switched on: from where the knob is then) */
 
-        while ((from = rt_late_get(&s, &d1, &d2) ? 3u : midi_get(&s, &d1, &d2) ? 1u : din_get(&s, &d1, &d2) ? 2u : 0) != 0) {   /* clock for a module without HB_F_MIDI_RT, USB / BLE-MIDI, the DIN jack */
-            in_ev_t ev = {(uint8_t)(from == 2u ? IN_DIN : IN_MIDI), s, d1, d2, IN_NOKEY, 0};
-            in_route(ev);                         /* (input.c: MIDI THRU, MIDI CH, CC7 VOLUME, AFTERTOUCH, the synth) */
-        }
+        in_midi_take(0);                        /* clock for a module without HB_F_MIDI_RT, USB / BLE-MIDI, the DIN jack */
         in_stage_poll();                        /* (input.c: the input stage's clock and its tick) */
 
         if (restart_on) {                       /* (no frame, button or note meanwhile: the list is of before) */
@@ -4332,7 +4415,7 @@ static void app_main(void)
         if ((!screen || picker) && (st.oct != oct_drawn || fm1_ms - t_top > 500u || full)) {
             oct_drawn = st.oct;     /* (TRANSPOSE: changed in OPTIONS, shown within 0.5 s) */
             t_top = fm1_ms;
-            draw_top(st.oct);
+            in_top(hb_active);
         }
         m = hb_active;                          /* under the picker: the module's loop still (its keys), not seen */
         if (save_note && !picker && !rx.on) {   /* the note (save_failed, knobs_cc): 2.5 s over the module's screen */
@@ -4363,18 +4446,19 @@ static void app_main(void)
                 full = 1;
             }
         }
-        if (m && m->draw) m->draw(picker ? 0 : full);
+        if (m && m->draw) in_draw(m, picker ? 0 : full);
         if (st_note_t && !st_note_top && fm1_ms - st_note_drawn >= 100u)
             draw_st_note();                     /* (over what the module drew meanwhile) */
         in_ask_settle();                        /* (the keys let go: what they held is over, once the module saw it) */
         scr_hidden = (uint8_t)(save_note_on ? 2u : 0u);   /* (under the note: what its ui() and midi() draw too) */
         if (!picker)
-            full = 0;                           /* (the picker gone: full, all of it again) */
+            full = idle_drew;                          /* (the picker gone: full, all of it again) */
 
         if (mi) {                               /* BIG SCREEN: the frame's end, answers to hellos */
             lcd_mi = mi;                        /* (again after an update that was not committed: platform.c) */
             mi->poll();
         }
+        idle_drew = 0;
         ble_main();
         ble_watch();
         if (store_due(held_any))

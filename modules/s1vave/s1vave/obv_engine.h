@@ -513,6 +513,7 @@ static void ev_note_on(uint32_t p, uint32_t note, uint32_t vel)
     }
     held_remove(p, note);
     if (nheld[p] == NHELD) {
+        if (!ctl_arp_on && pt[p].p->v[P_POLY_MODE] == POLY_POLY) voice_release(p, held[p][0].note, 1);   /* fm1-dock (take.py) */
         for (uint32_t i = 1; i < NHELD; i++) held[p][i - 1u] = held[p][i];
         nheld[p]--;
     }
@@ -539,6 +540,7 @@ static void ev_note_off(uint32_t p, uint32_t note)
     if (!ctl_arp_on) voice_release(p, note, 0);
 }
 
+static int seq_sounds(uint32_t part, uint32_t note);   /* fm1-dock (take.py): obv_seq.h */
 static void ev_sustain_up(uint32_t p)
 {
     uint8_t gone[NHELD];
@@ -549,6 +551,14 @@ static void ev_sustain_up(uint32_t p)
     }
     nheld[p] = j;
     for (uint32_t i = 0; i < ng; i++) voice_release(p, gone[i], 0);
+    if (ctl_arp_on) return;
+    for (uint32_t v = 0; v < NV; v++) {         /* fm1-dock (take.py): the voices the list has forgotten */
+        uint32_t known = 0;
+        if (vc[v].part != p || !vc[v].gate) continue;
+        if (seq_sounds(p, pt[p].p->v[P_POLY_MODE] == POLY_POLY ? vc[v].note : 128u)) continue;   /* (the sequencer's) */
+        for (uint32_t i = 0; i < j; i++) known |= held[p][i].note == vc[v].note;
+        if (!j || (pt[p].p->v[P_POLY_MODE] == POLY_POLY && !known)) vc[v].gate = 0;
+    }
 }
 
 static void parts_off(uint32_t p)

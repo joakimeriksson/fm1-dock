@@ -93,6 +93,13 @@ static void pat_factory(uint32_t n, pattern_t *p)   /* a pattern never saved: em
 /* ---- the player (ISR, per CTL block) */
 typedef struct { uint32_t cnt, dur, step, sub, rat_n, rat_i, gate_at, nsnd, play, tie, part; uint8_t snd[SEQ_CHORD]; } seqrun_t;
 static seqrun_t sr[2];
+static int seq_sounds(uint32_t part, uint32_t note)   /* fm1-dock (take.py): it plays this note there (128: any) */
+{
+    for (uint32_t t = 0; t < 2u; t++)
+        for (uint32_t i = 0; sr[t].part == part && i < sr[t].nsnd; i++)
+            if (note > 127u || sr[t].snd[i] == note) return 1;
+    return 0;
+}
 static uint32_t seq_was, seq_beat_cnt, seq_beat_n, count_left;
 
 static void seq_release(seqrun_t *r)

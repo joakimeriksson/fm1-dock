@@ -15,9 +15,29 @@ static void render(int32_t *out, uint32_t n)
 }
 
 static void ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* MIDI in is taken as it comes, while FM-106 draws too (HB_F_DRAW_MIDI), by its loop's own code (fm106.c fm106_midi_in:
+ * it draws nothing, the loop does later). CCs, clock, start and stop with the notes: one that waited for the loop would
+ * hold up every note after it. What waits all the same, and what comes after it: what edits the pattern or its view
+ * while that may be on its way to the screen, or puts up a banner; a bank or program (the host brings none in draw()) */
+static int fm106_waits(uint32_t st, uint32_t d1)
+{
+    uint32_t ty = st & 0xF0u;
+    if (st >= 0xF0u) return 0;
+    if (ty == 0x80u || ty == 0x90u) return g_seq_rec_arm || (g_current_page == PAGE_SEQ && !g_synth.seq.playing);
+    if (ty == 0xB0u) return d1 == 0u || d1 == 32u || (d1 >= 99u && d1 <= 101u) || (d1 >= 108u && d1 <= 113u) ||
+                            d1 == g_param_cc[40] || d1 == g_seq_cc[2] || d1 == g_seq_cc[5];
+    return ty == 0xC0u;
+}
+static void midi(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    if (hbf_now() && !fm106_waits(st, d1)) {
+        hbf_took(st, d2, 0);
+        fm106_midi_in((uint8_t)st, (uint8_t)d1, (uint8_t)d2);
+    } else
+        hbf_midi(st, d1, d2);
+}
+static void note(uint32_t ch, uint32_t key, uint32_t vel) { midi(0x90u | (ch & 15u), key, vel); }
+static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | (ch & 15u), num, val); }
 
 static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
 {
@@ -53,4 +73,4 @@ static int init(const hb_host_t *h)
 
 static void release(void) { fm106_all_notes_off(&g_synth); }   /* (the host has stopped its render) */
 
-HB_DESC = {HB_ABI, "FM-106", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "FM-106", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, midi};

@@ -1385,5 +1385,10 @@ uint32_t kr1_test_tempo_tenths(void)
 }
 #endif
 
+/* HB_F_DRAW_MIDI: MIDI reaches midi() while the host sends to the screen too: it only queues for
+ * render(), draws nothing, loads and saves nothing. */
+#ifndef HB_F_DRAW_MIDI
+#define HB_F_DRAW_MIDI 0u                       /* (an older fm1-dock's header) */
+#endif
 HB_DESC = {HB_ABI, "KR-1", init, release, 0, 0, render, ui, draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT, midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_DRAW_MIDI, midi};

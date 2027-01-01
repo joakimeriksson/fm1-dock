@@ -181,6 +181,9 @@ tools/dock.py logs</pre>
     <h3>Before you share</h3>
     <ul>
       <li>Full chords at full velocity don't clip: <code>tests/level_test.py</code> plays it in fm1-emu and checks.</li>
+      <li>Notes from a sequencer stay on time while a knob turns or a page changes: <code>tests/midi_late_test.py</code>
+        measures it in fm1-emu, and <a href="https://github.com/joakimeriksson/fm1-dock/blob/main/docs/RESPONSIVE.md">the checklist</a>
+        says what makes a synth late.</li>
       <li>The CPU on the top line stays under about 80 % with all voices playing.</li>
       <li>HOME, presets and the settings come back after a power-off.</li>
       <li>On an SMK-37 too if you can; say so if you couldn't.</li>
@@ -241,6 +244,7 @@ tools/dock.py logs</pre>
       <li>An open-source licence, and that you may share everything in it: no manufacturer's ROMs or factory
         banks.</li>
       <li>It builds from source, and the <code>.dock</code> matches.</li>
+      <li>MIDI notes don't wait for the screen, or its measured delay is known.</li>
       <li>It fits next to the others, plays without clipping, and survives HOME and a power-off.</li>
       <li>Until it has played on a real FM-1, its card says <b>untested</b>.</li>
     </ul>

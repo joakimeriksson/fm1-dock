@@ -791,6 +791,26 @@ static int32_t oct = 0;
 static int set_old;
 typedef char b3_settings_fit[sizeof set <= 240u ? 1 : -1];   /* the host's settings record holds 240 bytes */
 
+static void midi_in(void)                       /* fm1-dock: the loop's MIDI in, also from the module's midi() while the screen is sent */
+{
+    uint8_t st, d1, d2;
+    if (midi_in_overflow) {                 /* a message was lost (queue full): its note off may have been it, so release the MIDI notes */
+        midi_in_overflow = 0;
+        organ_cc_ch(0, 123, 0);
+    }
+    while (midi_get(&st, &d1, &d2)) {       /* USB-MIDI in: channel 1 upper, 2 lower, 3 pedal */
+        uint32_t cmd = st & 0xF0u, ch = st & 0x0Fu;
+        if (cmd >= 0x80u && cmd < 0xF0u) {
+            midi_ch = ch + 1u; midi_cnt++; midi_t = fm1_ms; midi_d1 = d1;
+            midi_kind = cmd == 0x90u && d2 ? 1u : cmd == 0x80u || cmd == 0x90u ? 2u : cmd == 0xB0u ? 3u : cmd == 0xC0u ? 4u : 5u;
+        }
+        if (cmd == 0x90u && d2) organ_midi_note(ch, d1, 1);
+        else if (cmd == 0x80u || cmd == 0x90u) organ_midi_note(ch, d1, 0);
+        else if (cmd == 0xB0u) organ_cc_ch(ch, d1, d2);     /* setBfree's controller numbers (organ_core.h) */
+        else if (cmd == 0xC0u) organ_pc(d1);                /* program change: setBfree's default.pgm */
+    }
+}
+
 static void app_init(void)                      /* fm1-dock: app_main up to its loop */
 {
     for (i = 0; i < NW; i++) { seed = seed * 1664525u + 1013904223u; wph[i] = seed; }   /* the wheels start anywhere */
@@ -841,7 +861,6 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
         keys_t keys, down, up;
         uint32_t rel, b;
         int32_t e, t_enc;
-        uint8_t st, d1, d2;
         platform_poll();
 
         keys = KEYS_NOW();
@@ -955,21 +974,7 @@ static void app_loop(void)                      /* fm1-dock: a pass of app_main'
             P.rev = REVS[clampu(j, 8)];
         }
 
-        if (midi_in_overflow) {                 /* a message was lost (queue full): its note off may have been it, so release the MIDI notes */
-            midi_in_overflow = 0;
-            organ_cc_ch(0, 123, 0);
-        }
-        while (midi_get(&st, &d1, &d2)) {       /* USB-MIDI in: channel 1 upper, 2 lower, 3 pedal */
-            uint32_t cmd = st & 0xF0u, ch = st & 0x0Fu;
-            if (cmd >= 0x80u && cmd < 0xF0u) {
-                midi_ch = ch + 1u; midi_cnt++; midi_t = fm1_ms; midi_d1 = d1;
-                midi_kind = cmd == 0x90u && d2 ? 1u : cmd == 0x80u || cmd == 0x90u ? 2u : cmd == 0xB0u ? 3u : cmd == 0xC0u ? 4u : 5u;
-            }
-            if (cmd == 0x90u && d2) organ_midi_note(ch, d1, 1);
-            else if (cmd == 0x80u || cmd == 0x90u) organ_midi_note(ch, d1, 0);
-            else if (cmd == 0xB0u) organ_cc_ch(ch, d1, d2);     /* setBfree's controller numbers (organ_core.h) */
-            else if (cmd == 0xC0u) organ_pc(d1);                /* program change: setBfree's default.pgm */
-        }
+        midi_in();
         {
             const uint8_t *sx;
             uint32_t sxn;

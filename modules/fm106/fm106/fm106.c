@@ -2111,12 +2111,321 @@ static void fm106_app_init(void)
 }
 
 /* One frame / poll iteration of the application */
+/* fm1-dock: app_frame's MIDI in, one message, in a function (modules/fm106/take.py) */
+static uint32_t t_change, dirty_save;
+static uint32_t dirty_screen = 1;
+static void fm106_midi_in(uint8_t st, uint8_t d1, uint8_t d2)
+{
+    /* System Realtime (clock/transport) — arrives interleaved on the
+     * status byte, so handle before the channel-type nibble. */
+    if (st >= 0xF8u) {
+        if (st == 0xF8u) {
+            fm106_midi_clock_pulse(&g_synth.seq, fm106_now_ms());
+        } else if (st == 0xFAu || st == 0xFBu || st == 0xFCu) {
+            fm106_midi_clock_transport(&g_synth.seq, st);
+            if (st == 0xFCu) {
+                /* Realtime Stop: cleanly kill sounding sequencer notes */
+                fm1_irq_off();
+#if DINGHY_DUAL_CORE
+                if (audio_worker_online) audio_worker_join();
+#endif
+                for (uint8_t i = 0; i < g_synth.seq.seq_n; i++)
+                    fm106_note_off(&g_synth, g_synth.seq.seq_notes[i]);
+                g_synth.seq.seq_n = 0;
+                g_synth.seq.seq_hold = 0;
+                g_synth.seq.seq_off = 0;
+                g_synth.seq.playing = 0;
+                g_synth.seq.msg_tail = g_synth.seq.msg_head;
+                fm1_irq_on();
+                dirty_screen = 1;
+            } else if (st == 0xFAu || st == 0xFBu) {
+                dirty_screen = 1;
+            }
+        }
+        return;
+    }
+    /* channel filter: IN = All (0) hears everything, 1..16 only their
+     * channel. System Common (0xF0..0xF7) passes unfiltered. */
+    if (g_synth.midi_channel && (st & 0xF0u) < 0xF0u
+        && ((st & 0x0Fu) + 1u) != g_synth.midi_channel)
+        return;
+    uint8_t type = st & 0xF0u;
+    if (type == 0x90u && d2 > 0) {
+        fm106_key_on(&g_synth, d1, d2);
+        seq_note_entry(d1, d2); /* armed -> live record anywhere; else acid entry on SEQ page */
+    } else if (type == 0x80u || (type == 0x90u && d2 == 0)) {
+        fm106_key_off(&g_synth, d1);
+        seq_note_release(d1); /* live-rec: stamp held length as gate */
+    } else if (type == 0xE0u) {  /* Pitch Bend */
+        int32_t raw = ((int32_t)d2 << 7) | (int32_t)d1;
+        g_synth.pitch_bend_val = (int16_t)(raw - 8192);
+    } else if (type == 0xC0u) {  /* Program Change (gated by PC IN) */
+        if (!g_synth.pc_in) return;
+        int32_t cur_bank = (int32_t)g_synth.patch_idx / 64;
+        uint32_t target_patch = (uint32_t)(cur_bank * 64 + (d1 % 64u));
+        fm106_load_user_preset(&g_synth, target_patch);
+        set.patch = (uint8_t)target_patch;
+        dirty_screen = 1;
+    } else if (type == 0xB0u) {  /* Control Change */
+        if (d1 == 0 || d1 == 32) { /* Bank Select MSB/LSB */
+            uint32_t nb = d2 & 3u;
+            int32_t cur_slot = (int32_t)g_synth.patch_idx % 64;
+            uint32_t target_patch = nb * 64u + (uint32_t)cur_slot;
+            fm106_load_user_preset(&g_synth, target_patch);
+            set.patch = (uint8_t)target_patch;
+            dirty_screen = 1;
+        } else if (g_param_cc[10] != 0xFFu && d1 == g_param_cc[10]) {  /* Brightness / Cutoff */
+            g_synth.vcf_cutoff = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[11] != 0xFFu && d1 == g_param_cc[11]) {  /* Resonance */
+            g_synth.vcf_resonance = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[12] != 0xFFu && d1 == g_param_cc[12]) {  /* VCF Env Mod */
+            g_synth.vcf_env_mod = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[13] != 0xFFu && d1 == g_param_cc[13]) {  /* VCF LFO Mod */
+            g_synth.vcf_lfo_mod = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[14] != 0xFFu && d1 == g_param_cc[14]) {  /* VCF Key Track */
+            g_synth.vcf_kbd_track = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[16] != 0xFFu && d1 == g_param_cc[16]) {  /* Attack */
+            g_synth.env_a = d2;
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                fm106_adsr_params(&g_synth.voice[vi].adsr, g_synth.env_a, g_synth.env_d, g_synth.env_s, g_synth.env_r);
+            dirty_screen = 1;
+        } else if (g_param_cc[17] != 0xFFu && d1 == g_param_cc[17]) {  /* Decay */
+            g_synth.env_d = d2;
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                fm106_adsr_params(&g_synth.voice[vi].adsr, g_synth.env_a, g_synth.env_d, g_synth.env_s, g_synth.env_r);
+            dirty_screen = 1;
+        } else if (g_param_cc[18] != 0xFFu && d1 == g_param_cc[18]) {  /* Sustain */
+            g_synth.env_s = d2;
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                fm106_adsr_params(&g_synth.voice[vi].adsr, g_synth.env_a, g_synth.env_d, g_synth.env_s, g_synth.env_r);
+            dirty_screen = 1;
+        } else if (g_param_cc[19] != 0xFFu && d1 == g_param_cc[19]) {  /* Release */
+            g_synth.env_r = d2;
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                fm106_adsr_params(&g_synth.voice[vi].adsr, g_synth.env_a, g_synth.env_d, g_synth.env_s, g_synth.env_r);
+            dirty_screen = 1;
+        } else if (g_param_cc[5] != 0xFFu && d1 == g_param_cc[5]) {    /* DCO LFO */
+            g_synth.dco_lfo_depth = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[6] != 0xFFu && d1 == g_param_cc[6]) {    /* DCO PWM Depth */
+            g_synth.dco_pwm_depth = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[33] != 0xFFu && d1 == g_param_cc[33]) {  /* PWM Mode */
+            g_synth.dco_pwm_mode = (d2 >= 64u);
+            dirty_screen = 1;
+        } else if (g_param_cc[7] != 0xFFu && d1 == g_param_cc[7]) {    /* Sub Level */
+            g_synth.dco_sub_level = d2;
+            g_synth.dco_sub_on = d2 > 0 ? 1u : 0u;
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++) {
+                g_synth.voice[vi].dco.sub_level = d2;
+                g_synth.voice[vi].dco.sub_on = g_synth.dco_sub_on;
+            }
+            dirty_screen = 1;
+        } else if (g_param_cc[25] != 0xFFu && d1 == g_param_cc[25]) {  /* Sub On */
+            g_synth.dco_sub_on = (d2 >= 64u);
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                g_synth.voice[vi].dco.sub_on = g_synth.dco_sub_on;
+            dirty_screen = 1;
+        } else if (g_param_cc[8] != 0xFFu && d1 == g_param_cc[8]) {    /* Noise Level */
+            g_synth.dco_noise_level = d2;
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                g_synth.voice[vi].dco.noise_level = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[23] != 0xFFu && d1 == g_param_cc[23]) {  /* Pulse On */
+            g_synth.dco_pulse_on = (d2 >= 64u);
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                g_synth.voice[vi].dco.pulse_on = g_synth.dco_pulse_on;
+            dirty_screen = 1;
+        } else if (g_param_cc[24] != 0xFFu && d1 == g_param_cc[24]) {  /* Saw On */
+            g_synth.dco_saw_on = (d2 >= 64u);
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                g_synth.voice[vi].dco.saw_on = g_synth.dco_saw_on;
+            dirty_screen = 1;
+        } else if (g_param_cc[29] != 0xFFu && d1 == g_param_cc[29]) {  /* DCO Range */
+            g_synth.dco_range = d2 / 42u > 2u ? 2u : d2 / 42u;
+            for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
+                if (g_synth.voice[vi].note != 255u)
+                    g_synth.voice[vi].base_inc = fm106_calc_inc(g_synth.voice[vi].note, 0, g_synth.dco_range);
+            dirty_screen = 1;
+        } else if ((g_param_cc[15] != 0xFFu && d1 == g_param_cc[15]) || (g_param_cc[15] != 7 && d1 == 7)) { /* VCA Level / Volume */
+            g_synth.vca_level = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[35] != 0xFFu && d1 == g_param_cc[35]) {  /* VCA Mode */
+            g_synth.vca_mode = (d2 >= 64u);
+            dirty_screen = 1;
+        } else if (g_param_cc[34] != 0xFFu && d1 == g_param_cc[34]) {  /* Env Polarity */
+            g_synth.vcf_env_polarity = (d2 >= 64u);
+            dirty_screen = 1;
+        } else if (g_param_cc[3] != 0xFFu && d1 == g_param_cc[3]) {    /* LFO Rate */
+            g_synth.lfo_rate = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[4] != 0xFFu && d1 == g_param_cc[4]) {    /* LFO Delay */
+            g_synth.lfo_delay = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[9] != 0xFFu && d1 == g_param_cc[9]) {    /* HPF Mode */
+            g_synth.hpf.mode = (d2 / 32u) > 3 ? 3 : (d2 / 32u);
+            dirty_screen = 1;
+        } else if (g_param_cc[27] != 0xFFu && d1 == g_param_cc[27]) {  /* Chorus Mode */
+            g_synth.chorus.mode = d2 < 32u ? 0u : d2 < 64u ? 1u : d2 < 96u ? 2u : 3u;
+            dirty_screen = 1;
+        } else if (g_param_cc[0] != 0xFFu && d1 == g_param_cc[0]) {    /* Bender DCO */
+            g_synth.bender_dco = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[1] != 0xFFu && d1 == g_param_cc[1]) {    /* Bender VCF */
+            g_synth.bender_vcf = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[2] != 0xFFu && d1 == g_param_cc[2]) {    /* Arp Rate */
+            g_synth.arp_rate = d2;
+            dirty_screen = 1;
+        } else if (g_param_cc[30] != 0xFFu && d1 == g_param_cc[30]) {  /* Arp Mode */
+            g_synth.arp_mode = (d2 / 42u > 2u) ? 2u : (d2 / 42u);
+            dirty_screen = 1;
+        } else if (g_param_cc[31] != 0xFFu && d1 == g_param_cc[31]) {  /* Arp Range */
+            g_synth.arp_range = (d2 >= 85u) ? 3u : (d2 >= 42u ? 2u : 1u);
+            dirty_screen = 1;
+        } else if (g_param_cc[36] != 0xFFu && d1 == g_param_cc[36]) {  /* Tape Type */
+            fm106_cc_fx(&g_synth.fx[0], 0, d2);
+            dirty_screen = 1;
+        } else if (g_param_cc[37] != 0xFFu && d1 == g_param_cc[37]) {  /* Tape Mix */
+            fm106_cc_fx(&g_synth.fx[0], 1, d2);
+            dirty_screen = 1;
+        } else if (g_param_cc[38] != 0xFFu && d1 == g_param_cc[38]) {  /* Tape Rate */
+            fm106_cc_fx(&g_synth.fx[0], 2, d2);
+            dirty_screen = 1;
+        } else if (g_param_cc[39] != 0xFFu && d1 == g_param_cc[39]) {  /* Tape Char */
+            fm106_cc_fx(&g_synth.fx[0], 3, d2);
+            dirty_screen = 1;
+        } else if (g_param_cc[40] != 0xFFu && d1 == g_param_cc[40]) {  /* Voice Assign Mode */
+            uint8_t vm = (d2 < 43u) ? FM106_MODE_MONO : (d2 < 86u) ? FM106_MODE_POLY1 : FM106_MODE_POLY2;
+            fm106_set_voice_mode(&g_synth, vm);
+            set.voice_mode = g_synth.voice_mode;
+            dirty_save = 1;
+            t_change = fm1_ms;
+            fm106_set_banner("ASSIGN ", N_POLY[g_synth.voice_mode]);
+            dirty_screen = 1;
+        } else if (d1 == 99u || d1 == 100u || d1 == 101u) {
+            /* step accent / slide / ratchet on the edit step */
+            seq_ui_cc_flag(d1 - 99u, d2);
+        } else if (g_seq_cc[0] != 0xFFu && d1 == g_seq_cc[0]) {        /* Seq BPM */
+            uint32_t bpm = (uint32_t)d2 * 2u + 40u;
+            g_synth.seq.bpm = (uint8_t)(bpm > 240u ? 240u : bpm);
+            dirty_screen = 1;
+        } else if (g_seq_cc[1] != 0xFFu && d1 == g_seq_cc[1]) {        /* Seq Div */
+            g_synth.seq.sdiv = d2 > 9u ? 3u : d2;
+            dirty_screen = 1;
+        } else if (g_seq_cc[2] != 0xFFu && d1 == g_seq_cc[2]) {        /* Seq Len */
+            fm1_irq_off();
+            g_synth.seq.slen = (uint16_t)((uint32_t)d2 + 1u);
+            if (g_seq_cursor >= g_synth.seq.slen) g_seq_cursor = (uint16_t)(g_synth.seq.slen - 1u);
+            fm1_irq_on();
+            dirty_screen = 1;
+        } else if (g_seq_cc[3] != 0xFFu && d1 == g_seq_cc[3]) {        /* Seq Gate */
+            g_synth.seq.sgate = d2 ? d2 : 1u;
+            dirty_screen = 1;
+        } else if (g_seq_cc[4] != 0xFFu && d1 == g_seq_cc[4]) {        /* Seq Swing */
+            g_synth.seq.swing = d2 > 100u ? 100u : d2;
+            dirty_screen = 1;
+        } else if (g_seq_cc[5] != 0xFFu && d1 == g_seq_cc[5]) {        /* Seq Transport */
+            seq_transport_cmd(d2 == 0u ? 0u : d2 == 1u ? 1u : d2 == 2u ? 2u : 3u);
+        } else if (d1 == 108u) {        /* Record arm */
+            g_seq_rec_arm = d2 >= 64u;
+            dirty_screen = 1;
+        } else if (d1 == 109u && d2 >= 64u) {  /* Clear all p-locks */
+            fm1_irq_off();
+            fm106_plock_clear(&g_synth.seq);
+            fm1_irq_on();
+        } else if (d1 == 110u) {        /* Edit cursor step */
+            g_seq_cursor = (uint16_t)((uint32_t)d2 % (g_synth.seq.slen ? g_synth.seq.slen : 1u));
+            dirty_screen = 1;
+        } else if (d1 == 111u) {        /* Edit cursor pitch row (1..127) */
+            uint8_t row = d2 < 1u ? 1u : d2;
+            g_seq_row = row;
+            if (g_seq_row < g_seq_view_lo) g_seq_view_lo = g_seq_row;
+            if (g_seq_row > g_seq_view_lo + SEQ_ROWS - 1u) g_seq_view_lo = g_seq_row - SEQ_ROWS + 1u;
+            if (g_seq_view_lo > 114u) g_seq_view_lo = 114u;
+            dirty_screen = 1;
+        } else if (d1 == 112u && d2 >= 64u) {   /* Clear cursor step */
+            seq_ui_clear_step();
+            dirty_screen = 1;
+        } else if (d1 == 113u) {        /* Sync mode: 0 off, 1 master, 2 slave */
+            g_synth.sync_mode = (uint8_t)(d2 % 3u);
+            seq_sync_apply();
+            dirty_save = 1;
+            dirty_screen = 1;
+        } else if (d1 == 119) {  /* Debug telemetry inquiry */
+            uint8_t tch = (uint8_t)(0xB0u | ((g_synth.midi_out_ch - 1u) & 0x0Fu));
+            midi_send(tch, 114, (uint8_t)(uac.alt & 0x7Fu));
+            midi_send(tch, 115, (uint8_t)(uac.starts & 0x7Fu));
+            midi_send(tch, 116, (uint8_t)(uac.stalls & 0x7Fu));
+            midi_send(tch, 117, (uint8_t)(uac.rate_sets & 0x7Fu));
+            midi_send(tch, 118, (uint8_t)(uac.flowing & 0x7Fu));
+            midi_send(tch, 119, (uint8_t)g_cpu0_load_pct);
+            midi_send(tch, 120, (uint8_t)g_cpu1_load_pct);
+            midi_send(tch, 121, (uint8_t)(g_cpu0_ticks / 1000u));
+            midi_send(tch, 122, (uint8_t)(g_cpu1_ticks / 1000u));
+            midi_send(tch, 123, (uint8_t)(uac.overruns & 0x7Fu));
+            midi_send(tch, 124, (uint8_t)(uac.underruns & 0x7Fu));
+#if DINGHY_DUAL_CORE
+            midi_send(tch, 125, (uint8_t)(audio_worker.timeouts & 0x7Fu));
+#else
+            midi_send(tch, 125, 0);
+#endif
+            midi_send(tch, 126, (uint8_t)(uac.missed & 0x7Fu));
+            midi_send(tch, 127, (uint8_t)(audio_lates & 0x7Fu));
+        } else if (d1 == 64) {   /* Sustain pedal */
+            fm1_irq_off();
+#if DINGHY_DUAL_CORE
+            if (audio_worker_online) audio_worker_join();
+#endif
+            uint8_t old_hold = g_synth.hold_pedal;
+            g_synth.hold_pedal = (d2 >= 64);
+            if (old_hold && !g_synth.hold_pedal) {
+        for (uint32_t i = 0; g_synth.arp_on && i < 4u; i++) g_synth.arp_pool[i] &= g_synth.keys_down[i];   /* fm1-dock (take.py) */
+                for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++) {
+                    if (!g_synth.voice[vi].gate) {
+                        fm106_adsr_gate_off(&g_synth.voice[vi].adsr);
+                    }
+                }
+            }
+            fm1_irq_on();
+        } else if (d1 == 120u) { /* All Sound Off */
+            fm1_irq_off();
+#if DINGHY_DUAL_CORE
+            if (audio_worker_online) audio_worker_join();
+#endif
+            fm106_all_sound_off(&g_synth);
+            fm1_irq_on();
+            dirty_screen = 1;
+        } else if (d1 == 121u) { /* Reset All Controllers */
+            fm1_irq_off();
+#if DINGHY_DUAL_CORE
+            if (audio_worker_online) audio_worker_join();
+#endif
+            g_synth.hold_pedal = 0;
+            g_synth.pitch_bend_val = 0;
+            fm1_irq_on();
+            dirty_screen = 1;
+        } else if (d1 == 123u) { /* All Notes Off */
+            fm1_irq_off();
+#if DINGHY_DUAL_CORE
+            if (audio_worker_online) audio_worker_join();
+#endif
+            fm106_all_notes_off(&g_synth);
+            fm1_irq_on();
+            dirty_screen = 1;
+        }
+    }
+}
+
 static void fm106_app_frame(void)
 {
     static uint32_t prev_notes = 0;
-    static uint32_t dirty_screen = 1;
     static uint32_t prev_voice_active = 0;
-    static uint32_t t_change = 0, dirty_save = 0;
     static uint32_t t_last_scope = 0;
     static uint8_t scope_was_active = 1;
     static uint8_t held[27] = {0};
@@ -2805,311 +3114,7 @@ static void fm106_app_frame(void)
         }
 
         /* 4. USB-MIDI In */
-        while (midi_get(&st, &d1, &d2)) {
-            /* System Realtime (clock/transport) — arrives interleaved on the
-             * status byte, so handle before the channel-type nibble. */
-            if (st >= 0xF8u) {
-                if (st == 0xF8u) {
-                    fm106_midi_clock_pulse(&g_synth.seq, fm106_now_ms());
-                } else if (st == 0xFAu || st == 0xFBu || st == 0xFCu) {
-                    fm106_midi_clock_transport(&g_synth.seq, st);
-                    if (st == 0xFCu) {
-                        /* Realtime Stop: cleanly kill sounding sequencer notes */
-                        fm1_irq_off();
-#if DINGHY_DUAL_CORE
-                        if (audio_worker_online) audio_worker_join();
-#endif
-                        for (uint8_t i = 0; i < g_synth.seq.seq_n; i++)
-                            fm106_note_off(&g_synth, g_synth.seq.seq_notes[i]);
-                        g_synth.seq.seq_n = 0;
-                        g_synth.seq.seq_hold = 0;
-                        g_synth.seq.seq_off = 0;
-                        g_synth.seq.playing = 0;
-                        g_synth.seq.msg_tail = g_synth.seq.msg_head;
-                        fm1_irq_on();
-                        dirty_screen = 1;
-                    } else if (st == 0xFAu || st == 0xFBu) {
-                        dirty_screen = 1;
-                    }
-                }
-                continue;
-            }
-            /* channel filter: IN = All (0) hears everything, 1..16 only their
-             * channel. System Common (0xF0..0xF7) passes unfiltered. */
-            if (g_synth.midi_channel && (st & 0xF0u) < 0xF0u
-                && ((st & 0x0Fu) + 1u) != g_synth.midi_channel)
-                continue;
-            uint8_t type = st & 0xF0u;
-            if (type == 0x90u && d2 > 0) {
-                fm106_key_on(&g_synth, d1, d2);
-                seq_note_entry(d1, d2); /* armed -> live record anywhere; else acid entry on SEQ page */
-            } else if (type == 0x80u || (type == 0x90u && d2 == 0)) {
-                fm106_key_off(&g_synth, d1);
-                seq_note_release(d1); /* live-rec: stamp held length as gate */
-            } else if (type == 0xE0u) {  /* Pitch Bend */
-                int32_t raw = ((int32_t)d2 << 7) | (int32_t)d1;
-                g_synth.pitch_bend_val = (int16_t)(raw - 8192);
-            } else if (type == 0xC0u) {  /* Program Change (gated by PC IN) */
-                if (!g_synth.pc_in) continue;
-                int32_t cur_bank = (int32_t)g_synth.patch_idx / 64;
-                uint32_t target_patch = (uint32_t)(cur_bank * 64 + (d1 % 64u));
-                fm106_load_user_preset(&g_synth, target_patch);
-                set.patch = (uint8_t)target_patch;
-                dirty_screen = 1;
-            } else if (type == 0xB0u) {  /* Control Change */
-                if (d1 == 0 || d1 == 32) { /* Bank Select MSB/LSB */
-                    uint32_t nb = d2 & 3u;
-                    int32_t cur_slot = (int32_t)g_synth.patch_idx % 64;
-                    uint32_t target_patch = nb * 64u + (uint32_t)cur_slot;
-                    fm106_load_user_preset(&g_synth, target_patch);
-                    set.patch = (uint8_t)target_patch;
-                    dirty_screen = 1;
-                } else if (g_param_cc[10] != 0xFFu && d1 == g_param_cc[10]) {  /* Brightness / Cutoff */
-                    g_synth.vcf_cutoff = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[11] != 0xFFu && d1 == g_param_cc[11]) {  /* Resonance */
-                    g_synth.vcf_resonance = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[12] != 0xFFu && d1 == g_param_cc[12]) {  /* VCF Env Mod */
-                    g_synth.vcf_env_mod = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[13] != 0xFFu && d1 == g_param_cc[13]) {  /* VCF LFO Mod */
-                    g_synth.vcf_lfo_mod = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[14] != 0xFFu && d1 == g_param_cc[14]) {  /* VCF Key Track */
-                    g_synth.vcf_kbd_track = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[16] != 0xFFu && d1 == g_param_cc[16]) {  /* Attack */
-                    g_synth.env_a = d2;
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        fm106_adsr_params(&g_synth.voice[vi].adsr, g_synth.env_a, g_synth.env_d, g_synth.env_s, g_synth.env_r);
-                    dirty_screen = 1;
-                } else if (g_param_cc[17] != 0xFFu && d1 == g_param_cc[17]) {  /* Decay */
-                    g_synth.env_d = d2;
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        fm106_adsr_params(&g_synth.voice[vi].adsr, g_synth.env_a, g_synth.env_d, g_synth.env_s, g_synth.env_r);
-                    dirty_screen = 1;
-                } else if (g_param_cc[18] != 0xFFu && d1 == g_param_cc[18]) {  /* Sustain */
-                    g_synth.env_s = d2;
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        fm106_adsr_params(&g_synth.voice[vi].adsr, g_synth.env_a, g_synth.env_d, g_synth.env_s, g_synth.env_r);
-                    dirty_screen = 1;
-                } else if (g_param_cc[19] != 0xFFu && d1 == g_param_cc[19]) {  /* Release */
-                    g_synth.env_r = d2;
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        fm106_adsr_params(&g_synth.voice[vi].adsr, g_synth.env_a, g_synth.env_d, g_synth.env_s, g_synth.env_r);
-                    dirty_screen = 1;
-                } else if (g_param_cc[5] != 0xFFu && d1 == g_param_cc[5]) {    /* DCO LFO */
-                    g_synth.dco_lfo_depth = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[6] != 0xFFu && d1 == g_param_cc[6]) {    /* DCO PWM Depth */
-                    g_synth.dco_pwm_depth = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[33] != 0xFFu && d1 == g_param_cc[33]) {  /* PWM Mode */
-                    g_synth.dco_pwm_mode = (d2 >= 64u);
-                    dirty_screen = 1;
-                } else if (g_param_cc[7] != 0xFFu && d1 == g_param_cc[7]) {    /* Sub Level */
-                    g_synth.dco_sub_level = d2;
-                    g_synth.dco_sub_on = d2 > 0 ? 1u : 0u;
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++) {
-                        g_synth.voice[vi].dco.sub_level = d2;
-                        g_synth.voice[vi].dco.sub_on = g_synth.dco_sub_on;
-                    }
-                    dirty_screen = 1;
-                } else if (g_param_cc[25] != 0xFFu && d1 == g_param_cc[25]) {  /* Sub On */
-                    g_synth.dco_sub_on = (d2 >= 64u);
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        g_synth.voice[vi].dco.sub_on = g_synth.dco_sub_on;
-                    dirty_screen = 1;
-                } else if (g_param_cc[8] != 0xFFu && d1 == g_param_cc[8]) {    /* Noise Level */
-                    g_synth.dco_noise_level = d2;
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        g_synth.voice[vi].dco.noise_level = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[23] != 0xFFu && d1 == g_param_cc[23]) {  /* Pulse On */
-                    g_synth.dco_pulse_on = (d2 >= 64u);
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        g_synth.voice[vi].dco.pulse_on = g_synth.dco_pulse_on;
-                    dirty_screen = 1;
-                } else if (g_param_cc[24] != 0xFFu && d1 == g_param_cc[24]) {  /* Saw On */
-                    g_synth.dco_saw_on = (d2 >= 64u);
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        g_synth.voice[vi].dco.saw_on = g_synth.dco_saw_on;
-                    dirty_screen = 1;
-                } else if (g_param_cc[29] != 0xFFu && d1 == g_param_cc[29]) {  /* DCO Range */
-                    g_synth.dco_range = d2 / 42u > 2u ? 2u : d2 / 42u;
-                    for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++)
-                        if (g_synth.voice[vi].note != 255u)
-                            g_synth.voice[vi].base_inc = fm106_calc_inc(g_synth.voice[vi].note, 0, g_synth.dco_range);
-                    dirty_screen = 1;
-                } else if ((g_param_cc[15] != 0xFFu && d1 == g_param_cc[15]) || (g_param_cc[15] != 7 && d1 == 7)) { /* VCA Level / Volume */
-                    g_synth.vca_level = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[35] != 0xFFu && d1 == g_param_cc[35]) {  /* VCA Mode */
-                    g_synth.vca_mode = (d2 >= 64u);
-                    dirty_screen = 1;
-                } else if (g_param_cc[34] != 0xFFu && d1 == g_param_cc[34]) {  /* Env Polarity */
-                    g_synth.vcf_env_polarity = (d2 >= 64u);
-                    dirty_screen = 1;
-                } else if (g_param_cc[3] != 0xFFu && d1 == g_param_cc[3]) {    /* LFO Rate */
-                    g_synth.lfo_rate = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[4] != 0xFFu && d1 == g_param_cc[4]) {    /* LFO Delay */
-                    g_synth.lfo_delay = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[9] != 0xFFu && d1 == g_param_cc[9]) {    /* HPF Mode */
-                    g_synth.hpf.mode = (d2 / 32u) > 3 ? 3 : (d2 / 32u);
-                    dirty_screen = 1;
-                } else if (g_param_cc[27] != 0xFFu && d1 == g_param_cc[27]) {  /* Chorus Mode */
-                    g_synth.chorus.mode = d2 < 32u ? 0u : d2 < 64u ? 1u : d2 < 96u ? 2u : 3u;
-                    dirty_screen = 1;
-                } else if (g_param_cc[0] != 0xFFu && d1 == g_param_cc[0]) {    /* Bender DCO */
-                    g_synth.bender_dco = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[1] != 0xFFu && d1 == g_param_cc[1]) {    /* Bender VCF */
-                    g_synth.bender_vcf = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[2] != 0xFFu && d1 == g_param_cc[2]) {    /* Arp Rate */
-                    g_synth.arp_rate = d2;
-                    dirty_screen = 1;
-                } else if (g_param_cc[30] != 0xFFu && d1 == g_param_cc[30]) {  /* Arp Mode */
-                    g_synth.arp_mode = (d2 / 42u > 2u) ? 2u : (d2 / 42u);
-                    dirty_screen = 1;
-                } else if (g_param_cc[31] != 0xFFu && d1 == g_param_cc[31]) {  /* Arp Range */
-                    g_synth.arp_range = (d2 >= 85u) ? 3u : (d2 >= 42u ? 2u : 1u);
-                    dirty_screen = 1;
-                } else if (g_param_cc[36] != 0xFFu && d1 == g_param_cc[36]) {  /* Tape Type */
-                    fm106_cc_fx(&g_synth.fx[0], 0, d2);
-                    dirty_screen = 1;
-                } else if (g_param_cc[37] != 0xFFu && d1 == g_param_cc[37]) {  /* Tape Mix */
-                    fm106_cc_fx(&g_synth.fx[0], 1, d2);
-                    dirty_screen = 1;
-                } else if (g_param_cc[38] != 0xFFu && d1 == g_param_cc[38]) {  /* Tape Rate */
-                    fm106_cc_fx(&g_synth.fx[0], 2, d2);
-                    dirty_screen = 1;
-                } else if (g_param_cc[39] != 0xFFu && d1 == g_param_cc[39]) {  /* Tape Char */
-                    fm106_cc_fx(&g_synth.fx[0], 3, d2);
-                    dirty_screen = 1;
-                } else if (g_param_cc[40] != 0xFFu && d1 == g_param_cc[40]) {  /* Voice Assign Mode */
-                    uint8_t vm = (d2 < 43u) ? FM106_MODE_MONO : (d2 < 86u) ? FM106_MODE_POLY1 : FM106_MODE_POLY2;
-                    fm106_set_voice_mode(&g_synth, vm);
-                    set.voice_mode = g_synth.voice_mode;
-                    dirty_save = 1;
-                    t_change = fm1_ms;
-                    fm106_set_banner("ASSIGN ", N_POLY[g_synth.voice_mode]);
-                    dirty_screen = 1;
-                } else if (d1 == 99u || d1 == 100u || d1 == 101u) {
-                    /* step accent / slide / ratchet on the edit step */
-                    seq_ui_cc_flag(d1 - 99u, d2);
-                } else if (g_seq_cc[0] != 0xFFu && d1 == g_seq_cc[0]) {        /* Seq BPM */
-                    uint32_t bpm = (uint32_t)d2 * 2u + 40u;
-                    g_synth.seq.bpm = (uint8_t)(bpm > 240u ? 240u : bpm);
-                    dirty_screen = 1;
-                } else if (g_seq_cc[1] != 0xFFu && d1 == g_seq_cc[1]) {        /* Seq Div */
-                    g_synth.seq.sdiv = d2 > 9u ? 3u : d2;
-                    dirty_screen = 1;
-                } else if (g_seq_cc[2] != 0xFFu && d1 == g_seq_cc[2]) {        /* Seq Len */
-                    fm1_irq_off();
-                    g_synth.seq.slen = (uint16_t)((uint32_t)d2 + 1u);
-                    if (g_seq_cursor >= g_synth.seq.slen) g_seq_cursor = (uint16_t)(g_synth.seq.slen - 1u);
-                    fm1_irq_on();
-                    dirty_screen = 1;
-                } else if (g_seq_cc[3] != 0xFFu && d1 == g_seq_cc[3]) {        /* Seq Gate */
-                    g_synth.seq.sgate = d2 ? d2 : 1u;
-                    dirty_screen = 1;
-                } else if (g_seq_cc[4] != 0xFFu && d1 == g_seq_cc[4]) {        /* Seq Swing */
-                    g_synth.seq.swing = d2 > 100u ? 100u : d2;
-                    dirty_screen = 1;
-                } else if (g_seq_cc[5] != 0xFFu && d1 == g_seq_cc[5]) {        /* Seq Transport */
-                    seq_transport_cmd(d2 == 0u ? 0u : d2 == 1u ? 1u : d2 == 2u ? 2u : 3u);
-                } else if (d1 == 108u) {        /* Record arm */
-                    g_seq_rec_arm = d2 >= 64u;
-                    dirty_screen = 1;
-                } else if (d1 == 109u && d2 >= 64u) {  /* Clear all p-locks */
-                    fm1_irq_off();
-                    fm106_plock_clear(&g_synth.seq);
-                    fm1_irq_on();
-                } else if (d1 == 110u) {        /* Edit cursor step */
-                    g_seq_cursor = (uint16_t)((uint32_t)d2 % (g_synth.seq.slen ? g_synth.seq.slen : 1u));
-                    dirty_screen = 1;
-                } else if (d1 == 111u) {        /* Edit cursor pitch row (1..127) */
-                    uint8_t row = d2 < 1u ? 1u : d2;
-                    g_seq_row = row;
-                    if (g_seq_row < g_seq_view_lo) g_seq_view_lo = g_seq_row;
-                    if (g_seq_row > g_seq_view_lo + SEQ_ROWS - 1u) g_seq_view_lo = g_seq_row - SEQ_ROWS + 1u;
-                    if (g_seq_view_lo > 114u) g_seq_view_lo = 114u;
-                    dirty_screen = 1;
-                } else if (d1 == 112u && d2 >= 64u) {   /* Clear cursor step */
-                    seq_ui_clear_step();
-                    dirty_screen = 1;
-                } else if (d1 == 113u) {        /* Sync mode: 0 off, 1 master, 2 slave */
-                    g_synth.sync_mode = (uint8_t)(d2 % 3u);
-                    seq_sync_apply();
-                    dirty_save = 1;
-                    dirty_screen = 1;
-                } else if (d1 == 119) {  /* Debug telemetry inquiry */
-                    uint8_t tch = (uint8_t)(0xB0u | ((g_synth.midi_out_ch - 1u) & 0x0Fu));
-                    midi_send(tch, 114, (uint8_t)(uac.alt & 0x7Fu));
-                    midi_send(tch, 115, (uint8_t)(uac.starts & 0x7Fu));
-                    midi_send(tch, 116, (uint8_t)(uac.stalls & 0x7Fu));
-                    midi_send(tch, 117, (uint8_t)(uac.rate_sets & 0x7Fu));
-                    midi_send(tch, 118, (uint8_t)(uac.flowing & 0x7Fu));
-                    midi_send(tch, 119, (uint8_t)g_cpu0_load_pct);
-                    midi_send(tch, 120, (uint8_t)g_cpu1_load_pct);
-                    midi_send(tch, 121, (uint8_t)(g_cpu0_ticks / 1000u));
-                    midi_send(tch, 122, (uint8_t)(g_cpu1_ticks / 1000u));
-                    midi_send(tch, 123, (uint8_t)(uac.overruns & 0x7Fu));
-                    midi_send(tch, 124, (uint8_t)(uac.underruns & 0x7Fu));
-#if DINGHY_DUAL_CORE
-                    midi_send(tch, 125, (uint8_t)(audio_worker.timeouts & 0x7Fu));
-#else
-                    midi_send(tch, 125, 0);
-#endif
-                    midi_send(tch, 126, (uint8_t)(uac.missed & 0x7Fu));
-                    midi_send(tch, 127, (uint8_t)(audio_lates & 0x7Fu));
-                } else if (d1 == 64) {   /* Sustain pedal */
-                    fm1_irq_off();
-#if DINGHY_DUAL_CORE
-                    if (audio_worker_online) audio_worker_join();
-#endif
-                    uint8_t old_hold = g_synth.hold_pedal;
-                    g_synth.hold_pedal = (d2 >= 64);
-                    if (old_hold && !g_synth.hold_pedal) {
-                        for (uint32_t vi = 0; vi < FM106_NUM_VOICES; vi++) {
-                            if (!g_synth.voice[vi].gate) {
-                                fm106_adsr_gate_off(&g_synth.voice[vi].adsr);
-                            }
-                        }
-                    }
-                    fm1_irq_on();
-                } else if (d1 == 120u) { /* All Sound Off */
-                    fm1_irq_off();
-#if DINGHY_DUAL_CORE
-                    if (audio_worker_online) audio_worker_join();
-#endif
-                    fm106_all_sound_off(&g_synth);
-                    fm1_irq_on();
-                    dirty_screen = 1;
-                } else if (d1 == 121u) { /* Reset All Controllers */
-                    fm1_irq_off();
-#if DINGHY_DUAL_CORE
-                    if (audio_worker_online) audio_worker_join();
-#endif
-                    g_synth.hold_pedal = 0;
-                    g_synth.pitch_bend_val = 0;
-                    fm1_irq_on();
-                    dirty_screen = 1;
-                } else if (d1 == 123u) { /* All Notes Off */
-                    fm1_irq_off();
-#if DINGHY_DUAL_CORE
-                    if (audio_worker_online) audio_worker_join();
-#endif
-                    fm106_all_notes_off(&g_synth);
-                    fm1_irq_on();
-                    dirty_screen = 1;
-                }
-            }
-        }
+        while (midi_get(&st, &d1, &d2)) fm106_midi_in(st, d1, d2);
 
         /* 5. Voice LEDs + keyboard lit tracking */
         uint32_t voice_active = 0;
@@ -3163,6 +3168,7 @@ static void fm106_app_frame(void)
         int voice_changed = (voice_active != prev_voice_active);
 
         if (dirty_screen) {
+            dirty_screen = 0;   /* (fm1-dock: before it draws: a CC may come meanwhile) */
             if (g_ui_mode == UI_MODE_MENU) {
                 draw_menu_main();
             } else if (g_ui_mode == UI_MODE_MIDI) {
@@ -3184,7 +3190,6 @@ static void fm106_app_frame(void)
                     draw_waveform_section();
                 }
             }
-            dirty_screen = 0;
             t_last_top = fm1_ms;
             prev_voice_active = voice_active;
         } else if (voice_changed && (fm1_ms - t_last_top >= 50u) && (g_ui_mode == UI_MODE_NORMAL)

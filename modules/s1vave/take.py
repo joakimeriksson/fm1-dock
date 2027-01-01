@@ -40,7 +40,12 @@ def edit(name, pairs):
 
 
 POOL = ' __attribute__((section(".pool")))'
-edit("gfx.c", [(POOL, "")])
+edit("gfx.c", [(POOL, "")] + [('    for (; *s; s++) {\n        uint32_t gi = glyph(',
+                '    for (; *s; s++) {\n        CV_BREATHE(128u);\n        uint32_t gi = glyph('),
+               ('static inline void cv_pset(int32_t x, int32_t y, uint16_t c)\n{\n',
+                "/* fm1-dock: a picture takes up to 12 ms to work out: MIDI that comes meanwhile is taken every 512 pixels, 8 rectangles\n * (take.py; hb_fm1.h's hbf_breathe) */\nstatic uint32_t cv_nb;\n#define CV_BREATHE(n) do { if ((cv_nb += (n)) >= 512u) { cv_nb = 0; hbf_breathe(); } } while (0)\nstatic inline void cv_pset(int32_t x, int32_t y, uint16_t c)\n{\n    CV_BREATHE(1u);\n"),
+               ('    uint16_t sc = swap16(c);\n    y += cv_oy;',
+                '    uint16_t sc = swap16(c);\n    CV_BREATHE(64u);\n    y += cv_oy;')])
 edit("obv_fx.h", [(POOL, ""), ('#define DLY_MAX 32768u                          /* a side of the delay: 743 ms */',
                                '#ifndef DLY_MAX                                  /* fm1-dock: settable (modules/s1vave/take.py) */\n'
                                '#define DLY_MAX 32768u                          /* a side of the delay: 743 ms */\n#endif')])
@@ -94,6 +99,47 @@ sub('''            else if (key_step[k] == 0u) {
                 play_note(0, held_key[k], 0); midi_send(0x80, held_key[k], 0);''', '''            else if (key_step[k] == 0u) {
                 if (held_key[k] == HB_NO_NOTE) continue;   /* fm1-dock (take.py) */
                 play_note(0, held_key[k], 0); midi_send(0x80, held_key[k], 0);''')
+# notes that hung with the pedal: a new note with the pedal down and no key held empties the list of held notes, but in
+# POLY their voices went on, and the pedal's release only looked in the list. So the pedal up (HOLD off) also ends what
+# the list has forgotten; and a 17th held note ends the voice of the first.
+e = (out / "obv_engine.h").read_text()
+for old, new in [
+    ("""    nheld[p] = j;
+    for (uint32_t i = 0; i < ng; i++) voice_release(p, gone[i], 0);
+""", """    nheld[p] = j;
+    for (uint32_t i = 0; i < ng; i++) voice_release(p, gone[i], 0);
+    if (ctl_arp_on) return;
+    for (uint32_t v = 0; v < NV; v++) {         /* fm1-dock (take.py): the voices the list has forgotten */
+        uint32_t known = 0;
+        if (vc[v].part != p || !vc[v].gate) continue;
+        if (seq_sounds(p, pt[p].p->v[P_POLY_MODE] == POLY_POLY ? vc[v].note : 128u)) continue;   /* (the sequencer's) */
+        for (uint32_t i = 0; i < j; i++) known |= held[p][i].note == vc[v].note;
+        if (!j || (pt[p].p->v[P_POLY_MODE] == POLY_POLY && !known)) vc[v].gate = 0;
+    }
+"""),
+    ("""    if (nheld[p] == NHELD) {
+""", """    if (nheld[p] == NHELD) {
+        if (!ctl_arp_on && pt[p].p->v[P_POLY_MODE] == POLY_POLY) voice_release(p, held[p][0].note, 1);   /* fm1-dock (take.py) */
+"""),
+]:
+    assert e.count(old) == 1, (old[:70], e.count(old))
+    e = e.replace(old, new)
+a = "static void ev_sustain_up(uint32_t p)\n"
+assert e.count(a) == 1
+e = e.replace(a, "static int seq_sounds(uint32_t part, uint32_t note);   /* fm1-dock (take.py): obv_seq.h */\n" + a)
+(out / "obv_engine.h").write_text(e)
+q = (out / "obv_seq.h").read_text()
+a = "static seqrun_t sr[2];\n"
+assert q.count(a) == 1
+q = q.replace(a, a + """static int seq_sounds(uint32_t part, uint32_t note)   /* fm1-dock (take.py): it plays this note there (128: any) */
+{
+    for (uint32_t t = 0; t < 2u; t++)
+        for (uint32_t i = 0; sr[t].part == part && i < sr[t].nsnd; i++)
+            if (note > 127u || sr[t].snd[i] == note) return 1;
+    return 0;
+}
+""")
+(out / "obv_seq.h").write_text(q)
 assert s.rstrip().endswith("    }\n}"), s[-40:]
 s = s.rstrip()[:-len("    }\n}")] + "    } while (0);\n}\n"
 s = s.replace(POOL, "")

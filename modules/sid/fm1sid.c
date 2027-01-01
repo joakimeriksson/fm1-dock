@@ -356,14 +356,18 @@ static uint16_t fb[240 * 240];
 static void fill(int x, int y, int w, int h, uint16_t c)
 {
     int i, j;
-    for (j = y; j < y + h; j++)
+    for (j = y; j < y + h; j++) {
+        if (!(j & 7))
+            hbf_breathe();                  /* fm1-dock: MIDI meanwhile */
         for (i = x; i < x + w; i++)
             if ((unsigned)i < 240u && (unsigned)j < 240u)
                 fb[j * 240 + i] = c;
+    }
 }
 
 static int text(int x, int y, const char *s, uint16_t c)
 {
+    hbf_breathe();                          /* fm1-dock: MIDI meanwhile */
     for (; *s; s++, x += 8) {
         unsigned ch = (unsigned char)*s;
         const uint8_t *g;
@@ -866,4 +870,4 @@ static int init(const hb_host_t *h)
 
 static void release(void) { running = 0; }
 
-HB_DESC = {HB_ABI, "SID", init, release, note, cc, render, ui, draw_step, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, 0};
+HB_DESC = {HB_ABI, "SID", init, release, note, cc, render, ui, draw_step, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, 0};

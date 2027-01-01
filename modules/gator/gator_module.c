@@ -41,9 +41,10 @@ static void gator_ui(uint32_t ev, int32_t arg)
         hbf_midi(0xD0u | ch, 0, 0);
     }
 }
-static void gator_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void gator_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void gator_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void gator_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, handle_midi); }
+static void gator_note(uint32_t ch, uint32_t key, uint32_t vel) { gator_midi(0x90u | (ch & 15u), key, vel); }
+static void gator_cc(uint32_t ch, uint32_t num, uint32_t val) { gator_midi(0xB0u | (ch & 15u), num, val); }
 
 static void gator_key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
 {
@@ -81,4 +82,4 @@ static int gator_init(const hb_host_t *h)
 static void gator_release(void) { macro_all_notes_off(); }
 
 HB_DESC = {HB_ABI, "GATOR", gator_init, gator_release, gator_note, gator_cc, gator_render, gator_ui, gator_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, gator_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, gator_midi};

@@ -5,7 +5,7 @@ the face, the inflater, its platform interface plat.h), its voice (dsp/: MonkSyn
 (gfx.c), with the two headers its build makes: the fonts (felucca_font.h, its tools/gen_font.py: Pillow with libraqm)
 and the characters (art.h, its tools/gen_art.py from assets/characters/: Pillow). The platform under it is fm1-dock's:
 monk_platform.inc. Run it again on a new MONK-1:
-    modules/monk/take.py ~/src/fm1-monk [FONT_H]        (MONK-1 a9d368a)
+    modules/monk/take.py ~/src/fm1-monk [FONT_H]        (MONK-1 0.10.2 5b66515)
 FONT_H: gen_font.py's output made elsewhere when this Python's Pillow has no libraqm (see modules/amb/take.py).
 
 MONK-1 on its own firmware has 432 KiB of RAM (96 KiB and a 336 KiB pool), a module 272 KiB: what changes is where
@@ -143,6 +143,11 @@ sub("app/ui.c", """            int n = note_of(i);
             at_sent[i] = p;""",
     """            int n = mk_note[i];        /* fm1-dock: the note its key down got, HB_NO_NOTE: none (take.py) */
             at_sent[i] = p;""")
+# a face takes up to 60 ms to work out: MIDI that comes meanwhile is taken at its rows (hb_fm1.h's hbf_breathe)
+sub("app/face.c", '    uint32_t p = d->pos++;\n',
+    '    uint32_t p = d->pos++;\n    if (!(p & 1023u))\n        hbf_breathe();                 /* fm1-dock: MIDI meanwhile (take.py) */\n')
+sub("app/face.c", '        for (y = y0; y < y1; y++) {\n',
+    '        for (y = y0; y < y1; y++) {\n            hbf_breathe();             /* fm1-dock: MIDI meanwhile (take.py) */\n')
 for f in out.rglob("*.[ch]"):
     assert POOL not in f.read_text(), f
 print("monk/: taken from", src)

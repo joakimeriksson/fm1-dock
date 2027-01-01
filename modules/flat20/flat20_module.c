@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* FLAT-20: thenewwazoo's FLAT-20 (github.com/thenewwazoo/FLAT-20, 0c96ea5, 0.3.2; GPL-3.0), a Korg MS-20 modelled part
+/* FLAT-20: thenewwazoo's FLAT-20 (github.com/thenewwazoo/FLAT-20, 5446056, 0.8.0; GPL-3.0), a Korg MS-20 modelled part
  * by part from the service manual: two VCOs, the KORG35 high- and low-pass filters, the modulation generator, two
  * envelopes, the external signal processor and the patch panel, 26 presets, as a fm1-dock module: its own app
  * (flat20/flat20.c, split by take.py: app_init, app_loop) on fm1-dock's host (flat20/platform.c, from
@@ -10,23 +10,51 @@
 
 static void render(int32_t *out, uint32_t n)
 {
-    if (n == 256u)
-        app_audio(out, n);
+    static int32_t mono[HALF_FRAMES];
+    uint32_t i;
+    if (n != HALF_FRAMES)
+        return;
+    audio_anchor = H->ticks();                  /* (its events are played at a constant time after they came: ev_block) */
+    for (i = 0; i < n; i++)
+        mono[i] = 0;
+    app_audio(mono, n);                         /* (one channel: APP_MONO) */
+    for (i = 0; i < n; i++) {
+        out[2u * i] += mono[i];
+        out[2u * i + 1u] += mono[i];
+    }
 }
 
-static void ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* MIDI: into the ring the audio side plays from, whatever the screen does (HB_F_DRAW_MIDI). By way of hbf_mq, which keeps
+ * what the ring has no room for just now, and says what to do when a note's end is lost; the ring's last places are for
+ * the keys */
+static void midi_pump(void)
+{
+    uint8_t st, d1, d2;
+    while (mi_w - mi_r < MIQ - 32u && midi_get(&st, &d1, &d2))
+        midi_in_put((st >= 0xF8u ? 0xFu : st >> 4) | (uint32_t)st << 8 | (uint32_t)d1 << 16 | (uint32_t)d2 << 24);
+}
+static void midi(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    hbf_midi(st, d1, d2);
+    midi_pump();
+}
+static void ui(uint32_t ev, int32_t arg)
+{
+    hbf_event(ev, arg);
+    app_tick();                                 /* (the keys, PLAY and REC into the ring at once) */
+}
+static void note(uint32_t ch, uint32_t key, uint32_t vel) { midi(0x90u | (ch & 15u), key, vel); }
+static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | (ch & 15u), num, val); }
 
 static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
 {
-    if (vel) { play(note); midi_send(0x90u, note, vel); }
-    else { stop(note); midi_send(0x80u, note, 0); }
+    midi_in_put((vel ? 0x29u | 0x90u << 8 : 0x28u | 0x80u << 8) | (note & 127u) << 16 | vel << 24);
 }
 
 static void draw(uint32_t full)
 {
+    midi_pump();                                /* what found the ring full, and a key let go meanwhile (app_tick) */
+    app_tick();
     if (full && !splash) {                      /* (back from the module list: the screen and the LEDs again) */
         lcd_fill(0, 0, 240, 240, C_BLACK);
         redraw |= 0x1Fu;
@@ -46,11 +74,9 @@ static int init(const hb_host_t *h)
     return 0;
 }
 
-static void release(void)                       /* (its voice off) */
+static void release(void)                       /* (its keys and HOLD off) */
 {
-    nheld = 0;
-    hold_on = 0;
-    notes_update();
+    midi_in_put(0x0Bu | 0xB0u << 8 | 123u << 16);
 }
 
-HB_DESC = {HB_ABI, "FLAT-20", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "FLAT-20", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, midi};

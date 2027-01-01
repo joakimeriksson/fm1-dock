@@ -30,9 +30,10 @@ static void niagara_ui(uint32_t ev, int32_t arg)
     nd_key_event(ev, arg);
     hbf_event(ev, arg);
 }
-static void niagara_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void niagara_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void niagara_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void niagara_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, midi_in); }
+static void niagara_note(uint32_t ch, uint32_t key, uint32_t vel) { niagara_midi(0x90u | (ch & 15u), key, vel); }
+static void niagara_cc(uint32_t ch, uint32_t num, uint32_t val) { niagara_midi(0xB0u | (ch & 15u), num, val); }
 
 static uint32_t nd_last_frame;
 static uint8_t nd_fresh;                    /* init ran, draw has not yet */
@@ -79,4 +80,4 @@ static void niagara_release(void)
 }
 
 HB_DESC = {HB_ABI, "NIAGARA", niagara_init, niagara_release, niagara_note, niagara_cc, niagara_render, niagara_ui,
-           niagara_draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, niagara_midi};
+           niagara_draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI, niagara_midi};

@@ -22,9 +22,10 @@ static void amb_render(int32_t *out, uint32_t n)
 }
 
 static void amb_ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void amb_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void amb_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void amb_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void amb_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, midi_in); }
+static void amb_note(uint32_t ch, uint32_t key, uint32_t vel) { amb_midi(0x90u | (ch & 15u), key, vel); }
+static void amb_cc(uint32_t ch, uint32_t num, uint32_t val) { amb_midi(0xB0u | (ch & 15u), num, val); }
 
 static uint32_t amb_last_frame;
 static void amb_draw(uint32_t full)
@@ -54,4 +55,4 @@ static int amb_init(const hb_host_t *h)
 static void amb_release(void) { app_panic(); }
 
 HB_DESC = {HB_ABI, "AMB-1", amb_init, amb_release, amb_note, amb_cc, amb_render, amb_ui, amb_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL, amb_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI, amb_midi};

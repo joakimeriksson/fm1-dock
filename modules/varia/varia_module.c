@@ -1069,6 +1069,21 @@ static void midi_rt(uint32_t st)                /* (HB_F_MIDI_RT: in the audio i
     else if (st == 0xFCu) { ext_run = 0; arp_off(0); }
 }
 
+/* the voices have stopped (another patch, another room): the notes that wait are gone, but not the pedal, the bend and
+ * the other CCs. A pedal up thrown away here left every later note hanging */
+static void events_drop(void)
+{
+    for (; ev_r != ev_w; ev_r++) {
+        ev_t e = evq[ev_r & 63u];
+        uint32_t k = e.c & 15u;
+        if (e.kind == E_CC) {
+            TRACK(if (k < NPARTS) cc_part(k, e.a, e.b); else mix_cc(NPARTS, e.a, e.b); continue;)
+            va_ctl_midi(&pctl[k], 0xB0u, e.a, e.b);
+            if (e.a == 64u) ppedal[k] = e.b >= 64u;
+        } else if (e.kind == E_BEND) va_ctl_midi(&pctl[k], 0xE0u, e.a, e.b);
+        else if (e.kind == E_AFT) va_ctl_midi(&pctl[k], 0xD0u, e.a, 0);
+    }
+}
 static void events(void)
 {
     starts = 0;
@@ -1261,7 +1276,7 @@ static void render(int32_t *out, uint32_t n)
     if (clk_quiet < 255u) clk_quiet++;
     DRUMS(drums_hits();)
     if (state != S_PLAY) {
-        if (state == S_STOPPING) { stop_all(); ev_r = ev_w; stopped = 1; an = asn = 0; aphys = 0; agate = -1; }
+        if (state == S_STOPPING) { stop_all(); events_drop(); stopped = 1; an = asn = 0; aphys = 0; agate = -1; }
 #if VARIA_DRUMS                                 /* DRUMS: the kit plays on while a patch loads */
         duck_n = 0;
         uint32_t kit = (uint32_t)vd_active(&dkit), wet = ds_n || va_space_awake(&space) || w_out != w_in;
@@ -3828,4 +3843,4 @@ static void release(void)
     if (smk) { H->led(HB_LED_XBTN(HB_BTN_FADER_BANK), 0); H->led(HB_LED_XBTN(HB_BTN_KNOB_BANK), 0); }
 }
 
-HB_DESC = {HB_ABI, "VARIA", init, release, note, cc, render, ui, draw, 0, 0, HB_F_PANEL | HB_F_DATA | HB_F_XBTN | HB_F_MIDI_RT | HB_F_ASK, midi, data};
+HB_DESC = {HB_ABI, "VARIA", init, release, note, cc, render, ui, draw, 0, 0, HB_F_PANEL | HB_F_DATA | HB_F_XBTN | HB_F_MIDI_RT | HB_F_ASK | HB_F_DRAW_MIDI, midi, data};

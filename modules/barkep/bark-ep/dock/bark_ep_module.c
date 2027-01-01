@@ -55,19 +55,31 @@ FR_COLD static void mod_release(void)
     fm1_in.buttons = 0;
 }
 
+/* MIDI is played now, not in the main loop's next pass: a whole screen may be drawn before that (HB_F_DRAW_MIDI: the host
+ * hands it over while it sends to the screen too). Never within itself */
+static void midi_now(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    static uint8_t in;
+    hbf_midi(st, d1, d2);
+    if (in) return;
+    in = 1;
+    midi_in();
+    in = 0;
+}
+
 static void mod_note(uint32_t ch, uint32_t key, uint32_t vel)
 {
-    hbf_midi((vel ? 0x90u : 0x80u) | (ch & 15u), key & 127u, vel & 127u);
+    midi_now((vel ? 0x90u : 0x80u) | (ch & 15u), key & 127u, vel & 127u);
 }
 
 static void mod_cc(uint32_t ch, uint32_t num, uint32_t val)
 {
-    hbf_midi(0xB0u | (ch & 15u), num & 127u, val & 127u);
+    midi_now(0xB0u | (ch & 15u), num & 127u, val & 127u);
 }
 
 static void mod_midi(uint32_t st, uint32_t d1, uint32_t d2)
 {
-    hbf_midi(st, d1, d2);
+    midi_now(st, d1, d2);
 }
 
 static void mod_render(int32_t *out, uint32_t n)
@@ -100,6 +112,9 @@ static void mod_draw(uint32_t full)
     dock_key0_sync();
 }
 
+#ifndef HB_F_DRAW_MIDI
+#define HB_F_DRAW_MIDI 0u                       /* (an older fm1-dock's header) */
+#endif
 __attribute__((section(".hb_desc"), used))
 const hb_module_t hb_module = {
     .abi = HB_ABI,
@@ -113,6 +128,6 @@ const hb_module_t hb_module = {
     .draw = mod_draw,
     .params = 0,
     .n_params = 0,
-    .flags = HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT,
+    .flags = HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI,   /* (MIDI, the clock in its place among the notes) */
     .midi = mod_midi,
 };

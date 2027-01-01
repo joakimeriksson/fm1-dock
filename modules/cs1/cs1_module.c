@@ -30,7 +30,17 @@ static void ui(uint32_t ev, int32_t arg)
     }
     hbf_event(ev, arg);
 }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
+/* MIDI in is taken as it comes, while CS-1 draws too (HB_F_DRAW_MIDI), by its loop's own code (cs1.c midi_take: it draws
+ * nothing, the loop does later). All of it: a CC that waited for the loop would hold up every note after it. Only a
+ * program change waits (the host never brings one within draw()), and what comes while something waits */
+static void midi(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    if (hbf_now() && (st & 0xF0u) != 0xC0u) {
+        hbf_took(st, d2, 0);
+        midi_take((uint8_t)st, (uint8_t)d1, (uint8_t)d2);
+    } else
+        hbf_midi(st, d1, d2);
+}
 static void draw(uint32_t full)
 {
     if (full) page_drawn = ~0u;                 /* (back from the module list: the page again) */
@@ -45,7 +55,7 @@ static void note(uint32_t ch, uint32_t key, uint32_t vel)
     if (vel) note_on(key, vel);
     else note_off(key);
 }
-static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | (ch & 15u), num, val); }
 
 static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
 {
@@ -69,4 +79,4 @@ static void release(void)
         voices[v].gate = 0;
 }
 
-HB_DESC = {HB_ABI, "CS-1", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "CS-1", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, midi};

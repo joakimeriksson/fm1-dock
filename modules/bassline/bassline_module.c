@@ -26,9 +26,10 @@ static void bassline_render(int32_t *out, uint32_t n)
 }
 
 static void bassline_ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void bassline_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void bassline_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void bassline_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void bassline_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, midi_in); }
+static void bassline_note(uint32_t ch, uint32_t key, uint32_t vel) { bassline_midi(0x90u | (ch & 15u), key, vel); }
+static void bassline_cc(uint32_t ch, uint32_t num, uint32_t val) { bassline_midi(0xB0u | (ch & 15u), num, val); }
 
 static uint32_t om_last_frame;
 static void bassline_draw(uint32_t full)
@@ -64,4 +65,4 @@ static void bassline_release(void)
 }
 
 HB_DESC = {HB_ABI, "BASSLINE", bassline_init, bassline_release, bassline_note, bassline_cc, bassline_render,
-           bassline_ui, bassline_draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, bassline_midi};
+           bassline_ui, bassline_draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI, bassline_midi};

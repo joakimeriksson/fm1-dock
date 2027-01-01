@@ -27,9 +27,10 @@ static void dub_render(int32_t *out, uint32_t n)
 }
 
 static void dub_ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void dub_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void dub_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void dub_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void dub_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, midi_in); }
+static void dub_note(uint32_t ch, uint32_t key, uint32_t vel) { dub_midi(0x90u | (ch & 15u), key, vel); }
+static void dub_cc(uint32_t ch, uint32_t num, uint32_t val) { dub_midi(0xB0u | (ch & 15u), num, val); }
 
 /* the launch screen first, a frame each 55 ms as main_fm1.c plays it (there while the FM-1 starts), then the UI */
 static uint32_t dub_last_frame, dub_splash;
@@ -80,4 +81,4 @@ static void dub_release(void)
 }
 
 HB_DESC = {HB_ABI, "DUB-1", dub_init, dub_release, dub_note, dub_cc, dub_render, dub_ui, dub_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL, dub_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI, dub_midi};

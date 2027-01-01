@@ -24,9 +24,16 @@ static void hyp_render(int32_t *out, uint32_t n)
 }
 
 static void hyp_ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void hyp_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void hyp_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void hyp_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it draws, loads and saves nothing) */
+static void hyp_midi(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    if (rm.on)
+        hbf_midi(st, d1, d2);               /* its remote mode: the browser's lights, which rm_tick reads, not midi_in */
+    else
+        hbf_play(st, d1, d2, midi_in);
+}
+static void hyp_note(uint32_t ch, uint32_t key, uint32_t vel) { hyp_midi(0x90u | (ch & 15u), key, vel); }
+static void hyp_cc(uint32_t ch, uint32_t num, uint32_t val) { hyp_midi(0xB0u | (ch & 15u), num, val); }
 
 /* back from the module list: the whole screen and the lights again, the page, the piece and the music as they were.
  * Not ui_init (app_ui_init): HYP-1's replays the boot cards and starts the music; this is its own full redraw, as a
@@ -74,4 +81,4 @@ static int hyp_init(const hb_host_t *h)
 static void hyp_release(void) { app_panic(); }
 
 HB_DESC = {HB_ABI, "HYP-1", hyp_init, hyp_release, hyp_note, hyp_cc, hyp_render, hyp_ui, hyp_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL, hyp_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI, hyp_midi};
