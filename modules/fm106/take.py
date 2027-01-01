@@ -5,8 +5,9 @@ effects unchanged, but for what a module's RAM and host need: its .pool arrays i
 one region, cleared by the host), and no app_main (the host calls fm106_app_init and fm106_app_frame, the
 split FM-106 has for its web build); and for fm1-dock's PLAY (hb_module.h "Keys and notes"), a key asks the
 host for its note (hb_key_note). Its `#include "platform.c"` finds fm106/platform.c: fm1-dock's
-(fm106_platform.inc copied in, see there). Run it again on a new FM-106:
+(fm106_platform.inc copied in, see there); and its MIDI in is a function (split_midi). Run it again on a new FM-106:
     modules/fm106/take.py ~/src/fm-106        (FM-106 db59d58)"""
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -49,6 +50,42 @@ for old, new in [('''                held[k] = (uint8_t)(base + k);
 ''')]:
     assert s.count(old) == 1, old
     s = s.replace(old, new)
+# its MIDI in, a function of its own (fm106_module.c takes a message there at once too, while the screen is drawn), and
+# what has to be drawn or kept, where that function sees it; the flag cleared before the drawing, not after
+def split_midi(s):
+    def one(old, new):
+        nonlocal s
+        assert s.count(old) == 1, old
+        s = s.replace(old, new)
+    a = "        while (midi_get(&st, &d1, &d2)) {\n"
+    z = "\n        /* 5. Voice LEDs + keyboard lit tracking */\n"
+    assert s.count(a) == 1 and s.count(z) == 1
+    i, j = s.index(a), s.index(z)
+    body = s[i + len(a):j]
+    assert body.endswith("            }\n        }\n")
+    s = s[:i] + "        while (midi_get(&st, &d1, &d2)) fm106_midi_in(st, d1, d2);\n" + s[j:]
+    body = body[:-len("        }\n")].replace("continue;", "return;")
+    body = "\n".join(x[8:] if x.startswith("        ") else x for x in body.split("\n"))
+    m = re.search(r"^    static uint32_t t_change = 0, dirty_save = 0;\n", s, re.M)
+    d = re.search(r"^    static (\w+) dirty_screen = 1;[^\n]*\n", s, re.M)
+    assert m and d
+    s = s.replace(m[0], "").replace(d[0], "")
+    f = re.search(r"^(static )?void fm106_app_frame\(void\)", s, re.M)
+    s = (s[:f.start()] + "/* fm1-dock: app_frame's MIDI in, one message, in a function (modules/fm106/take.py) */\n"
+         "static uint32_t t_change, dirty_save;\nstatic " + d[1] + " dirty_screen = 1;\n"
+         "static void fm106_midi_in(uint8_t st, uint8_t d1, uint8_t d2)\n{\n" + body + "}\n\n" + s[f.start():])
+    one("            dirty_screen = 0;\n            t_last_top = fm1_ms;\n", "            t_last_top = fm1_ms;\n")
+    one("        if (dirty_screen) {\n            if (g_ui_mode == UI_MODE_MENU) {\n",
+        "        if (dirty_screen) {\n            dirty_screen = 0;   /* (fm1-dock: before it draws: a CC may come meanwhile) */\n"
+        "            if (g_ui_mode == UI_MODE_MENU) {\n")
+    return s
+
+
+# the pedal up with the arpeggiator on: the notes let go under the pedal leave the arpeggio too (it played them for ever)
+a = "            if (old_hold && !g_synth.hold_pedal) {\n"
+assert s.count(a) == 1
+s = s.replace(a, a + "                for (uint32_t i = 0; g_synth.arp_on && i < 4u; i++) g_synth.arp_pool[i] &= g_synth.keys_down[i];   /* fm1-dock (take.py) */\n")
+s = split_midi(s)
 s = s[:-len(main)] + "/* fm1-dock: no app_main; the host calls fm106_app_init and fm106_app_frame (modules/fm106/take.py) */\n"
 (out / "fm106.c").write_text("/* fm1-dock: FM-106's firmware/src/fm106.c, taken by modules/fm106/take.py: do not edit */\n" + s)
 shutil.copy(Path(__file__).resolve().parent / "fm106_platform.inc", out / "platform.c")

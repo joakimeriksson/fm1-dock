@@ -131,6 +131,8 @@ for f in ["engine.c", "fx.c", "draw.c"]:
     t = (out / f).read_text()
     assert ' __attribute__((section(".pool")))' in t, f
     (out / f).write_text(t.replace(' __attribute__((section(".pool")))', ""))
+sub("gfx.c", '        uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w, bpr;\n        int32_t gl = x - f->pad;\n',
+    '        uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w, bpr;\n        int32_t gl = x - f->pad;\n        hbf_breathe();                             /* fm1-dock (take.py) */\n')   # (its letters)
 sub("gfx.c", '__attribute__((section(".pool"), aligned(4)))', "__attribute__((aligned(4)))")
 sub("fx.c", "/* ------------------------------------------------------------- delay --- */",
     "#if !V37_NO_DELAY_REVERB   /* fm1-dock: the delay and the reverb out (take.py): the dock's effects instead */\n"
@@ -251,6 +253,31 @@ sub("panel_fm1.c", """                int32_t n = clamp(FP_NOTE0 + (int32_t)k + 
                 if (n == (int32_t)HB_NO_NOTE)
                     continue;
 """)
+sub('draw.c', '    while (n < TP_N && back < span && len < TP_LEN) {\n        int32_t nx, ny, d;\n',
+    '    while (n < TP_N && back < span && len < TP_LEN) {\n        int32_t nx, ny, d;\n        if (!(n & 7u)) hbf_breathe();              /* fm1-dock (take.py) */\n')
+sub('draw.c', '    while (at < span && n < max) {                 /* (to the older place itself) */\n        int32_t nx, ny, d;\n',
+    '    while (at < span && n < max) {                 /* (to the older place itself) */\n        int32_t nx, ny, d;\n        if (!(n & 7u)) hbf_breathe();              /* fm1-dock (take.py) */\n')
+sub('draw.c', '    orbs_take();\n    traj_update();\n    notes_take();\n    mh_take();\n',
+    '    orbs_take();\n    hbf_breathe();                                 /* fm1-dock (take.py) */\n    traj_update();\n    notes_take();\n    hbf_breathe();\n    mh_take();\n    hbf_breathe();\n')
+sub("draw.c", '        for (y = vy0; y < vy1; y++) {\n',
+    '        for (y = vy0; y < vy1; y++) {\n            hbf_breathe();                         /* fm1-dock (take.py) */\n')
+# its picture takes up to 24 ms to work out: MIDI that comes meanwhile is taken between its strips (hb_fm1.h's hbf_breathe)
+sub("draw.c", '    while (!done && n < TRAJ_N) {                  /* steps of 1/256 round, halved (to 1/8192) while too far apart */\n',
+    '    while (!done && n < TRAJ_N) {                  /* steps of 1/256 round, halved (to 1/8192) while too far apart */\n        if (!(n & 7u)) hbf_breathe();              /* fm1-dock (take.py) */\n')
+sub("draw.c", '        field_draw(x0, y, x1, y + hh);\n',
+    '        hbf_breathe();                             /* fm1-dock: MIDI meanwhile (take.py) */\n        field_draw(x0, y, x1, y + hh);\n        hbf_breathe();\n')
+sub("draw.c", '    for (r = 0; r < h; r += TILE) {                /* each row of tiles */\n',
+    '    for (r = 0; r < h; r += TILE) {                /* each row of tiles */\n        if (!(r & 31u))\n            hbf_breathe();                         /* fm1-dock (take.py) */\n')
+sub("draw.c", '        uint16_t *row = cv_buf + ((cy + y + cv_oy) * (int32_t)cv_w + cx + cv_ox);\n        for (x = xa; x <= xb; x++) {\n            int32_t d = x * x + y * y, v;\n',
+    '        uint16_t *row = cv_buf + ((cy + y + cv_oy) * (int32_t)cv_w + cx + cv_ox);\n        if (!(y & 7))\n            hbf_breathe();                         /* fm1-dock (take.py) */\n        for (x = xa; x <= xb; x++) {\n            int32_t d = x * x + y * y, v;\n')
+sub("draw.c", '    for (py = ya; py <= yb; py++)                    /* the body: lit from the top left, striped */\n        for (px = xa; px <= xb; px++) {\n',
+    '    for (py = ya; py <= yb; py++)                    /* the body: lit from the top left, striped */\n        for (px = xa, hbf_breathe(); px <= xb; px++) {   /* fm1-dock: MIDI meanwhile, a row (take.py) */\n')
+sub("draw.c", '        if (HIT(x, y, 34))\n            planet(',
+    '        hbf_breathe();                             /* fm1-dock (take.py) */\n        if (HIT(x, y, 34))\n            planet(')
+sub("draw.c", '            if (!(i & 31u)) {                      /* (32 points away from the strip: all skipped) */\n                const int16_t *b',
+    '            if (!(i & 31u)) {                      /* (32 points away from the strip: all skipped) */\n                hbf_breathe();                     /* fm1-dock (take.py) */\n                const int16_t *b')
+sub("draw.c", '    clip_x0 = clip_y0 = -32768, clip_x1 = clip_y1 = 32767;\n    if (sc.ov || sc.kb)\n',
+    '    clip_x0 = clip_y0 = -32768, clip_x1 = clip_y1 = 32767;\n    hbf_breathe();                                 /* fm1-dock (take.py) */\n    if (sc.ov || sc.kb)\n')
 # the buttons: each glows, lit while its job is on (FP_BTN, ../v37_fm1_ui.inc); HOME glows too
 t = (out / "panel_fm1.c").read_text()
 l0, l1 = "    fm1_led_key(B_ARP,", "    fm1_led_key(B_OCTUP, ui.oct > 0);\n"

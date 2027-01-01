@@ -30,6 +30,13 @@ apply_ = sub(apply_, "    if (engine)\n        sid_write(&own, e->reg, e->val);\
              "    rs_write(e->reg, e->val);")
 gfx = rng(515, 515) + "\n\n" + rng(564, 659)   # (fb; FM-1 SID's own LCD driver, 517-562, is the host's)
 gfx = sub(gfx, '#include "fx.c"', '#include "fm1sid/fx.c"')
+# its frame takes about 29 ms to work out: MIDI that comes meanwhile is taken while it does (hb_fm1.h's hbf_breathe)
+gfx = sub(gfx, '    for (j = y; j < y + h; j++)\n        for (i = x; i < x + w; i++)\n            if ((unsigned)i < 240u && (unsigned)j < 240u)\n',
+          '    for (j = y; j < y + h; j++) {\n        if (!(j & 7))\n            hbf_breathe();                  /* fm1-dock: MIDI meanwhile */\n        for (i = x; i < x + w; i++)\n            if ((unsigned)i < 240u && (unsigned)j < 240u)\n')
+gfx = sub(gfx, '                fb[j * 240 + i] = c;\n}\n',
+          '                fb[j * 240 + i] = c;\n    }\n}\n')
+gfx = sub(gfx, '    for (; *s; s++, x += 8) {\n        unsigned ch = (unsigned char)*s;\n        const uint8_t *g;\n        int r, b;\n',
+          '    hbf_breathe();                          /* fm1-dock: MIDI meanwhile */\n    for (; *s; s++, x += 8) {\n        unsigned ch = (unsigned char)*s;\n        const uint8_t *g;\n        int r, b;\n')
 seqdraw = rng(661, 746)
 draw = rng(748, 885)
 draw = sub(draw, """    if (engine) {

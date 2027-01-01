@@ -46,9 +46,14 @@ static void ui_ev(uint32_t ev, int32_t arg)
         v37_vel[HB_EV_ID(ev)] = (uint8_t)(arg > 0 && arg < 128 ? arg : 0);
     hbf_event(ev, arg);
 }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2) { v37_midi_in(st, d1, d2); }
-static void note(uint32_t ch, uint32_t key, uint32_t vel) { v37_midi_in((vel ? 0x90u : 0x80u) | (ch & 15u), key, vel); }
-static void cc(uint32_t ch, uint32_t num, uint32_t val) { v37_midi_in(0xB0u | (ch & 15u), num, val); }
+/* at once, by its own reader, within its drawing too (HB_F_DRAW_MIDI: it posts events and sets values, no more) */
+static void midi(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    v37_midi_in(st, d1, d2);
+    midi_poll();
+}
+static void note(uint32_t ch, uint32_t key, uint32_t vel) { midi((vel ? 0x90u : 0x80u) | (ch & 15u), key, vel); }
+static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | (ch & 15u), num, val); }
 static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
 {
     ev_push(vel ? EV_ON : EV_OFF, note & 127u, vel);
@@ -102,4 +107,4 @@ static int init(const hb_host_t *h)
 
 static void release(void) { ev_push(EV_ALLOFF, 0, 0); }
 
-HB_DESC = {HB_ABI, "VECTOR37", init, release, note, cc, render, ui_ev, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "VECTOR37", init, release, note, cc, render, ui_ev, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, midi};

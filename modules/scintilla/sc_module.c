@@ -27,7 +27,9 @@ static void ui(uint32_t ev, int32_t arg)
     }
     hbf_event(ev, arg);
 }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
+/* at once, by its loop's reader, within its drawing too (HB_F_DRAW_MIDI). A program change, which loads a sound, the
+ * host keeps until the drawing is over */
+static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_play(st, d1, d2, midi_in); }
 static void key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its keys play one */
 {
     if (vel) { note_on(note, vel); midi_send(0x90, note, vel); }
@@ -40,12 +42,8 @@ static void draw(uint32_t full)
     app_loop();
 }
 static void note(uint32_t ch, uint32_t key, uint32_t vel)
-{
-    (void)ch;
-    if (vel) note_on(key, vel);
-    else note_off(key);
-}
-static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+{ midi(0x90u | (ch & 15u), key, vel); }
+static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | (ch & 15u), num, val); }
 
 static int init(const hb_host_t *h)
 {
@@ -60,4 +58,4 @@ static void release(void)
     sc_post(&syn, SC_EV_ALL_OFF, 0, 0);
 }
 
-HB_DESC = {HB_ABI, "SCINTILLA", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_XBTN | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "SCINTILLA", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_XBTN | HB_F_ASK | HB_F_DRAW_MIDI, midi};

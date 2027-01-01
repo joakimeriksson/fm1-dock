@@ -563,4 +563,4 @@ static void release(void)
     ev_r = ev_w;
 }
 
-HB_DESC = {HB_ABI, "KEYS", init, release, note, cc, render, ui, draw, 0, 0, 0, midi};
+HB_DESC = {HB_ABI, "KEYS", init, release, note, cc, render, ui, draw, 0, 0, HB_F_DRAW_MIDI, midi};

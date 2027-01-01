@@ -147,4 +147,4 @@ static void release(void)
 
 static const hb_param_t PARAMS[] = {{"ATTACK", 4, 400, 48}, {"RELEASE", 1, 100, 6}};
 
-HB_DESC = {HB_ABI, "SINE", init, release, note, cc, render, ui, draw, PARAMS, 2, 0, 0};
+HB_DESC = {HB_ABI, "SINE", init, release, note, cc, render, ui, draw, PARAMS, 2, HB_F_DRAW_MIDI, 0};

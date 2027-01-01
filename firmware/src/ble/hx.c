@@ -36,11 +36,10 @@
 #define BMQ 64u
 #define ADDR_KEPT 0xA5u                         /* kept[6]: kept[0..5] is the address */
 static const hx_host_t *host;
-static uint32_t in_q[BMQ], out_q[BMQ], out_ms[BMQ];
-static volatile uint32_t in_w, in_r, out_w, out_r, hx_ms;
+static uint32_t out_q[BMQ], out_ms[BMQ];
+static volatile uint32_t out_w, out_r, hx_ms;
 static volatile uint8_t out_on, release;
 static uint8_t was_conn, on, up, rf_src, held_boot, kept_new;
-static uint8_t held[16][16];                    /* the notes a central has on: bit per note, per channel (TIMER5's) */
 static uint8_t kept[HX_KEPT];
 static struct ble_rf_trims use;
 /* rf_src past ble_vm.h's: no stored set (no VM, no copy), the radio started with the SDK board's constants for 106, 107
@@ -81,43 +80,7 @@ BLE_API void ble_app_midi_pop(void)
     out_r++;
 }
 
-BLE_API void ble_app_midi_in(uint32_t pkt, uint16_t ts, uint16_t last_ts)
-{
-    uint32_t cin = pkt & 15u, st = (pkt >> 8) & 0xFFu;
-    (void)ts, (void)last_ts;
-    if (!on || (!(cin >= 8u && cin <= 0xEu) && !(cin == 0xFu && (st == 0xF8u || (st >= 0xFAu && st <= 0xFCu)))))
-        return;                                 /* channel messages, clock and transport only (as usb.c's) */
-    if (in_w - in_r >= BMQ)
-        return;
-    in_q[in_w % BMQ] = pkt;
-    RING_PUBLISH();
-    in_w++;
-}
-
-static void note_seen(uint32_t pkt)
-{
-    uint32_t st = (pkt >> 8) & 0xF0u, ch = (pkt >> 8) & 15u, n = (pkt >> 16) & 0x7Fu;
-    if (st == 0x90u && ((pkt >> 24) & 0x7Fu))
-        held[ch][n >> 3] |= (uint8_t)(1u << (n & 7u));
-    else if (st == 0x80u || st == 0x90u)
-        held[ch][n >> 3] &= (uint8_t)~(1u << (n & 7u));
-}
-
-static void notes_end(void)                     /* a note-off for each note a central left on (the next tick if full) */
-{
-    uint32_t ch, n, left = 0;
-    for (ch = 0; ch < 16u; ch++)
-        for (n = 0; n < 128u; n++) {
-            if (!(held[ch][n >> 3] & (1u << (n & 7u))))
-                continue;
-            if (host->midi_in(8u | (0x80u | ch) << 8 | n << 16))
-                held[ch][n >> 3] &= (uint8_t)~(1u << (n & 7u));
-            else
-                left = 1;
-        }
-    if (!left)
-        release = 0;
-}
+#include "hx_in.h"                              /* MIDI in: its queue, the notes a central holds */
 
 static void hx_poll(void)                       /* TIMER5, 2 kHz */
 {
@@ -129,16 +92,7 @@ static void hx_poll(void)                       /* TIMER5, 2 kHz */
         acc -= 1000u * FM1_TICKS_PER_US;
         hx_ms++;
     }
-    while (in_r != in_w) {
-        RING_PUBLISH();
-        if (!host->midi_in(in_q[in_r % BMQ]))
-            return;                             /* the host's ring is full: the next tick */
-        note_seen(in_q[in_r % BMQ]);
-        RING_PUBLISH();
-        in_r++;
-    }
-    if (release)
-        notes_end();                            /* (after what the central had sent) */
+    hx_in_poll();
 }
 
 static void hx_out(uint32_t pkt)                /* the audio ISR */

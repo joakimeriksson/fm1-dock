@@ -236,8 +236,8 @@ static void draw(uint32_t full)
     }
     kk_params(H, PRM[set.page], (const uint8_t *)&set.p, drawn_vals, 50);
     if (speak != drawn_speak || full) {
+        drawn_speak = speak;                    /* (before it draws: a CC may change the phrase meanwhile) */
         H->text(4, 118, 232, 0, phrase_name(), speak ? KK_RED : KK_WHITE, 1);
-        drawn_speak = speak;
     }
     draw_meter();
     if (dirty && H->ms() - t_save > 2000u) {
@@ -420,4 +420,4 @@ static int init(const hb_host_t *h)
 }
 static void release(void) { vc_hush(&vc); vc_all_off(&vc); held_keys = 0; }
 
-HB_DESC = {HB_ABI, "VOCODER", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK | HB_F_DATA, midi, data};
+HB_DESC = {HB_ABI, "VOCODER", init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK | HB_F_DATA | HB_F_DRAW_MIDI, midi, data};

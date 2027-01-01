@@ -52,6 +52,9 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
     if (st >= 0xF8u) midi_rt(st);               /* (HB_F_MIDI_RT: clock and transport in the audio interrupt, just before
                                                  * render, as OberVave takes them where they arrive; the main loop is told) */
     hbf_midi(st, d1, d2);
+    if (st < 0xF8u) app_idle();                 /* (HB_F_DRAW_MIDI: within its drawing, idle_ok, the notes are taken at once,
+                                                 * as OberVave's own LCD_IDLE does; else its loop reads them. Never for the
+                                                 * clock: that comes in the audio interrupt) */
 }
 static void note(uint32_t ch, uint32_t key, uint32_t vel) { midi(0x90u | (ch & 15u), key, vel); }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | (ch & 15u), num, val); }
@@ -110,5 +113,5 @@ static void release(void)
 }
 
 HB_DESC = {HB_ABI, "OBERVAVE", init, release, note, cc, render, ui, draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_MIDI_RT | HB_F_XBTN, midi};   /* (XBTN: the SMK's FADER BANK, < >; an
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_MIDI_RT | HB_F_DRAW_MIDI | HB_F_XBTN, midi};   /* (XBTN: the SMK's FADER BANK, < >; an
                                                                                    * FM-1 has none) */

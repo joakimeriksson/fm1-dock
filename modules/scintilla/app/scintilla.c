@@ -935,11 +935,60 @@ static void app_init(void)
     redraw_all();
 }
 
+/* fm1-dock: app_loop's MIDI in, in a function (modules/scintilla/take.py) */
+static void midi_in(void)
+{
+    uint32_t k;
+    uint8_t st, d1, d2;
+    while (midi_get(&st, &d1, &d2) || din_get(&st, &d1, &d2)) {   /* USB-MIDI, then the DIN jack */
+        uint32_t ty = st & 0xF0u;
+        if (ty == 0x90u && d2) { at_poly[d1 & 127u] = 0; note_on(d1, d2); }
+        else if (ty == 0x80u || ty == 0x90u) { at_poly[d1 & 127u] = 0; note_off(d1); }
+        else if (ty == 0xD0u) at_chan = d1;                 /* channel pressure */
+        else if (ty == 0xA0u) { at_poly[d1 & 127u] = d2; at_any_poly = 1; }   /* poly pressure */
+        else if (ty == 0xE0u) sc_post(&syn, SC_EV_BEND, 0, ((int32_t)(d1 | d2 << 7) - 8192) * 16);   /* +-2 st, Q16 */
+        else if (ty == 0xC0u) {                 /* (80 up: the player's own, those in use) */
+            set.preset = (uint8_t)(sound_ok(d1) ? d1 : d1 % SC_N_PRESETS);
+            load(set.preset); edited = 0; dirty = 1; t_change = fm1_ms;
+        }
+        else if (ty == 0xB0u && d1 == 1u) {                  /* the mod wheel: the stick pushed left */
+            perf.joy_x = syn.perf.joy_x = -(int32_t)(d2 * 516u);
+            perf_dirty = 1;
+        } else if (ty == 0xB0u && d1 == 64u) {               /* the sustain pedal */
+            if (d2 >= 64u) sustain = 1;
+            else if (sustain) { sustain = 0; sus_release(); }
+        } else if (ty == 0xB0u && d1 >= 70u && d1 <= 74u) {  /* 70..73 by FADER BANK (PLAY: cutoff, resonance,
+                                                                * release, attack, as PROPHET's 71..73); 74 cutoff */
+            static const prm_t CC_CUT = LIN("CUTOFF", cutoff, 0, 1, 0.01, U_NUM);   /* (0..1, as 0.2's) */
+            const prm_t *p = d1 < 74u ? FB[fbank][d1 - 70u] : 0;
+            if (p) prm_cc(p, d2);
+            else if (d1 == 72u) { prm_cc(&PAGE[PG_FENV][3], d2); prm_cc(&PAGE[PG_AENV][3], d2); }
+            else if (d1 == 73u) { prm_cc(&PAGE[PG_FENV][0], d2); prm_cc(&PAGE[PG_AENV][0], d2); }
+            else prm_cc(&CC_CUT, d2);
+            edited = 1;
+            patch_dirty = 1;
+        } else if (ty == 0xB0u && (d1 == 91u || d1 == 93u)) {   /* the reverb's mix, the chorus's */
+            if (d1 == 91u) { syn.patch.fx.reverb.mix = (int32_t)(d2 * 516u); syn.patch.fx.reverb.on = (int8_t)(d2 != 0); }
+            else { syn.patch.fx.chorus.mix = (int32_t)(d2 * 516u); syn.patch.fx.chorus.on = (int8_t)(d2 != 0); }
+            edited = 1;
+            patch_dirty = 1;
+        } else if (ty == 0xB0u && (d1 == 120u || d1 == 123u)) {
+            sc_post(&syn, SC_EV_ALL_OFF, 0, 0);
+            for (k = 0; k < 128u; k++) sounding[k] = at_poly[k] = 0;
+            sus_clear();
+            at_chan = 0;
+        } else if (ty == 0xB0u && d1 == 7u) {                /* the volume: as the MIDI spec has it, 127 = as it was */
+            cc7_q12 = (int32_t)((d2 * d2 * 4096u + 8064u) / 16129u);
+        }
+    }
+    if (patch_dirty) { sc_post(&syn, SC_EV_PATCH, 0, 0); patch_dirty = perf_dirty = 0; }
+    else if (perf_dirty) { sc_post(&syn, SC_EV_PERF, 0, 0); perf_dirty = 0; }
+}
+
 static void app_loop(void)
 {
     uint32_t keys, down, up, rel, b, lit = 0, base = (uint32_t)(KEY0 + 12 * set.oct), cpu, k;
     int32_t d;
-    uint8_t st, d1, d2;
     platform_poll();
 
     keys = keys_now();                      /* bit k: key k (0 = F3 .. 26 = G5) */
@@ -1084,47 +1133,7 @@ static void app_loop(void)
             perf_dirty = 1;
         }
 
-    while (midi_get(&st, &d1, &d2) || din_get(&st, &d1, &d2)) {   /* USB-MIDI, then the DIN jack */
-        uint32_t ty = st & 0xF0u;
-        if (ty == 0x90u && d2) { at_poly[d1 & 127u] = 0; note_on(d1, d2); }
-        else if (ty == 0x80u || ty == 0x90u) { at_poly[d1 & 127u] = 0; note_off(d1); }
-        else if (ty == 0xD0u) at_chan = d1;                 /* channel pressure */
-        else if (ty == 0xA0u) { at_poly[d1 & 127u] = d2; at_any_poly = 1; }   /* poly pressure */
-        else if (ty == 0xE0u) sc_post(&syn, SC_EV_BEND, 0, ((int32_t)(d1 | d2 << 7) - 8192) * 16);   /* +-2 st, Q16 */
-        else if (ty == 0xC0u) {                 /* (80 up: the player's own, those in use) */
-            set.preset = (uint8_t)(sound_ok(d1) ? d1 : d1 % SC_N_PRESETS);
-            load(set.preset); edited = 0; dirty = 1; t_change = fm1_ms;
-        }
-        else if (ty == 0xB0u && d1 == 1u) {                  /* the mod wheel: the stick pushed left */
-            perf.joy_x = syn.perf.joy_x = -(int32_t)(d2 * 516u);
-            perf_dirty = 1;
-        } else if (ty == 0xB0u && d1 == 64u) {               /* the sustain pedal */
-            if (d2 >= 64u) sustain = 1;
-            else if (sustain) { sustain = 0; sus_release(); }
-        } else if (ty == 0xB0u && d1 >= 70u && d1 <= 74u) {  /* 70..73 by FADER BANK (PLAY: cutoff, resonance,
-                                                                * release, attack, as PROPHET's 71..73); 74 cutoff */
-            static const prm_t CC_CUT = LIN("CUTOFF", cutoff, 0, 1, 0.01, U_NUM);   /* (0..1, as 0.2's) */
-            const prm_t *p = d1 < 74u ? FB[fbank][d1 - 70u] : 0;
-            if (p) prm_cc(p, d2);
-            else if (d1 == 72u) { prm_cc(&PAGE[PG_FENV][3], d2); prm_cc(&PAGE[PG_AENV][3], d2); }
-            else if (d1 == 73u) { prm_cc(&PAGE[PG_FENV][0], d2); prm_cc(&PAGE[PG_AENV][0], d2); }
-            else prm_cc(&CC_CUT, d2);
-            edited = 1;
-            patch_dirty = 1;
-        } else if (ty == 0xB0u && (d1 == 91u || d1 == 93u)) {   /* the reverb's mix, the chorus's */
-            if (d1 == 91u) { syn.patch.fx.reverb.mix = (int32_t)(d2 * 516u); syn.patch.fx.reverb.on = (int8_t)(d2 != 0); }
-            else { syn.patch.fx.chorus.mix = (int32_t)(d2 * 516u); syn.patch.fx.chorus.on = (int8_t)(d2 != 0); }
-            edited = 1;
-            patch_dirty = 1;
-        } else if (ty == 0xB0u && (d1 == 120u || d1 == 123u)) {
-            sc_post(&syn, SC_EV_ALL_OFF, 0, 0);
-            for (k = 0; k < 128u; k++) sounding[k] = at_poly[k] = 0;
-            sus_clear();
-            at_chan = 0;
-        } else if (ty == 0xB0u && d1 == 7u) {                /* the volume: as the MIDI spec has it, 127 = as it was */
-            cc7_q12 = (int32_t)((d2 * d2 * 4096u + 8064u) / 16129u);
-        }
-    }
+    midi_in();
     if (sus_pending && !sustain) sus_release();
     aftertouch(keys);
     if (patch_dirty) { sc_post(&syn, SC_EV_PATCH, 0, 0); patch_dirty = perf_dirty = 0; }
@@ -1154,8 +1163,8 @@ static void app_loop(void)
     {
         uint32_t mid = sustain | (uint32_t)(syn.patch.voice_mode != SC_VM_SINGLE) << 1 | (uint32_t)edit.layer << 2;
         if (set.preset != preset_drawn || edited != edited_drawn || cpu != cpu_drawn || mid != mid_drawn) {
-            draw_head(set.preset, (int)edited, cpu);
-            edited_drawn = edited;
+            edited_drawn = edited;           /* (fm1-dock: before it draws: a CC may come meanwhile) */
+            draw_head(set.preset, (int)edited_drawn, cpu);
             cpu_drawn = cpu;
             mid_drawn = mid;
         }

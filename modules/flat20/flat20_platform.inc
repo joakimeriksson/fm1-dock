@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* What FLAT-20's platform.c (Dinghy's) gives its flat20.c, on the fm1-dock host: copied to flat20/platform.c by
  * take.py, where flat20.c includes it (.inc here: not a module source). The panel, the time and MIDI
- * (modules/lib/hb_fm1.h); the LEDs (lit); the screen: FLAT-20's own gfx.c (its canvas and font) onto the host's fill
+ * (modules/lib/hb_fm1.h; the MIDI in ring FLAT-20's audio side reads, each event with its time, and that side's clock:
+ * the start of the block it renders); the LEDs (lit); the screen: FLAT-20's own gfx.c (its canvas and font) onto the host's fill
  * and blit; the storage on the host's: the settings in the module's settings record, the preset bank in its first
  * bank. What a module has not: the panel link to the Mac app (the SysEx out goes nowhere: the module has no USB MIDI
  * of its own), the battery (no bars shown), the SMK-37 (BOARD_SMK37 0, as FLAT-20 itself). */
@@ -13,7 +14,7 @@
 #define APP_NAME "FLAT-20"
 #endif
 #ifndef APP_VER
-#define APP_VER "0.3.2"
+#define APP_VER "0.8.0"
 #endif
 
 /* the panel by name, as Dinghy's platform.c */
@@ -21,6 +22,34 @@ enum { BTN_OCT_DOWN = 0, BTN_OCT_UP = 1, BTN_FX = 2, BTN_SEL = 3, BTN_ENV = 4, B
        BTN_GLO = 7, BTN_HOME = 8, BTN_SAVE = 9, BTN_ARP = 10, BTN_SEQ = 11, BTN_PLAY = 12, BTN_REC = 13 };
 enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB3 = 4, ENC_KNOB4 = 5, ENC_PRESETS = 6 };
 #define KEY_LED(k) (14u + (k))
+
+#define RING_PUBLISH() __asm__ volatile("" ::: "memory")
+#define HALF_FRAMES 256u                        /* the host's block */
+#define FRAME_TICKS 544u                        /* a frame in the host's ticks: 24 MHz / 544 = 44,117.6 Hz */
+#define SECTOR_MAX HB_BANK_MAX
+#define BANK_STAMP 0x46323038u                  /* "F208": a saved bank's (take.py) */
+#define FLAT20_STAMP BANK_STAMP
+/* the interrupts held off for a moment: FLAT-20's CPU report to its Mac app, which a module does not send */
+static uint32_t irq_save(void) { return 0; }
+static void irq_restore(uint32_t f) { (void)f; }
+static volatile uint32_t alnk_us_max, alnk_us_min;
+
+/* MIDI in: the ring ev_block reads (audio interrupt), USB-MIDI packets (cable 0 the host's MIDI, 2 the keys) and the
+ * time each came; written from the main loop only (midi() and ui(): the module's) */
+#define MIQ 128u
+static uint32_t midi_in_q[MIQ], midi_in_t[MIQ];
+static volatile uint32_t mi_w, mi_r;
+static volatile uint32_t audio_anchor;          /* the block's start (render()) */
+static int midi_in_put(uint32_t pkt)            /* 0: full */
+{
+    if (mi_w - mi_r >= MIQ)
+        return 0;
+    midi_in_q[mi_w % MIQ] = pkt;
+    midi_in_t[mi_w % MIQ] = H->ticks();
+    RING_PUBLISH();
+    mi_w++;
+    return 1;
+}
 
 void *memcpy(void *d, const void *s, unsigned n);   /* (modules/lib/hb_lib.c) */
 void *memset(void *d, int c, unsigned n);
@@ -48,7 +77,12 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 #include "gfx.c"
 
 /* ---- the storage: the settings in the host's record, the bank (blob 0) in the module's first bank */
-static int settings_load(void *p, uint32_t n) { return H->load(p, n); }
+static int settings_load(void *p, uint32_t n)
+{
+    if (!H->load(p, n)) return 0;
+    memset(p, 0, n);                            /* (0.3.2's: only the octave and the program; the rest off) */
+    return H->load(p, 2u);
+}
 static int settings_save(const void *p, uint32_t n)
 {
     H->save(p, n);

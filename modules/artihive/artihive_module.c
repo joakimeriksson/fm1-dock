@@ -14,9 +14,14 @@ static void render(int32_t *out, uint32_t n)
 }
 
 static void ah_ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+static void midi(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    hbf_midi(st, d1, d2);
+    app_idle();                                 /* (HB_F_DRAW_MIDI: within its drawing, idle_ok, taken at once, as its own
+                                                 * LCD_IDLE does; else its loop reads it) */
+}
+static void note(uint32_t ch, uint32_t key, uint32_t vel) { midi(0x90u | (ch & 15u), key, vel); }
+static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | (ch & 15u), num, val); }
 
 /* PLAY's arpeggio and sequence: a note as its poly mode's keys play one (a voice, its MIDI out); in drone mode its keys
  * are voices, not notes: nothing. A voice of the host's is key 27's */
@@ -81,4 +86,4 @@ static void release(void)                       /* (its voices off) */
     gates();
 }
 
-HB_DESC = {HB_ABI, "ARTIHIVE", init, release, note, cc, render, ah_ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK, midi};
+HB_DESC = {HB_ABI, "ARTIHIVE", init, release, note, cc, render, ah_ui, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_DRAW_MIDI, midi};

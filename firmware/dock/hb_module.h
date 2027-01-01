@@ -41,6 +41,14 @@
 #define HB_F_EXPR   64u                         /* the SMK-37's pedal jack, OPTIONS > PEDAL EXPRESSION, reaches the synth
                                                  * as CC 11 on the keys' channel (127: full; never on an FM-1). Without
                                                  * the flag the pedal's CC 11 goes out only (USB, BLE, the jack) */
+#define HB_F_DRAW_MIDI 128u                     /* MIDI in (USB, BLE, the jack: notes, CCs, the pedal, clock too without
+                                                 * HB_F_MIDI_RT) reaches midi() / note() also while the host waits for the screen
+                                                 * within the module's own draw(): a redraw does not hold a note up. Without it
+                                                 * all of it waits for draw()'s end (tests/midi_late_test.py says how long). Only
+                                                 * for a module whose handlers are safe there: they do not draw (it does nothing
+                                                 * then, and all is drawn again), load or save, and draw() clears its "redraw"
+                                                 * flags before it draws, not after. Bank select and program change always wait,
+                                                 * and what came after them. An older host does none of it. docs/RESPONSIVE.md: the checklist */
 #define HB_F_XBTN   8u                          /* the SMK-37's own buttons reach ui() too, as HB_BTN_KNOB_BANK ..
                                                  * HB_BTN_RIGHT (never on an FM-1); their LEDs are HB_LED_XBTN(id) */
 
@@ -191,6 +199,10 @@ typedef struct hb_host {
      * module keeps; "" none), for whoever shows or follows it (FM-1 Big Screen shows it, and its Rich sound plays the
      * closest instrument); called when it changes (a module checks size first) */
     void (*sound_name)(const char *s);
+    /* within draw(), in a calculation that takes longer than 4 ms without a drawing call: MIDI in that waits is handed
+     * over now, to a module with HB_F_DRAW_MIDI (else, and outside draw(), nothing happens). Every 2 ms or so (a module
+     * checks size first) */
+    void (*breathe)(void);
 } hb_host_t;
 enum { HB_BOARD_FM1 = 0, HB_BOARD_SMK37 = 1 };
 /* the host has field f of hb_host_t (an older one ends before it) */

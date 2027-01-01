@@ -96,6 +96,8 @@ static void glow(int32_t cx, int32_t cy, int32_t r, const uint8_t *c, int32_t k)
     ya = vy0 - cy > -r ? vy0 - cy : -r, yb = vy1 - 1 - cy < r ? vy1 - 1 - cy : r;
     for (y = ya; y <= yb; y++) {
         uint16_t *row = cv_buf + ((cy + y + cv_oy) * (int32_t)cv_w + cx + cv_ox);
+        if (!(y & 7))
+            hbf_breathe();                         /* fm1-dock (take.py) */
         for (x = xa; x <= xb; x++) {
             int32_t d = x * x + y * y, v;
             if (d >= r2)
@@ -238,6 +240,7 @@ static void traj_update(void)
     traj_at(0, &px, &py);
     sc.tx[n] = (int16_t)px, sc.ty[n] = (int16_t)py, n++;
     while (!done && n < TRAJ_N) {                  /* steps of 1/256 round, halved (to 1/8192) while too far apart */
+        if (!(n & 7u)) hbf_breathe();              /* fm1-dock (take.py) */
         uint32_t p;
         int32_t nx, ny, d;
         for (;;) {
@@ -375,7 +378,7 @@ static void planet(uint32_t c, int32_t x, int32_t y, int32_t mute)
     xa = vx0 - x > -R ? vx0 - x : -R, xb = vx1 - 1 - x < R ? vx1 - 1 - x : R;
     ya = vy0 - y > -R ? vy0 - y : -R, yb = vy1 - 1 - y < R ? vy1 - 1 - y : R;
     for (py = ya; py <= yb; py++)                    /* the body: lit from the top left, striped */
-        for (px = xa; px <= xb; px++) {
+        for (px = xa, hbf_breathe(); px <= xb; px++) {   /* fm1-dock: MIDI meanwhile, a row (take.py) */
             int32_t d = px * px + py * py, lk;
             if (d > R2)
                 continue;
@@ -1245,6 +1248,7 @@ static uint32_t tl_fill(int32_t ax, int32_t ay, uint32_t ao, uint32_t as, uint16
     st = span / 8u + 1u;
     while (at < span && n < max) {                 /* (to the older place itself) */
         int32_t nx, ny, d;
+        if (!(n & 7u)) hbf_breathe();              /* fm1-dock (take.py) */
         for (;;) {                                 /* (no further than 2 pixels a step: halved; in thousandths of a tick:
                                                       a fast moon goes more than that in one) */
             uint64_t tk;
@@ -1419,6 +1423,7 @@ static void field_draw(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         cv_view(1, &vx0, &vy0, &vx1, &vy1);        /* (the strip's pixels within it: as cv_add would test them) */
         vx0 = vx0 > x0 ? vx0 : x0, vy0 = vy0 > y0 ? vy0 : y0, vx1 = vx1 < x1 ? vx1 : x1, vy1 = vy1 < y1 ? vy1 : y1;
         for (y = vy0; y < vy1; y++) {
+            hbf_breathe();                         /* fm1-dock (take.py) */
             uint16_t *row = cv_buf + ((y + cv_oy) * (int32_t)cv_w + cv_ox);
             for (x = vx0; x < vx1; x++) {
                 int32_t d = (x - cx) * (x - cx) + (y - cy) * (y - cy), v;
@@ -1434,6 +1439,7 @@ static void field_draw(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
     for (c = 0; c < NC; c++) {                     /* the planets */
         int32_t x, y;
         corner_xy(c, &x, &y);
+        hbf_breathe();                             /* fm1-dock (take.py) */
         if (HIT(x, y, 34))
             planet(c, x, y, pt.c[c][CP_MUTE] || (solo && !((solo >> c) & 1u)));
     }
@@ -1444,6 +1450,7 @@ static void field_draw(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         for (i = 0; i < sc.ntj; i++) {             /* the path: each point spread over its four pixels */
             int32_t ax = sc.tx[i] >> 4, ay = sc.ty[i] >> 4, fx = sc.tx[i] & 15, fy = sc.ty[i] & 15;
             if (!(i & 31u)) {                      /* (32 points away from the strip: all skipped) */
+                hbf_breathe();                     /* fm1-dock (take.py) */
                 const int16_t *b = sc.tjb[i / 32u];
                 if (b[2] + 2 < x0 || b[0] - 2 >= x1 || b[3] + 2 < y0 || b[1] - 2 >= y1) {
                     i += 31u;
@@ -1542,6 +1549,7 @@ static void field_draw(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         disc(sc.mx - 1, sc.my - 1, 1, RGB(235, 255, 240));
     }
     clip_x0 = clip_y0 = -32768, clip_x1 = clip_y1 = 32767;
+    hbf_breathe();                                 /* fm1-dock (take.py) */
     if (sc.ov || sc.kb)
         bubble_draw(x0, y0, x1, y1);
     if (ui.aud.on || ui.aud.rel) {                 /* AUDITION: the speaker beside the planet */
@@ -1574,6 +1582,8 @@ static void field_send(int32_t x0, int32_t y0)     /* the canvas (a strip at x0 
     uint32_t w = cv_w, h = cv_h, ntx = w / TILE, tx0 = (uint32_t)(x0 - SX0) / TILE, r, o = 0, go = 0, gy = 0, gh = 0;
     int32_t ga = -1, gb = -1;
     for (r = 0; r < h; r += TILE) {                /* each row of tiles */
+        if (!(r & 31u))
+            hbf_breathe();                         /* fm1-dock (take.py) */
         uint32_t bh = h - r < TILE ? h - r : TILE, ty = (uint32_t)(y0 - SY0) / TILE + r / TILE, t, j, i;
         int32_t a = -1, b = -1;
         for (t = 0; t < ntx; t++) {
@@ -1630,7 +1640,9 @@ static void field_rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         int32_t hh = y1 - y < h ? y1 - y : h;
         cv_begin2((uint32_t)w, (uint32_t)hh, C_BG);
         cv_ox = -x0, cv_oy = -y;
+        hbf_breathe();                             /* fm1-dock: MIDI meanwhile (take.py) */
         field_draw(x0, y, x1, y + hh);
+        hbf_breathe();
         cv_ox = cv_oy = 0;
         if ((((x0 - SX0) | (y - SY0) | w | (h & (TILE - 1))) & (TILE - 1))) {   /* (not on the tiles: all of it) */
             int32_t tx, ty;
@@ -1667,6 +1679,7 @@ static void trace_take(uint32_t ph, int adsr)
     sc.tpx[n] = (int16_t)px, sc.tpy[n] = (int16_t)py, n++;
     while (n < TP_N && back < span && len < TP_LEN) {
         int32_t nx, ny, d;
+        if (!(n & 7u)) hbf_breathe();              /* fm1-dock (take.py) */
         uint32_t st = step;
         for (;;) {                                 /* (no further than 2 pixels: halved) */
             st = st > span - back ? span - back : st;
@@ -1792,9 +1805,12 @@ static void field_frame(int full)
     for (ty = 0; ty < NTILE; ty++)
         tiles[ty] = 0;
     orbs_take();
+    hbf_breathe();                                 /* fm1-dock (take.py) */
     traj_update();
     notes_take();
+    hbf_breathe();
     mh_take();
+    hbf_breathe();
     {   /* the orbit in charge (no planet selected): bright, glides in ~0.2 s; each step of it: the sky anew */
         static uint32_t t_om;
         static int32_t om_drawn = -1;

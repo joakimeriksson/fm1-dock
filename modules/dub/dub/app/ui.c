@@ -2247,6 +2247,7 @@ static void cv_shade(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint
     if (!a)
         return;
     for (j = 0; j < h; j++) {
+        CV_BREATHE(64u);                         /* fm1-dock (take.py) */
         const int32_t yy = y + j + cv_oy, in = j < r ? round_in(r, j) : j >= h - r ? round_in(r, h - 1 - j) : 0;
         int32_t x0, x1;
         if (yy < cv_y0 || yy >= cv_y1)
@@ -2335,7 +2336,7 @@ static void arc_th(int32_t cx, int32_t cy, int32_t r, float th, float v, uint16_
     lo = bipolar ? (v < 0.5f ? v : 0.5f) : 0.0f;
     hi = bipolar ? (v < 0.5f ? 0.5f : v) : v;
     for (y = -r - 1; y <= r + 1; y++)
-        for (x = -r - 1; x <= r + 1; x++) {
+        for (x = -r - 1, CV_BREATHE(128u); x <= r + 1; x++) {   /* fm1-dock (take.py) */
             float dx = (float)x, dy = (float)y, d = fm_sqrtf(dx * dx + dy * dy), t, a;
             a = fm_clampf(ro + 0.5f - d, 0.0f, 1.0f) * fm_clampf(d - ri + 0.5f, 0.0f, 1.0f);
             if (a <= 0.0f)
@@ -2382,7 +2383,7 @@ static void arc_span_w(int32_t cx, int32_t cy, int32_t r, float f0, float f1, fl
     int32_t x, y;
     f0 = fm_clampf(f0, 0.0f, 1.0f), f1 = fm_clampf(f1, 0.0f, 1.0f), fn = fm_clampf(fn, 0.0f, 1.0f);
     for (y = -r - 5; y <= r + 5; y++)
-        for (x = -r - 5; x <= r + 5; x++) {
+        for (x = -r - 5, CV_BREATHE(128u); x <= r + 5; x++) {   /* fm1-dock (take.py) */
             float dx = (float)x, dy = (float)y, d = fm_sqrtf(dx * dx + dy * dy), t, a;
             a = fm_clampf(ro + 0.5f - d, 0.0f, 1.0f) * fm_clampf(d - ri + 0.5f, 0.0f, 1.0f) +
                 fm_clampf(io + 0.5f - d, 0.0f, 1.0f) * fm_clampf(d - ii + 0.5f, 0.0f, 1.0f);
@@ -2499,7 +2500,7 @@ static void arc_zones_th(int32_t cx, int32_t cy, int32_t r, float th, int k, int
                     f1 = at + 1 < n ? zone_frac(k, z[at + 1].at) : 1.0f, ro = (float)r, ri = ro - th;
         int32_t x, y;
         for (y = -r - 1; y <= r + 1; y++)
-            for (x = -r - 1; x <= r + 1; x++) {
+            for (x = -r - 1, CV_BREATHE(128u); x <= r + 1; x++) {   /* fm1-dock (take.py) */
                 float dx = (float)x, dy = (float)y, d = fm_sqrtf(dx * dx + dy * dy), t, a;
                 a = fm_clampf(ro + 0.5f - d, 0.0f, 1.0f) * fm_clampf(d - ri + 0.5f, 0.0f, 1.0f);
                 if (a <= 0.0f)
@@ -3146,6 +3147,7 @@ static void fft512(float *re, float *im)         /* in place, radix 2 */
     }
     for (len = 2; len <= n; len <<= 1) {
         float a = -6.2831853f / (float)len, wr = fm_cosf(a), wi = fm_sinf(a);
+        hbf_breathe();                           /* fm1-dock (take.py) */
         for (i = 0; i < n; i += len) {
             float cr = 1.0f, ci = 0.0f;
             for (k = 0; k < len / 2; k++) {

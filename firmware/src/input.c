@@ -17,7 +17,7 @@
  * MIDI CH's; the SMK-37's extras go to the synth's midi() as they are (no CC7 VOLUME, AFTERTOUCH for them); a pad's
  * note on channel 10 stays there; K1..K4 go out before the synth hears them. A panel synth's own keys are not
  * events: they go to its ui() (it plays them itself). Clock and transport keep their own path (rt_in, the audio
- * interrupt; what a synth without HB_F_MIDI_RT gets late comes here as MIDI in). */
+ * interrupt; a synth without HB_F_MIDI_RT gets them here, as MIDI in, in their place among the notes: in_next). */
 
 /* TRANSPOSE: semitones (-12..12) for the unit's own notes. The setting is the input path's record (IN_KEY_REC,
  * rec_save: not st.spare's bits), read at power-on */
@@ -118,12 +118,14 @@ static void in_ask_settle(void)
 }
 static void h_play_entry(void (*play)(uint32_t note, uint32_t vel)) { mod_play = play; }
 static void h_key_ch(uint32_t ch) { in_keys_ch = (uint8_t)(ch & 15u); }
+static void in_queues_cut(void);
 static void in_module_start(void)               /* before a module's init: nothing of the last one's is kept */
 {
     in_keys_ch = 0;
     memset(ask_held, 0, sizeof ask_held);
     ask_taken = ask_up = 0;
     mod_play = 0;
+    in_queues_cut();
 }
 static uint32_t in_asks(const hb_module_t *m)   /* the module plays its keys and asks for their notes */
 {
@@ -272,20 +274,27 @@ static void in_midi_out(const in_ev_t *e)            /* MIDI out, the unit's own
     midi_send((e->st & 15u) == 9u ? e->st : (uint32_t)(e->st & 0xF0u) | e->ch, e->d1, e->d2);
 }
 
+static uint32_t in_drops(uint32_t s)            /* FILTER: MIDI in the synth does not get (it holds nothing up either) */
+{
+    return ((s & 0xF0u) == 0xC0u && (st.spare[1] & OPT_PC_OFF)) ||   /* PROG CHG OFF (#214; bank select CCs still go) */
+           (opt_ch() && s < 0xF0u && (s & 15u) != opt_ch() - 1u);    /* MIDI CH: that channel only */
+}
+static uint32_t in_on[16][4];                   /* the notes MIDI in holds in the synth, as it was given them (bit note) */
 static void in_midi_in(const hb_module_t *m, in_ev_t *e)   /* MIDI in: FILTER, MAP, the synth */
 {
     uint32_t s = e->st, d1 = e->d1, d2 = e->d2, ch;
     if (e->src == IN_DIN && (st.spare[1] & OPT_THRU))
         midi_send(s, d1, d2);                   /* MIDI THRU: on to USB and BLE as it came */
-    if ((s & 0xF0u) == 0xC0u && (st.spare[1] & OPT_PC_OFF))
-        return;                                 /* PROG CHG OFF: not to the synth (#214; bank select CCs still go) */
-    if (opt_ch() && s < 0xF0u) {                /* MIDI CH: that channel only, to the synth as channel 1 */
-        if ((s & 15u) != opt_ch() - 1u)
-            return;
+    if (in_drops(s))
+        return;
+    if (opt_ch() && s < 0xF0u)                  /* MIDI CH: to the synth as channel 1 */
         s &= 0xF0u;
-    }
     ch = s & 15u;
-    if ((s & 0xE0u) == 0x80u) in_t_notes = fm1_ms;
+    if ((s & 0xE0u) == 0x80u) {
+        uint32_t *w = &in_on[ch][(d1 >> 5) & 3u], b = 1u << (d1 & 31u);
+        *w = (s & 0x10u) && d2 ? *w | b : *w & ~b;
+        in_t_notes = fm1_ms;
+    }
     if ((s & 0xF0u) == 0xB0u && d1 == 7u && (st.spare[1] & OPT_CC7)) { cc7_set(d2); return; }   /* CC7 VOLUME: the host's */
     if (opt_at() && ((s & 0xF0u) == 0xA0u || (s & 0xF0u) == 0xD0u)) { at_route(m, s, d1, d2); return; }
     if ((s & 0xF0u) == 0x80u || ((s & 0xF0u) == 0x90u && !d2)) {
@@ -382,4 +391,201 @@ static void in_let_go(uint32_t src)             /* what the keys (or the outer k
     for (h = src == IN_OUTER ? 27u : 0u; h < (src == IN_OUTER ? IN_HELD_N : 27u); h++)
         if (in_held[h])
             in_note(src, src == IN_OUTER ? h - 27u : h, 0, 0, 0);
+}
+
+/* MIDI in, handed over in the order it came, whichever input it came by. In the main loop, all that waits; with
+ * drawing (in_idle, within the draw() of a synth with HB_F_DRAW_MIDI) up to a bank select or a program change: that
+ * loads a sound, so it stays where it is until draw()'s end, and all that came after it with it, from every input
+ * (the notes after it are for that sound). What the synth does not get at all (in_drops) holds nothing up. */
+static struct { uint8_t on, st, d1, d2; uint16_t end; } in_dj;   /* the jack's next message, read from its fifo already;
+                                                 * end: how far the fifo's bytes had come with its last one */
+enum { IN_Q_NONE, IN_Q_RT, IN_Q_USB, IN_Q_DIN };
+static uint8_t in_cut;                          /* a module started: the jack's messages up to in_cut_at were for the last */
+static uint16_t in_cut_at;
+static void in_queues_cut(void)                 /* before a module's init: what waited for the last one is not this one's (a
+                                                 * program change would load a sound in it). The jack's SysEx, a deploy, stays */
+{
+    mi_r = mi_w;                                /* (the main loop reads both; the audio interrupt empties rt_q itself) */
+    rl_r = rl_w;
+    in_cut_at = (uint16_t)din_fw;
+    in_cut = 1;
+    in_dj.on = 0;
+    memset(in_on, 0, sizeof in_on);
+}
+static uint32_t in_next(in_ev_t *e)             /* the oldest message that waits (it stays there: in_pop), or IN_Q_NONE */
+{
+    /* (how far all had come, first: what comes while these are read is the next call's, else a note that came
+     * after a clock, both just now, could be seen without it) */
+    uint32_t seq = in_seq, din = din_fw, q = IN_Q_NONE, at = 0;
+    uint32_t rl = rl_r != rl_w, mi = mi_r != mi_w;
+    RING_PUBLISH();
+    if (rl) {
+        at = rl_at[rl_r % RTQ];
+        if ((int16_t)(at - seq) < 0) q = IN_Q_RT;
+    }
+    if (mi) {
+        uint32_t t = mi_at[mi_r % MIQ];
+        if ((int16_t)(t - seq) < 0 && (q == IN_Q_NONE || (int16_t)(t - at) < 0)) q = IN_Q_USB, at = t;
+    }
+    while (!in_dj.on && din_get(&in_dj.st, &in_dj.d1, &in_dj.d2)) {
+        in_dj.end = (uint16_t)din_fr;
+        in_dj.on = !in_cut || (int16_t)(in_dj.end - in_cut_at) > 0;
+        if (in_dj.on) in_cut = 0;
+    }
+    if (in_cut && din_fr == din_fw) in_cut = 0;  /* (all read: before the numbers come round) */
+    if (in_dj.on && (int16_t)(in_dj.end - din) <= 0 && (q == IN_Q_NONE || (int16_t)(in_dj.end - (at >> 16)) <= 0))
+        q = IN_Q_DIN;
+    e->src = q == IN_Q_DIN ? IN_DIN : IN_MIDI;
+    e->key = IN_NOKEY;
+    e->ch = e->sch = 0;
+    if (q == IN_Q_RT) {
+        e->st = rt_late[rl_r % RTQ];
+        e->d1 = e->d2 = 0;
+    } else if (q == IN_Q_USB) {
+        uint32_t pk = midi_in_q[mi_r % MIQ];
+        e->st = (uint8_t)(pk >> 8); e->d1 = (uint8_t)(pk >> 16); e->d2 = (uint8_t)(pk >> 24);
+    } else if (q == IN_Q_DIN) {
+        e->st = in_dj.st; e->d1 = in_dj.d1; e->d2 = in_dj.d2;
+    }
+    return q;
+}
+static void in_pop(uint32_t q)
+{
+    RING_PUBLISH();
+    if (q == IN_Q_RT) rl_r++;
+    else if (q == IN_Q_USB) mi_r++;
+    else in_dj.on = 0;
+}
+#ifdef MIDI_LAT
+static void lat_note(const in_ev_t *e, uint32_t q)   /* a message is handed over: how long it waited */
+{
+    uint32_t now = fm1_ticks();                 /* (once: a render between two readings would move one of them) */
+    uint32_t w, src = q == IN_Q_DIN ? 0u : q == IN_Q_RT ? 3u : 1u + (lat_mi[mi_r % MIQ] & 1u);
+    if (q == IN_Q_DIN) w = (uint32_t)(uint16_t)((now >> 8) - lat_ts[(in_dj.end - 1u) % DIN_FIFO]) << 8;
+    else w = now - (q == IN_Q_USB ? lat_mi[mi_r % MIQ] : lat_rl[rl_r % RTQ]);
+    w = w / FM1_TICKS_PER_US / 16u;
+    if (lat_n < LAT_N) {
+        /* (the time from the timer: fm1_ms stands still while a long render keeps TIMER5 out) */
+        static uint32_t ms, t0;
+        if (!lat_n) ms = fm1_ms, t0 = now;
+        while (now - t0 >= 1000u * FM1_TICKS_PER_US) ms++, t0 += 1000u * FM1_TICKS_PER_US;
+        lat_log[lat_n][0] = ms << 16 | (w > 0xFFFFu ? 0xFFFFu : w);
+        lat_log[lat_n++][1] = src << 24 | (uint32_t)e->st << 16 | (uint32_t)e->d1 << 8 | e->d2;
+    }
+}
+#endif
+static void in_midi_take(const hb_module_t *drawing)   /* drawing: the module whose draw() this is within, or 0 */
+{
+    in_ev_t e;
+    uint32_t q, n = 0;
+    /* (within a draw(): 32 at a time, then the arpeggio's tick and the screen, and the rest moments later; and only
+     * while that module plays: the audio interrupt stops one that is too slow, hb_active = 0) */
+    while ((!drawing || (n++ < 32u && hb_active == drawing)) && (q = in_next(&e)) != IN_Q_NONE) {
+        uint32_t ty = e.st & 0xF0u;
+        if (drawing && (ty == 0xC0u || (ty == 0xB0u && (e.d1 == 0u || e.d1 == 32u))) && !in_drops(e.st))
+            return;
+#ifdef MIDI_LAT
+        lat_note(&e, q);
+#endif
+        in_pop(q);                              /* (before it is played: nothing plays it twice) */
+        in_route(e);                            /* (MIDI THRU, MIDI CH, CC7 VOLUME, AFTERTOUCH, the synth) */
+    }
+    if (drawing)
+        return;
+    if (rt_lost) {
+        rt_lost = 0;
+        hb_log("MIDI clock: ticks lost");       /* (what follows it is behind until the next start) */
+    }
+    if (din_lost) {                             /* the jack sent more than its fifo holds while the main loop was away: a
+                                                 * note's end may be among what went, so all that MIDI in holds ends */
+        const hb_module_t *m = hb_active;
+        uint32_t c, k;
+        din_lost = 0;
+        hb_log("MIDI IN: too much at once, notes ended");
+        in_depth++;
+        for (c = 0; m && c < 16u; c++) {
+            for (k = 0; k < 128u; k++)          /* (each by its note-off: a synth with no midi() has no other, and not
+                                                 * every one knows CC 123) */
+                if (in_on[c][k >> 5] >> (k & 31u) & 1u) {
+                    if (m->midi) m->midi(0x80u | c, k, 0);
+                    else play_note(c, k, 0);
+                    at_note_off(m, c, k);       /* (its pressure ends with it) */
+                }
+            if (m->midi && (!c || !opt_ch())) {
+                m->midi(0xB0u | c, 64, 0);
+                m->midi(0xB0u | c, 123, 0);
+            }
+        }
+        in_depth--;
+        memset(in_on, 0, sizeof in_on);
+    }
+}
+/* lcd_idle: within the draw() of a synth with HB_F_DRAW_MIDI, while the LCD is sent to: MIDI in. What it draws from its
+ * handlers does nothing (the transfer and the canvas are its draw()'s): the host sees it and has all drawn again
+ * (idle_drew). For any other synth this is not called: its MIDI waits for draw()'s end, as it always has */
+static const hb_module_t *in_drawing;
+static void in_idle(void)
+{
+    uint32_t w, h;
+    uint8_t hid;
+#ifdef MIDI_LAT
+    uint32_t t = fm1_ticks();
+    if (t - lat_last > lat_gap) lat_gap = t - lat_last;
+    lat_last = t;
+    if (!(in_drawing->flags & HB_F_DRAW_MIDI))
+        return;                                 /* (a test build: only how long it draws without a wait) */
+#endif
+    if (in_depth || (rl_r == rl_w && mi_r == mi_w && din_fr == din_fw && !in_dj.on))
+        return;
+    w = cv_w; h = cv_h; hid = scr_hidden;
+    cv_w = cv_h = 0;                            /* (nothing drawn into the canvas either) */
+    scr_hidden = hid ? hid : 2u;
+    idle_in = 1;
+    in_midi_take(in_drawing);
+    idle_in = 0;
+    scr_hidden = hid;
+    cv_w = w; cv_h = h;
+}
+static void draw_top(int32_t oct);
+/* the host's top line, twice a second (6 ms, 11 with the CPU busy): MIDI in within it as within the module's draw(),
+ * then what is left, before the module draws */
+static void in_top(const hb_module_t *m)
+{
+    if (m && m->flags & HB_F_DRAW_MIDI) {
+        in_drawing = m;
+        lcd_idle = in_idle;
+    }
+    draw_top(st.oct);
+    lcd_sync();                                 /* (its pixels out: the wait is here, not in the module's first blit) */
+    lcd_idle = 0;
+    in_midi_take(0);
+}
+static void in_draw(const hb_module_t *m, uint32_t full)
+{
+#ifdef MIDI_LAT
+    uint32_t t0 = lat_last = fm1_ticks(), t;
+    lat_gap = lat_wait = 0;
+    in_drawing = m;
+    lcd_idle = in_idle;
+#else
+    if (m->flags & HB_F_DRAW_MIDI) {
+        in_drawing = m;
+        lcd_idle = in_idle;
+    }
+#endif
+    m->draw(full);
+    lcd_idle = 0;
+#ifdef MIDI_LAT
+    t = fm1_ticks();
+    if (t - lat_last > lat_gap) lat_gap = t - lat_last;
+    if (lat_n && t - lat_pass > 2000u * FM1_TICKS_PER_US && lat_dn < 512u) {
+        uint16_t *d = lat_draw[lat_dn++];
+        d[0] = (uint16_t)fm1_ms;
+        d[1] = (uint16_t)((t - t0) / FM1_TICKS_PER_US / 16u);
+        d[2] = (uint16_t)(lat_wait / FM1_TICKS_PER_US / 16u);
+        d[3] = (uint16_t)(lat_gap / FM1_TICKS_PER_US / 16u);
+        d[4] = (uint16_t)((t0 - lat_pass) / FM1_TICKS_PER_US / 16u);   /* (from the last draw()'s end) */
+    }
+    lat_pass = t;
+#endif
 }

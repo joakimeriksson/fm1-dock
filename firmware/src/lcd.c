@@ -15,6 +15,10 @@ static uint8_t lcd_busy;           /* a lcd_data DMA may still run; CS is low */
 /* while a transfer goes out, the main loop's timing goes on (the input stage's tick, dock.c: a full screen takes
  * a few hundred ms); 0 where nothing else may run (the updater, a crash screen) */
 static void (*lcd_yield)(void);
+/* called again and again while a transfer goes out (Dinghy's LCD_IDLE): MIDI in to a synth that takes it in its
+ * draw() (dock.c, HB_F_DRAW_MIDI). Set only around that draw(); it must not touch the LCD or the canvas */
+static void (*lcd_idle)(void);
+#define LCD_IDLE_US 100000u                     /* (no transfer is this long: fm1_lcd_wait's own timeout then) */
 
 static void lcd_spin(uint32_t n)
 {
@@ -28,6 +32,14 @@ static void lcd_sync(void)          /* finish the running transfer (before touch
         return;
     if (lcd_yield)
         lcd_yield();
+    if (lcd_idle) {
+        uint32_t t0 = fm1_ticks();
+        while (!fm1_lcd_done() && fm1_ticks() - t0 < LCD_IDLE_US * FM1_TICKS_PER_US)
+            lcd_idle();
+#ifdef MIDI_LAT
+        lat_wait += fm1_ticks() - t0;
+#endif
+    }
     fm1_lcd_wait();
     fm1_lcd_deselect();
     lcd_busy = 0;

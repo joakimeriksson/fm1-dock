@@ -2191,6 +2191,7 @@ static void draw_dial(float cx, float cy, float R, float v, uint16_t col)
     for (y = y0; y < y1; y++) {
         float dy = (float)y + 0.5f - cy, dy2 = dy * dy, ho2 = (R + 1.0f) * (R + 1.0f) - dy2, ho, hi, hc;
         int32_t xo0, xo1, xi0, xi1;
+        if (!(y & 3)) hbf_breathe();           /* fm1-dock (take.py) */
         if (ho2 <= 0.0f)
             continue;
         ho = fm_sqrtf(ho2);
@@ -2453,6 +2454,7 @@ static void draw_ride_at(int32_t at_y, float bike_x, int with_oct)
         rd_disc(212.0f + 5.5f * fm_cosf(a), 17.0f + 5.5f * fm_sinf(a), 0.8f, INK);
     }
     for (x = 0; x < 240; x++) {                /* the far layer (a fifth of the road's speed) */
+        if (!(x & 31)) hbf_breathe();          /* fm1-dock (take.py) */
         float u = (float)x + sf;
         int32_t top, ux = (int32_t)u, cell;
         uint32_t h;
@@ -2547,6 +2549,7 @@ static void draw_ride_at(int32_t at_y, float bike_x, int with_oct)
         }
     }
     for (x = 0; x < 240; x++) {                /* the near layer (half the road's speed) */
+        if (!(x & 31)) hbf_breathe();          /* fm1-dock (take.py) */
         float u = (float)x + sn;
         int32_t top, ux = (int32_t)u;
         uint32_t h = rd_hash(ux);

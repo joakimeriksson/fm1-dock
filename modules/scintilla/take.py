@@ -51,6 +51,32 @@ for old, new in [('''#ifndef KEY_BASE
     if app.count(old) != 1:
         raise SystemExit(f"take.py: scintilla.c's keys have changed: {old.strip()[:60]!r}")
     app = app.replace(old, new)
+
+
+# its loop's MIDI reader in a function: the module's midi() calls it for each message at once, within a drawing too
+# (HB_F_DRAW_MIDI, hb_fm1.h's hbf_play). What it changes is marked before it is drawn, not after
+def split_midi(s):
+    a = "    while (midi_get(&st, &d1, &d2) || din_get(&st, &d1, &d2)) {   /* USB-MIDI, then the DIN jack */\n"
+    z = "    if (sus_pending && !sustain) sus_release();\n    aftertouch(keys);\n"
+    p = ("    if (patch_dirty) { sc_post(&syn, SC_EV_PATCH, 0, 0); patch_dirty = perf_dirty = 0; }\n"
+         "    else if (perf_dirty) { sc_post(&syn, SC_EV_PERF, 0, 0); perf_dirty = 0; }\n")
+    f = "static void app_loop(void)\n{\n"
+    for x in (a, z, p, f, "    uint8_t st, d1, d2;\n    platform_poll();\n",
+              "            draw_head(set.preset, (int)edited, cpu);\n            edited_drawn = edited;\n"):
+        if s.count(x) != 1:
+            raise SystemExit(f"take.py: scintilla.c's MIDI or drawing has changed: {x.strip()[:60]!r}")
+    i, j = s.index(a), s.index(z)
+    body = s[i:j]
+    s = s[:i] + "    midi_in();\n" + s[j:]
+    s = s.replace("    uint8_t st, d1, d2;\n    platform_poll();\n", "    platform_poll();\n")
+    s = s.replace("            draw_head(set.preset, (int)edited, cpu);\n            edited_drawn = edited;\n",
+                  "            edited_drawn = edited;           /* (fm1-dock: before it draws: a CC may come meanwhile) */\n"
+                  "            draw_head(set.preset, (int)edited_drawn, cpu);\n")
+    return s.replace(f, "/* fm1-dock: app_loop's MIDI in, in a function (modules/scintilla/take.py) */\nstatic void midi_in(void)\n{\n"
+                     "    uint32_t k;\n    uint8_t st, d1, d2;\n" + body + p + "}\n\n" + f)
+
+
+app = split_midi(app)
 names = [n for n in git("ls-tree", "--name-only", f"{commit}:engine").decode().split() if re.fullmatch(r"sc_\w+\.[ch]", n)]
 (HERE / "engine").mkdir(exist_ok=True)
 for old in (HERE / "engine").glob("sc_*.[ch]"):   # (upstream's removed files go too)

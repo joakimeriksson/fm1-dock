@@ -1196,7 +1196,7 @@ static void arc(int32_t cx, int32_t cy, int32_t r, float v, uint16_t track, uint
     lo = bipolar ? (v < 0.5f ? v : 0.5f) : 0.0f;
     hi = bipolar ? (v < 0.5f ? 0.5f : v) : v;
     for (y = -r - 1; y <= r + 1; y++)
-        for (x = -r - 1; x <= r + 1; x++) {
+        for (x = -r - 1, CV_BREATHE(128u); x <= r + 1; x++) {   /* fm1-dock (take.py) */
             float dx = (float)x, dy = (float)y, d = fm_sqrtf(dx * dx + dy * dy), t, a;
             a = fm_clampf(ro + 0.5f - d, 0.0f, 1.0f) * fm_clampf(d - ri + 0.5f, 0.0f, 1.0f);
             if (a <= 0.0f)

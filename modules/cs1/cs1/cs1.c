@@ -956,6 +956,100 @@ static void app_init(void)
     lcd_fill(0, 0, 240, 240, C_PANEL);
 }
 
+/* one MIDI message (fm1-dock: app_loop's MIDI in, in a function: cs1_module.c takes one here at once too, while the
+ * page draws; it draws nothing itself) */
+static void midi_take(uint8_t st, uint8_t d1, uint8_t d2)
+{
+    uint32_t k;
+    if (st != 0xF8u) last_midi_ms = fm1_ms;        /* (the clock alone does not hold a save off) */
+    uint32_t m = st & 0xF0u, chn = (st & 15u) + 1u;
+    if (st == 0xF8u) { clock_tick(); return; }  /* MIDI clock */
+    if (st == 0xFAu) { lfo_reset++; clk_n = 0; clk_t0 = fm1_ms; return; }   /* start: the sub oscillator from 0 */
+    if (st >= 0xF0u) return;
+    if (set.midi_chan && chn != set.midi_chan) return;
+    if (m == 0x90u && d2) note_on(d1, vel_map(d2));
+    else if (m == 0x80u || m == 0x90u) note_off(d1);
+    else if (m == 0xD0u) voices_pressure(-1, d1);                    /* channel pressure */
+    else if (m == 0xA0u) voices_pressure((int32_t)d1, d2);           /* polyphonic pressure */
+    else if (m == 0xE0u) bend256 = (((int32_t)d2 << 7 | d1) - 8192) >> 4;   /* +-2 semitones */
+    else if (m == 0xC0u && set.pc_on) {                              /* program change: a sound or a user preset */
+        char nb[8];
+        if (d1 < NSOUND + NUSER) { sound_or_slot_load(d1); set.sound = d1; set.patch = patch; changed(); content_dirty = 1u; say(sound_name(d1, nb)); }
+    } else if (m == 0xB0u) {
+        uint8_t *tgt = 0;
+        if (learn_arm >= 2u && d1 != 120u && d1 != 123u) {   /* bind this CC to the knob chosen */
+            uint32_t i, j = set.nlearn;
+            char msg[24] = "CC ";
+            for (i = 0; i < set.nlearn; i++)       /* the same CC, or the same target: replaced */
+                if (set.learn[i].cc == d1 || (set.learn[i].page == learn_page && set.learn[i].knob == learn_arm - 2u)) { j = i; break; }
+            if (j >= 16u) j = 15u;
+            set.learn[j].cc = (uint8_t)d1; set.learn[j].page = (uint8_t)learn_page; set.learn[j].knob = (uint8_t)(learn_arm - 2u);
+            if (j == set.nlearn) set.nlearn++;
+            msg[3] = (char)('0' + d1 / 100u); msg[4] = (char)('0' + d1 / 10u % 10u); msg[5] = (char)('0' + d1 % 10u);
+            msg[6] = ' '; msg[7] = '>'; msg[8] = ' ';
+            { const char *nm = PAGES[learn_page].p[learn_arm - 2u].name; i = 9; while (*nm) msg[i++] = *nm++; msg[i] = 0; }
+            learn_arm = 0; changed(); say(msg);
+            if (page == PG_MIDI) midi_redraw |= 1u << 3;   /* (fm1-dock: drawn by the loop) */
+            return;
+        }
+        for (k = 0; k < set.nlearn; k++)          /* a bound CC: its parameter, wherever the page is */
+            if (set.learn[k].cc == d1) {
+                const pdesc_t *d = &PAGES[set.learn[k].page % NPAGE].p[set.learn[k].knob & 3u];
+                uint8_t *q;
+                if (!d->name || d->global == 2) break;
+                q = d->global ? (uint8_t *)&patch + d->off : (uint8_t *)&patch.ch[set.chan] + d->off;
+                *q = (uint8_t)(d->max == 127u ? d2 : (d2 * (d->max + 1u)) >> 7);
+                set.patch = patch; changed(); tones_drawn = ~0u;
+                if (page == set.learn[k].page) midi_redraw |= 1u << (set.learn[k].knob & 3u);
+                break;
+            }
+        if (k < set.nlearn) return;
+        if (set.expr && d1 == set.expr) { voices_pressure(-1, d2); return; }   /* the expression CC as pressure */
+        switch (d1) {
+        case 64: sustain_set(d2 >= 64u); return;
+        case 120: case 123: sustain_set(0); for (k = 0; k < 128u; k++) voice_off(k); return;
+        case 80: case 81: case 82: case 83: {                       /* the page's four parameters, with pickup */
+            const pdesc_t *d = &PAGES[page].p[d1 - 80u];
+            uint32_t j = d1 - 80u, v, cur;
+            if (!d->name) return;
+            tgt = param_ptr(d);
+            v = d->max == 127u ? d2 : (d2 * (d->max + 1u)) >> 7;
+            cur = *tgt;
+            if (page != cc_page) { cc_page = (uint8_t)page; cc_latched[0] = cc_latched[1] = cc_latched[2] = cc_latched[3] = 0; }
+            if (!cc_latched[j]) {                                   /* not yet: only once the knob reaches or crosses the value */
+                uint32_t near = (v > cur ? v - cur : cur - v) <= (d->max > 16u ? 3u : 0u);
+                uint32_t crossed = (cc_last[j] <= cur && v >= cur) || (cc_last[j] >= cur && v <= cur);   /* (a knob last seen AT the value has hold of it) */
+                cc_last[j] = (uint8_t)v;
+                if (!near && !crossed) return;
+                cc_latched[j] = 1;
+            }
+            cc_last[j] = (uint8_t)v;
+            *tgt = (uint8_t)v;
+            set.patch = patch; changed(); midi_redraw |= 1u << (d1 - 80u);
+            return;
+        }
+        case 5: tgt = &patch.porta; break;
+        case 7: tgt = &patch.volume; break;
+        case 71: case 85: tgt = &patch.reso; break;
+        case 74: case 84: tgt = &patch.brill; break;
+        case 76: tgt = &patch.lfo_spd; break;
+        case 77: case 86: tgt = &patch.lfo_vco; break;
+        case 78: tgt = &patch.aat_level; break;
+        case 91: case 87: tgt = &patch.rv_mix; break;
+        case 93: tgt = &patch.cho_depth; break;
+        case 94: tgt = &patch.dly_mix; break;
+        case 95: tgt = &patch.rv_shim; break;
+        case 72: patch.ch[0].v_r = patch.ch[1].v_r = d2; break;
+        case 73: patch.ch[0].v_a = patch.ch[1].v_a = d2; break;
+        case 75: patch.ch[0].v_d = patch.ch[1].v_d = d2; break;
+        default: return;
+        }
+        if (tgt) *tgt = d2;
+        set.patch = patch; changed();
+        midi_redraw |= 15u;                         /* redrawn once after the drain, not per CC (a turned knob is a stream) */
+    }
+}
+
 static uint8_t keys_cfg_seen[6];                       /* the KEYS settings the scan was last set up for */
 static void app_loop(void)
 {
@@ -1122,106 +1216,18 @@ static void app_loop(void)
             if (v != *p) { *p = (uint8_t)v; cc_latched[k] = 0; set.patch = patch; changed(); if (page == PG_HOME) draw_home(); else draw_param(k); tones_drawn = ~0u; if (page_has_drawing()) draw_shape(); }
         }
 
-    while (midi_get(&st, &d1, &d2)) {                  /* MIDI in (USB or TRS) */
-        if (st != 0xF8u) last_midi_ms = fm1_ms;        /* (the clock alone does not hold a save off) */
-        uint32_t m = st & 0xF0u, chn = (st & 15u) + 1u;
-        if (st == 0xF8u) { clock_tick(); continue; }  /* MIDI clock */
-        if (st == 0xFAu) { lfo_reset++; clk_n = 0; clk_t0 = fm1_ms; continue; }   /* start: the sub oscillator from 0 */
-        if (st >= 0xF0u) continue;
-        if (set.midi_chan && chn != set.midi_chan) continue;
-        if (m == 0x90u && d2) note_on(d1, vel_map(d2));
-        else if (m == 0x80u || m == 0x90u) note_off(d1);
-        else if (m == 0xD0u) voices_pressure(-1, d1);                    /* channel pressure */
-        else if (m == 0xA0u) voices_pressure((int32_t)d1, d2);           /* polyphonic pressure */
-        else if (m == 0xE0u) bend256 = (((int32_t)d2 << 7 | d1) - 8192) >> 4;   /* +-2 semitones */
-        else if (m == 0xC0u && set.pc_on) {                              /* program change: a sound or a user preset */
-            char nb[8];
-            if (d1 < NSOUND + NUSER) { sound_or_slot_load(d1); set.sound = d1; set.patch = patch; changed(); content_dirty = 1u; say(sound_name(d1, nb)); }
-        } else if (m == 0xB0u) {
-            uint8_t *tgt = 0;
-            if (learn_arm >= 2u && d1 != 120u && d1 != 123u) {   /* bind this CC to the knob chosen */
-                uint32_t i, j = set.nlearn;
-                char msg[24] = "CC ";
-                for (i = 0; i < set.nlearn; i++)       /* the same CC, or the same target: replaced */
-                    if (set.learn[i].cc == d1 || (set.learn[i].page == learn_page && set.learn[i].knob == learn_arm - 2u)) { j = i; break; }
-                if (j >= 16u) j = 15u;
-                set.learn[j].cc = (uint8_t)d1; set.learn[j].page = (uint8_t)learn_page; set.learn[j].knob = (uint8_t)(learn_arm - 2u);
-                if (j == set.nlearn) set.nlearn++;
-                msg[3] = (char)('0' + d1 / 100u); msg[4] = (char)('0' + d1 / 10u % 10u); msg[5] = (char)('0' + d1 % 10u);
-                msg[6] = ' '; msg[7] = '>'; msg[8] = ' ';
-                { const char *nm = PAGES[learn_page].p[learn_arm - 2u].name; i = 9; while (*nm) msg[i++] = *nm++; msg[i] = 0; }
-                learn_arm = 0; changed(); say(msg);
-                if (page == PG_MIDI) draw_param(3);
-                continue;
-            }
-            for (k = 0; k < set.nlearn; k++)          /* a bound CC: its parameter, wherever the page is */
-                if (set.learn[k].cc == d1) {
-                    const pdesc_t *d = &PAGES[set.learn[k].page % NPAGE].p[set.learn[k].knob & 3u];
-                    uint8_t *q;
-                    if (!d->name || d->global == 2) break;
-                    q = d->global ? (uint8_t *)&patch + d->off : (uint8_t *)&patch.ch[set.chan] + d->off;
-                    *q = (uint8_t)(d->max == 127u ? d2 : (d2 * (d->max + 1u)) >> 7);
-                    set.patch = patch; changed(); tones_drawn = ~0u;
-                    if (page == set.learn[k].page) midi_redraw |= 1u << (set.learn[k].knob & 3u);
-                    break;
-                }
-            if (k < set.nlearn) continue;
-            if (set.expr && d1 == set.expr) { voices_pressure(-1, d2); continue; }   /* the expression CC as pressure */
-            switch (d1) {
-            case 64: sustain_set(d2 >= 64u); continue;
-            case 120: case 123: sustain_set(0); for (k = 0; k < 128u; k++) voice_off(k); continue;
-            case 80: case 81: case 82: case 83: {                       /* the page's four parameters, with pickup */
-                const pdesc_t *d = &PAGES[page].p[d1 - 80u];
-                uint32_t j = d1 - 80u, v, cur;
-                if (!d->name) continue;
-                tgt = param_ptr(d);
-                v = d->max == 127u ? d2 : (d2 * (d->max + 1u)) >> 7;
-                cur = *tgt;
-                if (page != cc_page) { cc_page = (uint8_t)page; cc_latched[0] = cc_latched[1] = cc_latched[2] = cc_latched[3] = 0; }
-                if (!cc_latched[j]) {                                   /* not yet: only once the knob reaches or crosses the value */
-                    uint32_t near = (v > cur ? v - cur : cur - v) <= (d->max > 16u ? 3u : 0u);
-                    uint32_t crossed = (cc_last[j] <= cur && v >= cur) || (cc_last[j] >= cur && v <= cur);   /* (a knob last seen AT the value has hold of it) */
-                    cc_last[j] = (uint8_t)v;
-                    if (!near && !crossed) continue;
-                    cc_latched[j] = 1;
-                }
-                cc_last[j] = (uint8_t)v;
-                *tgt = (uint8_t)v;
-                set.patch = patch; changed(); midi_redraw |= 1u << (d1 - 80u);
-                continue;
-            }
-            case 5: tgt = &patch.porta; break;
-            case 7: tgt = &patch.volume; break;
-            case 71: case 85: tgt = &patch.reso; break;
-            case 74: case 84: tgt = &patch.brill; break;
-            case 76: tgt = &patch.lfo_spd; break;
-            case 77: case 86: tgt = &patch.lfo_vco; break;
-            case 78: tgt = &patch.aat_level; break;
-            case 91: case 87: tgt = &patch.rv_mix; break;
-            case 93: tgt = &patch.cho_depth; break;
-            case 94: tgt = &patch.dly_mix; break;
-            case 95: tgt = &patch.rv_shim; break;
-            case 72: patch.ch[0].v_r = patch.ch[1].v_r = d2; break;
-            case 73: patch.ch[0].v_a = patch.ch[1].v_a = d2; break;
-            case 75: patch.ch[0].v_d = patch.ch[1].v_d = d2; break;
-            default: continue;
-            }
-            if (tgt) *tgt = d2;
-            set.patch = patch; changed();
-            midi_redraw |= 15u;                         /* redrawn once after the drain, not per CC (a turned knob is a stream) */
-        }
-    }
+    while (midi_get(&st, &d1, &d2)) midi_take(st, d1, d2);   /* MIDI in (USB or TRS) */
     if (page == PG_MIDI && fm1_ms - midi_stat_ms > 500u) {   /* the TRS input's health: bytes lost in the ring, messages lost in the queue */
         uint32_t d = midi_in_drops();
         midi_stat_ms = fm1_ms;
         if (d) { char m[24] = "TRS LOST     "; m[9] = (char)('0' + d / 1000u % 10u); m[10] = (char)('0' + d / 100u % 10u); m[11] = (char)('0' + d / 10u % 10u); m[12] = (char)('0' + d % 10u); say(m); }
     }
     if (midi_redraw) {                                 /* once, after the drain: a knob's stream of CCs no longer redraws per message */
-        uint32_t k2;
-        if (page == PG_HOME) draw_home(); else for (k2 = 0; k2 < 4u; k2++) if (midi_redraw >> k2 & 1u) draw_param(k2);
+        uint32_t k2, r = midi_redraw;
+        midi_redraw = 0;                               /* (fm1-dock: before it draws: a CC may come meanwhile) */
+        if (page == PG_HOME) draw_home(); else for (k2 = 0; k2 < 4u; k2++) if (r >> k2 & 1u) draw_param(k2);
         tones_drawn = ~0u;
         if (page_has_drawing()) draw_shape();
-        midi_redraw = 0;
     }
 
     sync_update();

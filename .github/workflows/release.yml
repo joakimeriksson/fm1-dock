@@ -14,7 +14,18 @@ on:
     tags: ["v*"]
   pull_request:
 jobs:
+  midi-timing:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/midi_in_test.py --native
+      - run: python3 tests/midi_late_test.py --selftest
+      # a tag: every synth on time measured with this very host
+      - run: python3 tests/midi_late_test.py --check ${{ github.ref_type == 'tag' && '--release' || '' }}
   build:
+    needs: midi-timing
     uses: zvenson/fm1-build/.github/workflows/build.yml@v1
     permissions:
       contents: write        # the release

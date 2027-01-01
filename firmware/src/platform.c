@@ -68,6 +68,9 @@ static volatile uint32_t fm1_ms;                /* milliseconds since power-on (
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
 #include "cpu1.c"
 #include "libc.c"
+#ifdef MIDI_LAT
+static uint32_t lat_wait;                       /* (ticks waited for the LCD: tests/midi_late_test.py) */
+#endif
 #include "lcd.c"
 #ifndef CV_MAX
 #define CV_MAX (240u * 64u)                     /* the biggest text box drawn at once */
@@ -217,7 +220,8 @@ static int midi_get(uint8_t *st, uint8_t *d1, uint8_t *d2)   /* 1: a message (st
     uint32_t pk;
     if (mi_r == mi_w)
         return 0;
-    pk = midi_in_q[mi_r % MQ];
+    pk = midi_in_q[mi_r % MIQ];
+    RING_PUBLISH();
     mi_r++;
     *st = (uint8_t)(pk >> 8);
     *d1 = (uint8_t)(pk >> 16);
@@ -361,7 +365,7 @@ static void platform_poll(void)
 #ifdef LCD_MIRROR
         lcd_mi = 0;                             /* (BIG SCREEN: nothing of it between the updater's frames) */
 #endif
-        lcd_yield = 0;
+        lcd_yield = lcd_idle = 0;
         if (flash_ok)
             ota_session();                      /* returns only if nothing was committed */
     }
@@ -369,7 +373,7 @@ static void platform_poll(void)
 #ifdef LCD_MIRROR
         lcd_mi = 0;
 #endif
-        lcd_yield = 0;
+        lcd_yield = lcd_idle = 0;
         fm1_audio_stop();
         lcd_fill(0, 0, 240, 240, C_BLACK);
         draw_text_box(0, 110, 240, &FONT_S, "UBOOT (USB)", C_WHITE, 1);
@@ -409,7 +413,7 @@ static void fm1_fault(const fm1_crash_t *c)
 #ifdef LCD_MIRROR
     lcd_mi = 0;                                 /* (BIG SCREEN: not from here; it may be what crashed) */
 #endif
-    lcd_yield = 0;                              /* (nor PLAY's tick) */
+    lcd_yield = lcd_idle = 0;                   /* (nor PLAY's tick, nor MIDI in) */
 #ifdef APP_FAULT_HOOK
     APP_FAULT_HOOK(c);
 #endif

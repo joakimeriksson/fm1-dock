@@ -1132,4 +1132,4 @@ static void release(void)
     arm = said_at = 0;
 }
 
-HB_DESC = {HB_ABI, "FM6", init, release, note, cc, render, ui, draw, 0, 0, HB_F_DATA, midi, data};
+HB_DESC = {HB_ABI, "FM6", init, release, note, cc, render, ui, draw, 0, 0, HB_F_DATA | HB_F_DRAW_MIDI, midi, data};

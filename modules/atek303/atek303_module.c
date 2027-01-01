@@ -66,9 +66,10 @@ static void atm_ui(uint32_t ev, int32_t arg)
     atm_key_event(ev, arg);
     hbf_event(ev, arg);
 }
-static void atm_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
-static void atm_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
-static void atm_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
+/* (HB_F_DRAW_MIDI: its render() reads the queue, so all this does within its drawing is to fill it) */
+static void atm_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi_isr(st, d1, d2); }
+static void atm_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi_isr(0x90u | (ch & 15u), key, vel); }
+static void atm_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi_isr(0xB0u | (ch & 15u), num, val); }
 
 static void atm_key_play(uint32_t note, uint32_t vel)   /* PLAY's arpeggio and sequence: a note as its play layer's keys
                                                           play one (app.c input()) */
@@ -120,4 +121,4 @@ static int atm_init(const hb_host_t *h)
 static void atm_release(void) { app_panic(); }
 
 HB_DESC = {HB_ABI, "ATEK303", atm_init, atm_release, atm_note, atm_cc, atm_render, atm_ui, atm_draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK, atm_midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK | HB_F_DRAW_MIDI, atm_midi};

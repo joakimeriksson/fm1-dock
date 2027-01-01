@@ -228,7 +228,7 @@ def build_app():
              f'-DFELUCCA_ID="{PRODUCT}"', f'-DAPP_VER="{VERSION or git_build()}"',
              *([f'-DAPP_BUILD="{git_build()}"'] if VERSION else []),
              *([f'-DAPP_NAME="{APP_NAME}"'] if APP_NAME else []), *(["-DHB_SOLO=1"] if SOLO else []),
-             *(["-DHB_FIRST=1"] if FIRST else [])]
+             *(["-DHB_FIRST=1"] if FIRST else []), *(["-DMIDI_LAT=1"] if MIDI_LAT else [])]
     cmds = [("cc", "-c", FW / "crt0.S", "-o", OUT / "crt0.o"),
             ("cc", "-c", FW / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
             ("cc", "-c", FW / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
@@ -341,11 +341,12 @@ def check(img, syms, dis, rt):
         mm = re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M)
         return int(mm.group(1), 16) if mm else 0
     ram = sym("_bss_end") - 0x01C08000
+    RAM_ROOM = 61 * 1024                        # (firmware/app.ld RAM: the add-ons' regions follow)
     pool = sym("_pool_end") - 0x01C20000
-    notes.append(f"host {len(img)} B of {SLOT_TABLE - APP_XIP}; RAM .data+.bss {ram} B of 98304; pool {pool} B of 65536 "
+    notes.append(f"host {len(img)} B of {SLOT_TABLE - APP_XIP}; RAM .data+.bss {ram} B of {RAM_ROOM}; pool {pool} B of 65536 "
                  "(the module RAM follows)")
-    if ram > 96 * 1024:
-        errors.append(f"RAM .data+.bss {ram} B > 96 KiB")
+    if ram > RAM_ROOM:
+        errors.append(f"RAM .data+.bss {ram} B > {RAM_ROOM}")
     return errors, notes
 
 
@@ -396,12 +397,13 @@ def mmio_check():
 APP_NAME = None                     # --app-name: the crash and rescue screens' name (dock.c's own: FM1-DOCK)
 SOLO = False                        # --name: a solo app (a new install starts its module, not the sine; no BLE-MIDI:
                                     # its module and its data take HX's place)
+MIDI_LAT = False                    # --midi-lat: the host keeps how long the jack's notes waited (tests/midi_late_test.py)
 FIRST = False                       # --first: fm1-dock whose new install starts its first module (the -klingklang
                                     # package), not the sine; everything else as fm1-dock
 
 
 def main():
-    global PRODUCT, VERSION, APP, APP_NAME, SOLO, FIRST, BOARD, BOARD_DEFS, APP_SLOT
+    global PRODUCT, VERSION, APP, APP_NAME, SOLO, FIRST, MIDI_LAT, BOARD, BOARD_DEFS, APP_SLOT
     ap = argparse.ArgumentParser()
     ap.add_argument("--board", choices=("fm1", "smk37"), help="the board: fm1 (default: $BOARD, else fm1) or smk37")
     ap.add_argument("--model", choices=sorted(MODELS), help="smk37: the model's name, pro (default: $MODEL, else pro), "
@@ -418,6 +420,8 @@ def main():
     ap.add_argument("--app-name", help="the name on the crash and USB rescue screens")
     ap.add_argument("--identity", help="the package identity (FM-1_9NN) in place of fm1-dock's")
     ap.add_argument("--pack", type=Path, help="data for the module, right after the modules (in the app slot)")
+    ap.add_argument("--midi-lat", action="store_true", help="a test build: how long MIDI in waited, for "
+                    "tests/midi_late_test.py (build/fm1-dock-midilat.fwsc; not for an FM-1)")
     ap.add_argument("--first", action="store_true", help="a new install starts the first module (--modules), not the "
                     "sine (the -klingklang package)")
     a = ap.parse_args()
@@ -437,6 +441,9 @@ def main():
     APP_NAME = a.app_name
     SOLO = bool(a.name)
     FIRST = a.first
+    MIDI_LAT = a.midi_lat
+    if MIDI_LAT and not a.name:
+        APP = "fm1-dock-midilat"        # (never taken for the real one)
     if a.identity:
         if not re.fullmatch(r"FM-1_9\d\d", a.identity):
             raise SystemExit(f"--identity {a.identity}: FM-1_9NN (the installers' loader wants 9NN)")

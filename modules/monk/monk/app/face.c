@@ -29,6 +29,8 @@ static int fc_put(void *ctx, uint8_t c)
 {
     fc_dec_t *d = (fc_dec_t *)ctx;
     uint32_t p = d->pos++;
+    if (!(p & 1023u))
+        hbf_breathe();                 /* fm1-dock: MIDI meanwhile (take.py) */
     int32_t x = d->sx0 + (int32_t)(p % (uint32_t)d->sw) - d->x0;
     int32_t y = d->sy0 + (int32_t)(p / (uint32_t)d->sw) - d->y0;
     if ((uint32_t)x < (uint32_t)d->w && (uint32_t)y < (uint32_t)d->h)
@@ -439,6 +441,7 @@ static int rs_scan(uint8_t *cov, int32_t *ox0, int32_t *oy0, int32_t *ox1, int32
         static uint16_t active[RS_EDGE];
         int32_t next = 0;
         for (y = y0; y < y1; y++) {
+            hbf_breathe();             /* fm1-dock: MIDI meanwhile (take.py) */
             int32_t sub;
             for (i = 0; i < w; i++)
                 rs_acc[i] = 0;

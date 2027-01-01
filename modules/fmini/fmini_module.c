@@ -1098,4 +1098,4 @@ static void release(void)
     saving = 0;
 }
 
-HB_DESC = {HB_ABI, "FMINI-1", init, release, note, cc, render, ui, draw, 0, 0, 0, midi};
+HB_DESC = {HB_ABI, "FMINI-1", init, release, note, cc, render, ui, draw, 0, 0, HB_F_DRAW_MIDI, midi};

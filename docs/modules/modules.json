@@ -114,8 +114,8 @@
  "fomni": {
   "hub": "fomni",
   "file": "fomni.dock",
-  "version": "0.5.1",
-  "source": "modules/fomni: charlesvestal/fm1-fomni ba47976 (FoMni-1 0.5.1; modules/fomni/take.py), fm1-dock",
+  "version": "0.5.2",
+  "source": "modules/fomni: charlesvestal/fm1-fomni d4a0790 (FoMni-1 0.5.2; modules/fomni/take.py), fm1-dock",
   "by": "Charles Vestal",
   "songs": "",
   "title": "FoMni",
@@ -158,8 +158,8 @@
  "monk": {
   "hub": "monk",
   "file": "monk.dock",
-  "version": "0.9.1+",
-  "source": "modules/monk: charlesvestal/fm1-monk 0.10.1 dfb4daa (the files taken unchanged since a9d368a; modules/monk/take.py), fm1-dock 5c44a92",
+  "version": "0.10.2",
+  "source": "modules/monk: charlesvestal/fm1-monk 5b66515 (MONK-1 0.10.2; modules/monk/take.py), fm1-dock",
   "by": "Charles Vestal",
   "songs": "",
   "title": "MONK-1",
@@ -272,8 +272,8 @@
  },
  "prophet": {
   "file": "prophet.dock",
-  "version": "adca3a3",
-  "source": "modules/prophet: keremimo/melodee adca3a3 (branch next, 2.0.0-beta.1; modules/prophet/take.py), fm1-dock",
+  "version": "1b21cad",
+  "source": "modules/prophet: keremimo/melodee 1b21cad (branch next, 2.0.0-beta.1+19; modules/prophet/take.py), fm1-dock",
   "by": "Kerem Kilic (Melodee)",
   "songs": "",
   "title": "PROPHET",
@@ -390,8 +390,8 @@
  "fmini": {
   "hub": "fmini",
   "file": "fmini.dock",
-  "version": "2.6.0",
-  "source": "modules/fmini: ruppert/fmini-1 02f5c53 (FMini-1 2.6.0: its FMINI engine, factory patches and effects) and hugelton/Felucca-Engines c46e008 (dsp.c; modules/fmini/take.py), fm1-dock",
+  "version": "2.6.9",
+  "source": "modules/fmini: ruppert/fmini-1 20719a9 (FMini-1 2.6.9: its FMINI engine, factory patches and effects) and hugelton/Felucca-Engines c46e008 (dsp.c; modules/fmini/take.py), fm1-dock",
   "by": "Ruppert",
   "songs": "",
   "title": "FMINI-1",
@@ -455,8 +455,8 @@
  },
  "flat20": {
   "file": "flat20.dock",
-  "version": "0.3.2",
-  "source": "modules/flat20: thenewwazoo/FLAT-20 0c96ea5 (FLAT-20 0.3.2; modules/flat20/take.py), fm1-dock",
+  "version": "0.8.0",
+  "source": "modules/flat20: thenewwazoo/FLAT-20 5446056 (FLAT-20 0.8.0; modules/flat20/take.py), fm1-dock",
   "by": "Brandon Matthews (thenewwazoo)",
   "songs": "",
   "title": "FLAT-20",
@@ -1047,7 +1047,7 @@
  },
  "ble": {
   "file": "ble.dock",
-  "version": "2",
+  "version": "3",
   "source": "modules/ble: firmware/src/ble (Optimist's BLE stack, w0ts/optimist 2b559c1d, as HX), fm1-dock 1.1",
   "by": "w0ts (Optimist), Joakim Eriksson",
   "songs": "",

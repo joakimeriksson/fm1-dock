@@ -40,6 +40,14 @@ POOL = '__attribute__((section(".pool")))'
 ONE = "/* fm1-dock: one RAM region (take.py) */"
 sub("app/plat.h", "#define OM_POOL " + POOL, "#define OM_POOL                        " + ONE)
 sub("dsp/drone_fx.c", "#define DR_POOL " + POOL, "#define DR_POOL                        " + ONE)
+sub("gfx.c", 'static inline void cv_pset(int32_t x, int32_t y, uint16_t c)\n{\n',
+    "/* fm1-dock: its start animation takes 16 ms to work out: MIDI that comes meanwhile is taken every 512 pixels, 8 rectangles\n * (take.py; hb_fm1.h's hbf_breathe) */\nstatic uint32_t cv_nb;\n#define CV_BREATHE(n) ((cv_nb += (n)) >= 512u ? (void)(cv_nb = 0, hbf_breathe()) : (void)0)\nstatic inline void cv_pset(int32_t x, int32_t y, uint16_t c)\n{\n    CV_BREATHE(1u);\n")
+sub("gfx.c", '    int32_t x1 = x + w, y1 = y + h + cv_oy, i;\n    uint16_t sc = swap16(c);\n',
+    '    int32_t x1 = x + w, y1 = y + h + cv_oy, i;\n    uint16_t sc = swap16(c);\n    CV_BREATHE(64u);\n')
+sub("gfx.c", '    for (; *s; s++) {\n        uint32_t gi, gx, gy, w, bpr;\n',
+    '    for (; *s; s++) {\n        uint32_t gi, gx, gy, w, bpr;\n        CV_BREATHE(128u);\n')   # (its letters)
+sub('app/ui.c', '            for (i = 0; i < n; i++)\n                cv_px[i] = swap16(blend(K_BG, swap16(cv_px[i]), lit, 16));\n',
+    '            for (i = 0; i < n; i++) {\n                if (!(i & 511u)) hbf_breathe();                      /* fm1-dock (take.py) */\n                cv_px[i] = swap16(blend(K_BG, swap16(cv_px[i]), lit, 16));\n            }\n')
 sub("gfx.c", "static uint16_t cv_px[CV_MAX] " + POOL + ";", "static uint16_t cv_px[CV_MAX];   " + ONE)
 sub("dsp/drone_fx.c", "#define DLY_N 32768u                     /* 743 ms: 450 ms + the LFO's 25 % + the wow + room */",
     "#define DLY_N 16384u                     /* fm1-dock (take.py): 371 ms, its longest time 270 ms (743, 450) */")
