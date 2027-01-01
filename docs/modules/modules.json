@@ -67,7 +67,7 @@
   "hub": "fm1sid",
   "file": "fm1sid.dock",
   "version": "0.4",
-  "source": "joakimeriksson/fm1-sid v0.4 (2abb7c1), dock/build.sh with fm1-dock 1.0.0 (c9b42fa)",
+  "source": "joakimeriksson/fm1-sid v0.4 (2abb7c1) and MIDI while it draws (HB_F_DRAW_MIDI), module version 2 (its branch midi-on-time), dock/build.sh with fm1-dock",
   "songs": "GoatTracker 2's example songs: Dojo, Unleash, Sanction, Transylvanian, Hyperspace, Sixpack",
   "title": "FM-1 SID",
   "module": "FM-1 SID",
@@ -320,7 +320,7 @@
   "hub": "b3organ",
   "file": "b3.dock",
   "version": "0.8.1",
-  "source": "modules/b3: R-Jeb/setBfree-fm1 e4b0d92 (B3 ORGAN 0.8.1; modules/b3/take.py), fm1-dock",
+  "source": "modules/b3: R-Jeb/setBfree-fm1 e4b0d92 (B3 ORGAN 0.8.1; modules/b3/take.py) and MIDI while it draws (HB_F_DRAW_MIDI), module version 7, fm1-dock",
   "by": "R-Jeb",
   "songs": "",
   "title": "B3 ORGAN",
@@ -477,7 +477,7 @@
  "jt80x0": {
   "file": "jt80x0.dock",
   "version": "3.0",
-  "source": "bk40-home/M-vance v3.0: its release's JT80X0-3.0.dock (SHA-256 d236e8c6...13f5), built by its author",
+  "source": "bk40-home/M-vance v3.0 and MIDI while it draws (HB_F_DRAW_MIDI), module version 2 (modules/patches/jt80x0-3.0.patch), fm1-dock",
   "by": "bk40-home",
   "songs": "",
   "title": "JT-80X0",
@@ -544,7 +544,7 @@
  "esq1": {
   "file": "esq1.dock",
   "version": "0.1.0",
-  "source": "joakimeriksson/fm1-esq, ./build.sh site (the stand-in waves: none of Ensoniq's ROMs in it)",
+  "source": "joakimeriksson/fm1-esq 0.1.0 (7cae256) and MIDI while it draws (HB_F_DRAW_MIDI), module version 2 (modules/patches/esq1-0.1.0.patch); ./build.sh site (the stand-in waves: none of Ensoniq's ROMs in it)",
   "songs": "The Entertainer (Scott Joplin, 1902), built in; the SQ-80's factory demos from your own disk dumps, on its page",
   "title": "ESQ-1",
   "module": "ESQ-1",
@@ -707,7 +707,7 @@
  "orrery": {
   "file": "orrery.dock",
   "version": "2.1.0",
-  "source": "joakimeriksson/orrery-fm1 2.1.0 (v2.1.0, 6033efc): its release's file",
+  "source": "joakimeriksson/orrery-fm1 2.1.0 (v2.1.0, 6033efc) and MIDI while it draws (HB_F_DRAW_MIDI), module version 4 (modules/patches/orrery-2.1.0.patch)",
   "by": "Joakim Eriksson",
   "songs": "sixteen scenes, each a band: strings, lead, bass and drums; six of them backings to solo over",
   "title": "ORRERY",
@@ -1116,7 +1116,7 @@
   "accent": "#e61e1e",
   "screenshot": "media/screen_klingklang.png",
   "alt": "KLINGKLANG's VOCODER singing KLING KLANG: its twenty bands in red under the words",
-  "version": "3",
+  "version": "4",
   "title": "KLINGKLANG",
   "module": "KLINGKLANG",
   "kind": "analog",
@@ -1134,7 +1134,7 @@
   "more": "The channels: MINIMOOG 1, VOCODER 2, POLYMOOG 3, ROBODRUMS 10. Six songs come with it, in the Kling Klang manner: load one with the page's Presets box (Restore from a file), pick another module and KLINGKLANG again, then SEL (the SMK-37's SCALE) to the tracker, GLO (GLOBE) for the song, PLAY.",
   "save": "SAVE on the tracker's page saves the song.",
   "file": "klingklang.dock",
-  "source": "modules/klingklang: joakimeriksson/fm1-klingklang v0.3.4, built with fm1-dock main",
+  "source": "modules/klingklang: joakimeriksson/fm1-klingklang v0.3.4 and MIDI while it draws (HB_F_DRAW_MIDI), fm1-dock",
   "original": "https://github.com/joakimeriksson/fm1-klingklang",
   "links": [
    {
@@ -1252,7 +1252,7 @@
  },
  "robotique": {
   "file": "robotique.dock",
-  "version": "3",
+  "version": "4",
   "source": "modules/robotique: Santein/emuwave 547bd5f (instruments/robotique), fm1-dock",
   "by": "Santein",
   "songs": "",
@@ -1292,7 +1292,7 @@
  "barkep": {
   "file": "barkep.dock",
   "version": "20261206.0",
-  "source": "modules/barkep: areichow/bark-ep v20261206.0 89acc7d (dock/, modules/barkep/take.py), unchanged: the release's .dock byte for byte",
+  "source": "modules/barkep: areichow/bark-ep v20261206.0 89acc7d (dock/, modules/barkep/take.py) and MIDI while it draws (HB_F_DRAW_MIDI), module version 2, fm1-dock",
   "by": "Aaron Reichow (areichow)",
   "songs": "",
   "title": "BARK-EP",
@@ -1333,8 +1333,8 @@
  },
  "xchord": {
   "file": "xchord.dock",
-  "version": "404",
-  "source": "modules/xchord: xrcstrecords/fm1-xchord 74f5305 (v0.4.3: its core and dock glue, unchanged), fm1-dock",
+  "version": "405",
+  "source": "modules/xchord: xrcstrecords/fm1-xchord 74f5305 (v0.4.3: its core and dock glue) and MIDI while it draws (HB_F_DRAW_MIDI), module version 405, fm1-dock",
   "by": "XRCST",
   "songs": "",
   "title": "XCHORD",
@@ -1371,8 +1371,8 @@
  },
  "kr-1": {
   "file": "kr-1.dock",
-  "version": "2",
-  "source": "modules/kr-1: cmatsuoka/fm1-dock-module-kr-1 72d767f (v2) with cmatsuoka/libkrypton 25c03f8 (0.4.3) (modules/kr-1/take.py), fm1-dock",
+  "version": "3",
+  "source": "modules/kr-1: cmatsuoka/fm1-dock-module-kr-1 72d767f (v2) with cmatsuoka/libkrypton 25c03f8 (0.4.3) (modules/kr-1/take.py) and MIDI while it draws (HB_F_DRAW_MIDI), module version 3, fm1-dock",
   "by": "Claudio Matsuoka",
   "songs": "",
   "title": "KR-1",

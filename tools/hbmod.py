@@ -398,7 +398,21 @@ def build_module(d):
           + f", crc {h['crc']:08x}")
     if cfg["kind"] == "module" and draw_waits(img_a):
         print(f"  warning: {cfg['name']}: MIDI notes wait while it draws (no HB_F_DRAW_MIDI): see docs/RESPONSIVE.md and measure it, tests/midi_late_test.py")
+    if soft_floats(dis):                         # (FM-106's tape effect ran so: over a block's time, and the host stopped it)
+        print(f"  warning: {cfg['name']}: float maths in software, slow in render(): cflags = -mcpu=r3 -mfprev1 -ffp-contract=off (the FPU)")
     return path
+
+
+def soft_floats(dis):
+    """The module's own functions that call float maths done in software (not libm's: it is built so)."""
+    fn, found = "", set()
+    for line in dis.splitlines():
+        m = re.match(r"([A-Za-z_.$][\w.$]*):\s*$", line)
+        if m:
+            fn = m[1]
+        elif "call" in line and re.search(r"\b__(add|sub|mul|div)sf3\b", line) and not fn.startswith("__"):
+            found.add(fn)
+    return sorted(found)
 
 
 def draw_waits(image):

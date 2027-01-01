@@ -14,9 +14,19 @@ static void render(int32_t *out, uint32_t n)
 }
 
 static void ui(uint32_t ev, int32_t arg) { b3_event(ev, arg); }
-static void midi(uint32_t st, uint32_t d1, uint32_t d2) { b3_midi(st, d1, d2); }
-static void note(uint32_t ch, uint32_t key, uint32_t vel) { b3_midi(0x90u | (ch & 15u), key, vel); }
-static void cc(uint32_t ch, uint32_t num, uint32_t val) { b3_midi(0xB0u | (ch & 15u), num, val); }
+/* MIDI is played now, not in the loop's next pass (HB_F_DRAW_MIDI: also while the host sends to the screen). The pads and the
+ * faders wait for the pass, as before: they do what the panel does */
+static void midi(uint32_t st, uint32_t d1, uint32_t d2)
+{
+    static uint8_t in;
+    b3_midi(st, d1, d2);
+    if (in) return;
+    in = 1;
+    midi_in();
+    in = 0;
+}
+static void note(uint32_t ch, uint32_t key, uint32_t vel) { midi(0x90u | (ch & 15u), key, vel); }
+static void cc(uint32_t ch, uint32_t num, uint32_t val) { midi(0xB0u | (ch & 15u), num, val); }
 
 /* PLAY's arpeggio and sequence (hb_play_entry): a note as the keys play one, on the manual the keys have now; its end
  * is the note it started, on the manual it started it. On the SMK-37 it goes to MIDI out too, as the keys' notes do (the
@@ -122,4 +132,4 @@ static void release(void)                       /* (the host has stopped its ren
 #define HB_F_EXPR 0u
 #endif
 HB_DESC = {HB_ABI, "B3 ORGAN", init, release, note, cc, render, ui, draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_XBTN | HB_F_EXPR, midi};   /* (XBTN: the SMK's extra buttons; an FM-1 has none) */
+           HB_F_SCREEN | HB_F_PANEL | HB_F_ASK | HB_F_XBTN | HB_F_EXPR | HB_F_DRAW_MIDI, midi};   /* (XBTN: the SMK's extra buttons; an FM-1 has none) */

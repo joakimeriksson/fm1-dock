@@ -402,16 +402,19 @@ static volatile uint32_t ev_w, ev_r;
 static p5_patch_t stage;                        /* EV_PATCH's patch (the main loop writes it only while none is pending) */
 static volatile uint8_t stage_pending;
 
-static void ev_put(uint32_t type, uint32_t a, uint32_t b)
+/* the sound's own events (a patch, an edit) leave EV_KEEP places for the notes'; 0: no room */
+#define EV_KEEP 32u
+static int ev_put(uint32_t type, uint32_t a, uint32_t b)
 {
     uint32_t w = ev_w;
-    if (w - ev_r >= EVQ)
-        return;
+    if (w - ev_r >= (type >= EV_EDIT && type != EV_PANIC ? EVQ - EV_KEEP : EVQ))
+        return 0;
     evq[w % EVQ].type = (uint8_t)type;
     evq[w % EVQ].a = (uint8_t)a;
     evq[w % EVQ].b = (uint8_t)b;
     __asm__ volatile("" ::: "memory");
     ev_w = w + 1u;
+    return 1;
 }
 
 static int voice_param(uint32_t id) { return id == P5_UNISON || id == P5_UNISON_COUNT || id == P5_UNISON_DETUNE || id == P5_RETRIGGER; }
@@ -660,19 +663,58 @@ static void patch_get(uint32_t k, p5_patch_t *p)
 
 /* ---- the main loop's side: the patch as edited (ui_patch, what the audio interrupt gets as events) */
 static p5_patch_t ui_patch;
-static uint32_t cur, page, want_stage, save_at;
+static uint32_t cur, page, save_at;
 static struct { uint32_t magic; uint16_t patch; uint8_t page, pad; } rec;
 #define REC_MAGIC 0x31503550u
 static uint8_t bank_cc;
 static uint32_t arm, arm_slot, said_at, said_slot;   /* SAVE's question (arm: asked, arm_slot: USER arm_slot + 1),
                                                  * then SAVED TO USER said_slot + 1 until said_at */
 
+/* the sound's events that found no room: the last value of each, put again from draw() (a knob never lets go of its value) */
+static ev_t late[16];
+static uint32_t nlate, want_stage;
+static void snd_put(uint32_t type, uint32_t a, uint32_t b)
+{
+    uint32_t i;
+    for (i = 0; i < nlate && (late[i].type != type || late[i].a != a); i++) {}
+    if (i == nlate) {
+        if (ev_put(type, a, b))
+            return;
+        if (nlate == sizeof late / sizeof late[0]) {   /* (more than it holds: the whole sound again) */
+            want_stage = 1;
+            return;
+        }
+        nlate++;
+    }
+    late[i].type = (uint8_t)type;
+    late[i].a = (uint8_t)a;
+    late[i].b = (uint8_t)b;
+}
+static void late_put(void)                      /* in order, as far as there is room */
+{
+    uint32_t i, n = 0;
+    while (n < nlate && ev_put(late[n].type, late[n].a, late[n].b)) n++;
+    for (i = n; n && i < nlate; i++) late[i - n] = late[i];
+    nlate -= n;
+}
+static void late_edits_drop(void)               /* (a whole sound goes: it has them) */
+{
+    uint32_t i, n = 0;
+    for (i = 0; i < nlate; i++)
+        if (late[i].type != EV_EDIT) late[n++] = late[i];
+    nlate = n;
+}
+
 static void stage_patch(void)
 {
+    late_edits_drop();
     if (stage_pending) { want_stage = 1; return; }
     stage = ui_patch;
     stage_pending = 1;
-    ev_put(EV_PATCH, 0, 0);
+    if (!ev_put(EV_PATCH, 0, 0)) {              /* (no room: again from draw(), not waited for) */
+        stage_pending = 0;
+        want_stage = 1;
+    }
 }
 static void patch_select(uint32_t k)
 {
@@ -689,7 +731,7 @@ static void edit(uint32_t id, int32_t v)
     if (ui_patch.raw[id] == (uint8_t)v)
         return;
     ui_patch.raw[id] = (uint8_t)v;
-    ev_put(EV_EDIT, id, (uint32_t)v);
+    snd_put(EV_EDIT, id, (uint32_t)v);
 }
 
 /* SAVE: the question (USER arm_slot + 1: the patch's own slot when it is one, else the first empty one) */
@@ -903,6 +945,7 @@ static void draw(uint32_t full)
     char s[40], name[24];
     uint32_t k, hdr, now = H->ms(), c1 = audio_worker_online ? 2u : c1_dead ? 0u : 1u;
     int big;
+    late_put();
     if (want_stage && !stage_pending) {
         want_stage = 0;
         stage_patch();
@@ -1122,6 +1165,7 @@ static void release(void)
     nmono = 0;
     ev_r = ev_w;
     stage_pending = 0;
+    nlate = want_stage = 0;
     arm = said_at = 0;
 }
 

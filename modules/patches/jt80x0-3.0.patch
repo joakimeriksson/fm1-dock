@@ -1,0 +1,105 @@
+diff --git a/dock/module.cfg b/dock/module.cfg
+index bc7e7e5..a9ba69b 100644
+--- a/dock/module.cfg
++++ b/dock/module.cfg
+@@ -6,7 +6,7 @@
+ # no sequencer / DEBUG page / SysEx transfer, delay lines of 900 ms. mvance.c at -Os, the engine (mv_dsp.c) at -O2, as
+ # the firmware's own build (tools/build.py).
+ name = JT-80X0
+-version = 1
++version = 2
+ sources = ../firmware/src/mv_dsp.c
+ includes = ../firmware/src ../firmware/gen ../firmware/hal
+ cflags = -DDINGHY_DOCK -DMV_DEBUG=0 -DMV_XFER=0 -DMV_SEQ=0 -DMV_PARTS=1 -DMV_PROGS=64u -DMV_DLY_MS=900u
+diff --git a/dock/mv_dock_platform.inc b/dock/mv_dock_platform.inc
+index fb4e8d6..2b14530 100644
+--- a/dock/mv_dock_platform.inc
++++ b/dock/mv_dock_platform.inc
+@@ -95,6 +95,11 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
+ #ifndef CV_MAX
+ #define CV_MAX (240u * 64u)                     /* as platform.c: the biggest text box drawn at once */
+ #endif
++/* the host gives the MIDI that came meanwhile (H->breathe, a later fm1-dock; the header before it has no such call) */
++#if defined(HB_F_DRAW_MIDI)
++static uint32_t cv_nb;
++#define CV_BREATHE(n) ((cv_nb += (n)) >= 512u ? (void)(cv_nb = 0, hbf_breathe()) : (void)0)
++#endif
+ #include "gfx.c"
+ 
+ /* ---- MIDI clock out from the audio ISR (mvance.c mco_block): queued with nothing but a store, sent from the main
+diff --git a/dock/mvance_module.c b/dock/mvance_module.c
+index 274bfa3..c3122e4 100644
+--- a/dock/mvance_module.c
++++ b/dock/mvance_module.c
+@@ -24,9 +24,11 @@ static void mvd_render(int32_t *out, uint32_t n)
+ }
+ 
+ static void mvd_ui(uint32_t ev, int32_t arg) { hbf_event(ev, arg); }
+-static void mvd_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); }
+-static void mvd_note(uint32_t ch, uint32_t key, uint32_t vel) { hbf_midi(0x90u | (ch & 15u), key, vel); }
+-static void mvd_cc(uint32_t ch, uint32_t num, uint32_t val) { hbf_midi(0xB0u | (ch & 15u), num, val); }
++/* HB_F_DRAW_MIDI: fm1-dock hands MIDI over while it sends to the screen too. Within the drawing (idle_ok) it is played at
++ * once, as the firmware's LCD_IDLE does; else in the pass that follows */
++static void mvd_midi(uint32_t st, uint32_t d1, uint32_t d2) { hbf_midi(st, d1, d2); app_idle(); }
++static void mvd_note(uint32_t ch, uint32_t key, uint32_t vel) { mvd_midi(0x90u | (ch & 15u), key, vel); }
++static void mvd_cc(uint32_t ch, uint32_t num, uint32_t val) { mvd_midi(0xB0u | (ch & 15u), num, val); }
+ 
+ static void mvd_draw(uint32_t full)
+ {
+@@ -48,5 +50,8 @@ static int mvd_init(const hb_host_t *h)
+ 
+ static void mvd_release(void) { dock_release(); }
+ 
++#ifndef HB_F_DRAW_MIDI
++#define HB_F_DRAW_MIDI 0u                       /* (an older fm1-dock's header) */
++#endif
+ HB_DESC = {HB_ABI, "JT-80X0", mvd_init, mvd_release, mvd_note, mvd_cc, mvd_render, mvd_ui, mvd_draw, 0, 0,
+-           HB_F_SCREEN | HB_F_PANEL, mvd_midi, 0};   /* (no HB_F_DATA: data() 0) */
++           HB_F_SCREEN | HB_F_PANEL | HB_F_DRAW_MIDI, mvd_midi, 0};   /* (no HB_F_DATA: data() 0) */
+diff --git a/firmware/src/gfx.c b/firmware/src/gfx.c
+index 05bbfd6..4a04207 100644
+--- a/firmware/src/gfx.c
++++ b/firmware/src/gfx.c
+@@ -77,8 +77,14 @@ static void cv_blit_from(uint32_t x, uint32_t y, uint32_t r0)
+         lcd_blit(x, y + r0, cv_w, cv_h - r0, cv_px + r0 * cv_w);
+ }
+ 
++/* as a module in fm1-dock: MIDI that comes while a picture is worked out is taken every 512 pixels or so
++ * (dock/mv_dock_platform.inc); nothing in the firmware */
++#ifndef CV_BREATHE
++#define CV_BREATHE(n) ((void)0)
++#endif
+ static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
+ {
++    CV_BREATHE(1u);
+     y += cv_oy;
+     if ((uint32_t)x < cv_w && (uint32_t)y < cv_h)
+         cv_px[(uint32_t)y * cv_w + (uint32_t)x] = swap16(c);
+@@ -97,6 +103,7 @@ static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
+         x1 = (int32_t)cv_w;
+     if (y1 > (int32_t)cv_h)
+         y1 = (int32_t)cv_h;
++    CV_BREATHE(64u);
+     for (; y < y1; y++)
+         for (i = x; i < x1; i++)
+             cv_px[(uint32_t)y * cv_w + (uint32_t)i] = sc;
+@@ -142,6 +149,7 @@ static int32_t cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char
+     for (a = 0; a < 16u; a++)
+         ramp[a] = (uint16_t)(((r * a / 15u) << 11) | ((g * a / 15u) << 5) | (b * a / 15u));
+     for (; *s; s++) {
++        CV_BREATHE(128u);
+         uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w, bpr;
+         const uint8_t *gd;
+         w = f->bw[gi];
+diff --git a/firmware/src/mv_kit.c b/firmware/src/mv_kit.c
+index 56c3915..4011d41 100644
+--- a/firmware/src/mv_kit.c
++++ b/firmware/src/mv_kit.c
+@@ -97,6 +97,7 @@ static void pxa(int32_t x, int32_t y, uint16_t c, uint32_t a)   /* a pixel at co
+     y += cv_oy;
+     if (!a || (uint32_t)x >= cv_w || (uint32_t)y >= cv_h) return;
+     i = (uint32_t)y * cv_w + (uint32_t)x;
++    CV_BREATHE(1u);
+     cv_px[i] = a >= 15u ? swap16(c) : swap16(mix565(swap16(cv_px[i]), c, a));
+ }
+ 

@@ -31,12 +31,23 @@ hands over in 2 ms can lie there for 200 ms more.
   while that one is on, not at once.
 - [ ] A queue read in `render()` (the audio interrupt) is filled with `hbf_midi_isr`, not `hbf_midi`.
 - [ ] An app's own ring that can be full: what finds no room is tried again from `draw()`, keys let go included (FLAT-20).
+- [ ] The synth's own events (a patch, a knob) leave room in the queue for notes, and one that finds no room is sent again
+      later. FM6 and PROPHET waited for a patch that was never queued, and no later one came through.
 - [ ] The pedal up also takes its notes out of an arpeggio. FM-106's played them for ever.
 - [ ] A list of held notes that is emptied ends their voices too. S1VAVE forgot the notes under the pedal, and they hung.
 - [ ] Notes, pedal, CCs, knobs and pages for a few seconds, everything released: silence follows. Try several random runs.
 - [ ] The short way, for an app whose reader draws, loads and saves nothing: `hbf_play(st, d1, d2, midi_in)` in the
       module's `midi()`, `note()` and `cc()`. It queues the message and runs the app's own reader at once.
 - [ ] What cannot be taken during a draw is rare and written down in the module: it waits, and all behind it.
+- [ ] The SMK-37's pads come as MIDI too, and may do what a button does: load a scene, change the section. Those wait for
+      the end of `draw()` in a short list, in order, and the plain notes go past them (ORRERY, GLIMT: `midi_waits()`). The off of
+      a key waits if its on does, and so does "all notes off". A full list ends in "all notes off", never in a lost off.
+- [ ] `midi()` draws nothing in any state, the first seconds too: ROBOTIQUE's first message ended its intro, and drew the page
+      from there. It sets a flag now, and `draw()` does the rest.
+- [ ] A module with little RAM left: `hb_fm1.h`'s queue is 128 messages, and FM-1 SID no longer fitted. What is played at once
+      needs no long queue: `cflags = -DHBF_MQ=32u`.
+- [ ] A mode that writes what is played (step entry, a recording, an editor: ORRERY's STUDIO) takes its notes after the draw: they
+      change what the draw is showing.
 - [ ] `HB_F_MIDI_RT` (clock and transport from the audio interrupt) only when that handler is safe there. A Start can then
       pass a note sent just before it: tried in both orders, with the sequencer running and stopped. Never a second
       writer to a queue made for one: an interrupt in the middle of a write can lose a note-off.
@@ -48,11 +59,15 @@ hands over in 2 ms can lie there for 200 ms more.
 **Drawing**
 
 - [ ] Only what changed is drawn. A knob redraws its value, not the page.
+- [ ] After every dialog (SAVE, a question) the drawing comes to rest. FMINI compared two marks made in different ways, and
+      after a save to any slot but the first it drew its whole page for ever.
 - [ ] A knob or a stream of CCs sets a flag, and the screen is drawn once for all of them, about 20 times a second.
 - [ ] No calculation longer than 4 ms without a drawing call in between: MIDI is taken only while the host waits for the
       screen. S1VAVE's picture takes 12 ms, DUB-1's 39, MONK's face 61. Work it out in parts, a strip at a time, or call
       `hbf_breathe()` (`H->breathe`, fm1-dock 1.3) in its loops: once a row, or by a counter in the pixel and rectangle
       functions when there are many loops (`CV_BREATHE` in `modules/dub/take.py`).
+      Work outside the drawing counts as well: FM-1 SID's play routine runs in the main loop, and breathes between two calls.
+      But never `hbf_breathe()` in a function that starts the engine again or empties its queues: the note would be lost.
       Count text too: a font stored packed (`FONT_PACK`) is unpacked letter by letter, 23 ms for one page of HYP-1.
 - [ ] What the screen shows is remembered ("drawn" marks, a signature) from *before* the drawing, for each strip. VOCODER
       and SCINTILLA set the mark afterwards; FIMBA drew two strips and kept the second one's values for both.
@@ -61,12 +76,16 @@ hands over in 2 ms can lie there for 200 ms more.
 
 **Sound**
 
-- [ ] With all voices, effects and the arpeggio on, the CPU in the top line stays under about 80 %. FM-106 can go over,
-      and the host then stops it.
+- [ ] With all voices, effects and the arpeggio on, the CPU in the top line stays under about 80 %, on one core too (some
+      FM-1s have only one). Every effect tried: FM-106's TAPE alone went over 100 %, and the host stopped the synth.
+- [ ] Float maths uses the chip's FPU: `cflags = -mcpu=r3 -mfprev1 -ffp-contract=off` in `module.cfg`. Without it each
+      operation is a call (`__mulsf3`, `__addsf3`), and the build warns. That was FM-106's TAPE: 60 % of a block, now 6 %.
 - [ ] Nothing in `render()` waits for the main loop.
 
 **A new version of a port**
 
+- [ ] The fix is in the synth's own repository too, or its next release is late again. What is not there yet is in
+      `modules/patches/` or in `take.py`.
 - [ ] All of our changes are in its `take.py`, and running it on the author's source gives the very files in the repo.
       Otherwise the next update loses them.
 - [ ] What players saved survives. Save a changed preset, a setting and the chosen program with the old version, put the
@@ -96,7 +115,7 @@ notes edit a pattern, document an engine-state test before accepting an inconclu
 - [ ] Tried on a real FM-1 or SMK-37, over USB, MIDI IN and Bluetooth: the emulator has no radio.
 
 A pull request that adds or changes a synth fails until its file has been measured. A late one can be accepted with a
-reason (`--accept "why"`). That holds for that one file: the next version is measured again.
+reason (`--accept "why"`), up to 30 ms: no reason excuses more. That holds for that one file: the next version is measured again.
 
 ## Before merging or tagging
 

@@ -197,6 +197,7 @@ static void note(uint32_t ch, uint32_t key, uint32_t vel)
     q_put(Q_NOTE, ch, key, vel);
 }
 static void cc(uint32_t ch, uint32_t num, uint32_t val) { q_put(Q_CC, ch & 15u, num, val); }
+/* (MIDI, while the pack draws too: HB_F_DRAW_MIDI. Queued, nothing else; note() is the panel keys, never in draw()) */
 static void midi(uint32_t st, uint32_t d1, uint32_t d2)
 {
     (void)d1; (void)d2;
@@ -548,4 +549,4 @@ static void release(void)
         H->key_ch(0);
 }
 
-HB_DESC = {HB_ABI, PACK_NAME, init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_MIDI_RT, midi};
+HB_DESC = {HB_ABI, PACK_NAME, init, release, note, cc, render, ui, draw, 0, 0, HB_F_SCREEN | HB_F_MIDI_RT | HB_F_DRAW_MIDI, midi};

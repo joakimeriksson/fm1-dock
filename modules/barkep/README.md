@@ -3,7 +3,7 @@
 [Bark EP](https://github.com/areichow/bark-ep) by Aaron Reichow (areichow), a fork of Leonardo Mirabal's
 [Frodhes](https://github.com/leonardoMirabal/frodhes): physically modelled electric pianos, every note computed from
 the instrument's physics (a hammer, a tine or reed, a pickup), no samples. This is its own fm1-dock module
-(`dock/` in its tree, `make dock`), taken unchanged.
+(`dock/` in its tree, `make dock`), with one change: MIDI taken while the screen is drawn (HB_F_DRAW_MIDI, docs/RESPONSIVE.md; every edit asserted in take.py).
 
 - **Six pianos**: four Rhodes (STAGE 77, SUITCASE, EARLY FELT, BELL DYNO) and two Wurlitzers (WURLI 140B, 200A);
   nine voices. The vibraphone and marimba of the standalone firmware are not in the module (`FR_BARS=0`).
@@ -22,11 +22,11 @@ Its manual: [docs/MANUAL.md](https://github.com/areichow/bark-ep/blob/main/docs/
 
 `areichow/bark-ep` tag `v20261206.0` (89acc7d), by `take.py`: the module's `dock/` and exactly the files of
 `firmware/` its build reads (the compiler's own list), at their own paths in `bark-ep/`, with Bark EP's LICENSE,
-LICENSING.md and the fonts' licences. No changes.
+LICENSING.md and the fonts' licences, and the change above.
 
     modules/barkep/take.py ~/src/bark-ep && tools/hbmod.py modules/barkep
 
-The .dock this builds is byte for byte Bark EP's release asset `bark-ep-20261206.0.dock` (SHA-256
+Without that change the .dock this builds is byte for byte Bark EP's release asset `bark-ep-20261206.0.dock` (SHA-256
 `8d37523ec6f3ef966b05c776ed917aa83f139c4da5e36abeb3e56142f1a7163f`, as in the release's SHA256SUMS.txt).
 
 ## Size

@@ -1709,6 +1709,30 @@ static void app_idle(void)
     idle_in = 0;
 }
 #endif
+/* MIDI in, all of it: the main loop's, and the fm1-dock module's midi() (also while the host sends to the screen). Draws
+ * nothing, loads and saves nothing but for a Program Change, which fm1-dock never hands over within a draw */
+static void midi_in(void)
+{
+    uint8_t st, d1, d2;
+    int src;
+    while ((src = midi_get_h(&st, &d1, &d2, lat_mid())) != 0) {   /* USB-MIDI and the TRS jack; the MIDI page's
+                                             * CHANNEL (0 = all) */
+        uint8_t ty = st & 0xF0u;
+        if (ty == 0x80u || ty == 0x90u || (ty == 0xB0u && d1 == 88u)) { midi_note(st, d1, d2); continue; }
+        if (st < 0xF0u && set.midi_ch && (st & 0x0Fu) != set.midi_ch - 1u) continue;
+        if (ty == 0xB0u) midi_cc(d1, d2);
+        else if (ty == 0xE0u) eng_bend_set((int32_t)(d1 & 127u) | (int32_t)(d2 & 127u) << 7);   /* the Rhodes */
+        else if (st >= 0xF8u) {             /* clock and transport, from USB or TRS (CLOCK EXT) */
+            if (tempo_clock(st, (uint32_t)d1 | (uint32_t)d2 << 8, src)) {   /* (d1 d2: the arrival, usb.c /
+                                             * midi_uart.c; 0: CLOCK INT, or the other source of two) */
+                if (st == 0xFAu || (st == 0xFBu && !seq_play)) seq_start_ext();   /* Start (again, too) / Continue */
+                else if (st == 0xFCu && seq_play) seq_stop();                   /* Stop */
+            }
+        }
+        else if (st == 0xF2u) tempo_spp((uint32_t)(d1 & 127u) | (uint32_t)(d2 & 127u) << 7, src);   /* Song Position */
+        else if (ty == 0xC0u) preset_load(preset_of_pc(d1));
+    }
+}
 #ifdef HB_MODULE
 static int app_link;
 FR_COLD static void app_init(void)
@@ -1803,8 +1827,6 @@ FR_COLD static void app_main(void)
 static void app_step(void)
 {
     uint32_t k, rel, b, lit = 0;
-    int src;
-    uint8_t st, d1, d2;
 #define link app_link
 #else
     ui_splash();
@@ -1852,23 +1874,7 @@ static void app_step(void)
 #endif
         }   /* the USB cable out (or the computer let go): no bend left on */
         link = usb_link();
-        while ((src = midi_get_h(&st, &d1, &d2, lat_mid())) != 0) {   /* USB-MIDI and the TRS jack; the MIDI page's
-                                                 * CHANNEL (0 = all) */
-            uint8_t ty = st & 0xF0u;
-            if (ty == 0x80u || ty == 0x90u || (ty == 0xB0u && d1 == 88u)) { midi_note(st, d1, d2); continue; }
-            if (st < 0xF0u && set.midi_ch && (st & 0x0Fu) != set.midi_ch - 1u) continue;
-            if (ty == 0xB0u) midi_cc(d1, d2);
-            else if (ty == 0xE0u) eng_bend_set((int32_t)(d1 & 127u) | (int32_t)(d2 & 127u) << 7);   /* the Rhodes */
-            else if (st >= 0xF8u) {             /* clock and transport, from USB or TRS (CLOCK EXT) */
-                if (tempo_clock(st, (uint32_t)d1 | (uint32_t)d2 << 8, src)) {   /* (d1 d2: the arrival, usb.c /
-                                                 * midi_uart.c; 0: CLOCK INT, or the other source of two) */
-                    if (st == 0xFAu || (st == 0xFBu && !seq_play)) seq_start_ext();   /* Start (again, too) / Continue */
-                    else if (st == 0xFCu && seq_play) seq_stop();                   /* Stop */
-                }
-            }
-            else if (st == 0xF2u) tempo_spp((uint32_t)(d1 & 127u) | (uint32_t)(d2 & 127u) << 7, src);   /* Song Position */
-            else if (ty == 0xC0u) preset_load(preset_of_pc(d1));
-        }
+        midi_in();
 
         for (k = 0; k < NKEYS; k++)             /* LEDs per key: held (the FM-1's key, or its note over MIDI), or its
                                                  * note still rings under the sustain (0.9.4: MIDI notes too; only

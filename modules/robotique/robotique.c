@@ -1062,6 +1062,7 @@ static void leds(void)
 static const patch_t INTRO = {W_SUPER, 40, 30, 0, 4, 62, 20, 60, 30, 60, 90, 55, 45, 60, MV_LFO, 22, 60, 70, 20, 0,
                               ARP_OFF, 120, 95, 0, "ROBOTIQUE"};
 static const uint8_t INTRO_CHORD[6] = {41, 53, 56, 60, 63, 67};   /* F minor, wide open */
+static volatile uint8_t intro_skip;             /* a note came during the opening */
 static uint32_t intro_on, t_intro, intro_stage, intro_letters;
 FI float ease(float x) { x = clampf(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); }
 static void draw(uint32_t full);
@@ -1201,6 +1202,7 @@ static void intro_draw(uint32_t full)
 static void draw(uint32_t full)
 {
     uint32_t now = H->ms(), info;
+    if (intro_on && intro_skip) { intro_end(); return; }   /* (it draws the synth's own screen) */
     if (intro_on) { intro_draw(full); return; }
     hb_key0(H, (int32_t)(53u + 12u * set.oct) - 24);
     if (full) { H->fill(0, 0, 240, 240, C_BLACK); drawn_head = drawn_page = drawn_info = drawn_step = ~0u; t_frame = 0; }
@@ -1318,7 +1320,7 @@ static void ui(uint32_t ev, int32_t arg)
 }
 static void midi(uint32_t st, uint32_t d1, uint32_t d2)
 {
-    if (intro_on && (st & 0xF0u) == 0x90u && d2) intro_end();   /* (not from the audio interrupt: notes come in the main loop) */
+    if (intro_on && (st & 0xF0u) == 0x90u && d2) intro_skip = 1;   /* (draw() ends it: this may come within a drawing) */
     switch (st & 0xF0u) {
     case 0x90: push(d2 ? EV_ON : EV_OFF, d1 & 127u, d2); break;
     case 0x80: push(EV_OFF, d1 & 127u, 0); break;
@@ -1424,4 +1426,5 @@ static int init(const hb_host_t *h)
 static void release(void) { push(EV_ALLOFF, 0, 0); run = 0; }
 
 HB_DESC = {HB_ABI, "ROBOTIQUE", init, release, note, cc, render, ui, draw, 0, 0,
-           HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK, midi};
+           HB_F_SCREEN | HB_F_PANEL | HB_F_MIDI_RT | HB_F_ASK | HB_F_DRAW_MIDI, midi};   /* (midi() draws, loads and saves nothing but for
+                                                 * a program change, which the host never hands over within a draw) */

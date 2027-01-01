@@ -293,9 +293,14 @@ def judge(e, limit):
     return out
 
 
+WAIT_CAP = 30.0         # ms: what no reason excuses. (Every synth on the page was within it on 2027-01-01, all but one within the limit)
+
+
 def allowed(e, wrong):
     """accepted, for this very .dock, and no worse than it was then"""
     a = e.get("accepted")
+    if any(w in ("wait", "queue") and v > WAIT_CAP for w, v, _ in wrong):
+        return False
     return (bool(a) and a["sha"] == e["sha"] and bool(a.get("why", "").strip())
             and all(w != "hard" and w in a["worst"] and v <= a["worst"][w] * 1.1 + 5
                     for w, v, _ in wrong))
@@ -326,7 +331,8 @@ def check(limit, heard_limit, release=False):
             ok = allowed(e, wrong)
             fails, warns = fails + (not ok), warns + ok
             report("warning" if ok else "error", name, "; ".join(t for _, _, t in wrong)
-                   + (f" (accepted: {e['accepted']['why']})" if ok else ", worse than what was accepted" if e.get("accepted") and wrong[0][0] != "hard" else ""))
+                   + (f" (accepted: {e['accepted']['why']})" if ok else f", more than any reason excuses ({WAIT_CAP:.0f} ms)" if any(w in ("wait", "queue") and v > WAIT_CAP for w, v, _ in wrong) else
+                      ", worse than what was accepted" if e.get("accepted") and wrong[0][0] != "hard" else ""))
         elif e["fp"] != fp:                     # (what is late anyway stays so)
             fails += 1
             report("error", name, f"on time, but measured before the host's MIDI or screen code changed. Run: {again}")
@@ -345,8 +351,8 @@ def selftest():
     good = {"sha": "a", "method": METHOD, "fp": "f", "bad": [], "queue": 2.0, "wait": {x: [1, 1, 1] for x in LOADS},
             "heard": {r: [5, 5, 5] for r in RUNS}, "found": {r: [12, 12, 12] for r in RUNS}}
     blind = dict(good, queue=None)
-    late = dict(good, wait=dict(good["wait"], all=[1, 90, 1]))
-    acc = {"sha": "a", "worst": {"wait": 90}, "why": "x"}
+    late = dict(good, wait=dict(good["wait"], all=[1, 25, 1]))
+    acc = {"sha": "a", "worst": {"wait": 25}, "why": "x"}
     cases = [
         (dict(good, heard=dict(good["heard"], all=[5, 155, 5])), False, "fast queue but late sound"),
         (dict(good, heard={r: [None]*3 for r in RUNS}, found={r: [0]*3 for r in RUNS}), False, "fast queue but silent"),
@@ -358,7 +364,8 @@ def selftest():
         (good, True, "on time"), (blind, True, "no queue to look into, but heard on time"),
         (late, False, "late in the host"), (dict(late, accepted=acc), True, "... accepted"),
         (dict(late, accepted=dict(acc, sha="b")), False, "... accepted for another file"),
-        (dict(late, accepted=dict(acc, worst={"wait": 50})), False, "... worse than accepted"),
+        (dict(late, accepted=dict(acc, worst={"wait": 10})), False, "... worse than accepted"),
+        (dict(good, wait=dict(good["wait"], all=[1, 90, 1]), accepted=dict(acc, worst={"wait": 90})), False, "90 ms late, whatever the reason"),
         (dict(good, queue=231.0), False, "kept in its own queue"),
         (dict(good, queue=231.0, accepted=acc), False, "... with only the host's wait accepted"),
         (dict(blind, heard=dict(good["heard"], all=[5, 155, 5])), False, "heard 150 ms later with CCs"),
