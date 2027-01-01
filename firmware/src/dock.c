@@ -1175,7 +1175,7 @@ static void h_cv_blit(int32_t x, int32_t y)
         cv_blit((uint32_t)x, (uint32_t)y);
 }
 #if BOARD_SMK37
-static void smk_pad_indicator(uint32_t p, uint8_t level);
+static void smk_pad_indicator(uint32_t p, uint32_t level);
 static void h_led(uint32_t id, uint32_t on)   /* the buttons' LEDs (the SMK's keys have none); the glow: off */
 {
     if (scr_hidden)
@@ -1184,8 +1184,8 @@ static void h_led(uint32_t id, uint32_t on)   /* the buttons' LEDs (the SMK's ke
         fm1_led_key(id, on == 1u);
     else if (id >= HB_LED_XBTN(HB_BTN_KNOB_BANK) && id <= HB_LED_XBTN(HB_BTN_RIGHT))
         fm1_led[(id & 0x7Fu) - HB_BTN_KNOB_BANK] = (uint8_t)(on == 1u);   /* (SMK LED i = button i: 0 KNOB BANK) */
-    else if (id >= HB_LED_PAD(0) && id <= HB_LED_PAD(15) && on <= 2u)
-        smk_pad_indicator(id - HB_LED_PAD(0), (uint8_t)on);
+    else if (id >= HB_LED_PAD(0) && id <= HB_LED_PAD(15) && (on <= 2u || (on & 0xFF000000u) == HB_PAD_RGB(0, 0, 0)))
+        smk_pad_indicator(id - HB_LED_PAD(0), on);
 }
 #else
 static void h_led(uint32_t id, uint32_t on)   /* on: 0 off, 1 lit, 2 the glow (hal/fm1_input.h's fm1_led_dim) */
@@ -1435,6 +1435,7 @@ static const hb_host_t HOST = {
     h_led, h_rand, mod_load, mod_save, h_midi_send, h_master, h_blit, h_text_w, h_bank_load, h_bank_save,
     h_sense_keys, h_key_sense, sense_cfg_set, h_bank_load_n, h_bank_save_n, h_bank_free, h_c1_run, h_c1_wait,
     BOARD_SMK37 ? HB_BOARD_SMK37 : HB_BOARD_FM1, h_key_base, h_pack_find, h_key_note, h_play_entry, h_key_ch, h_sound_name,
+    BOARD_SMK37,
 };
 
 /* ---- the sound: the module renders (and the EQ filters), the host measures */
@@ -3579,10 +3580,15 @@ static uint32_t smk_modval(int32_t v)          /* the mod wheel's reading (up re
  * C3 E3 G3 where the keyboard's F3 is its key 0). What a pad struck is kept, so it lets go of that whatever has been
  * changed since; a note two held pads share sounds until both are up. */
 static struct { uint8_t n, st, note[4]; } smk_pad[16];
-static uint8_t smk_pad_light[16];
+static uint32_t smk_pad_light[16];           /* 0 idle, 1 downbeat, 2 beat, else HB_PAD_RGB: the module's color */
 static uint8_t smk_pad_cnt[128], smk_pad_ch[128], smk_pads_shown = 255;   /* how many pads hold a note; its last note-on's channel */
 static void smk_pad_idle(uint32_t p)            /* a pad at rest: dark, or in CHORDS dim (a key's first chords brighter) */
 {
+    if (smk_pad_light[p] > 2u) {
+        uint32_t c = smk_pad_light[p];
+        padled_set(p, (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c);
+        return;
+    }
     if (smk_pad_light[p]) {
         uint8_t downbeat = smk_pad_light[p] == 1u;
         padled_set(p, downbeat ? 42u : 0u, downbeat ? 24u : 21u, downbeat ? 0u : 27u);
@@ -3591,7 +3597,7 @@ static void smk_pad_idle(uint32_t p)            /* a pad at rest: dark, or in CH
     uint32_t c = opt_pads() > 1u, first = !(p & 7u) || (p & 7u) == 7u;
     padled_set(p, 0, c ? (p < 8u ? 14u : 4u) * (first ? 2u : 1u) : 0u, c ? 14u * (first ? 2u : 1u) : 0u);
 }
-static void smk_pad_indicator(uint32_t p, uint8_t level)
+static void smk_pad_indicator(uint32_t p, uint32_t level)
 {
     if (smk_pad_light[p] == level) return;
     smk_pad_light[p] = level;
@@ -3617,7 +3623,16 @@ static void smk_pad_hit(const hb_module_t *m, uint32_t p, uint32_t vel, uint32_t
     smk_pad_up(m, p);                           /* (struck again without a let-go) */
     if (mode == 1u)
         return;
-    padled_set(p, (uint8_t)(180u * vel / 127u), (uint8_t)(140u * vel / 127u), (uint8_t)(255u * vel / 127u));
+    if (smk_pad_light[p] > 2u) {                /* the module's color: its hue at full brightness x the velocity */
+        uint32_t c = smk_pad_light[p], r = c >> 16 & 0xFFu, g = c >> 8 & 0xFFu, b = c & 0xFFu;
+        uint32_t mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        if (mx)
+            padled_set(p, (uint8_t)(r * 255u / mx * vel / 127u), (uint8_t)(g * 255u / mx * vel / 127u),
+                       (uint8_t)(b * 255u / mx * vel / 127u));
+        else
+            padled_set(p, (uint8_t)(180u * vel / 127u), (uint8_t)(140u * vel / 127u), (uint8_t)(255u * vel / 127u));
+    } else
+        padled_set(p, (uint8_t)(180u * vel / 127u), (uint8_t)(140u * vel / 127u), (uint8_t)(255u * vel / 127u));
     if (!mode) {
         smk_pad[p].st = 0x99u;
         smk_pad[p].note[smk_pad[p].n++] = (uint8_t)SMK_PAD_NOTE(p);
