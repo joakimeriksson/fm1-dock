@@ -217,7 +217,14 @@ static int32_t smk_pad_take(void)
     if (b3_padq_r == b3_padq_w) return -1;
     return b3_padq[b3_padq_r++ % 32u];
 }
-static void padled_set(uint32_t p, uint8_t r, uint8_t g, uint8_t b) { (void)p; (void)r; (void)g; (void)b; }
+/* the pads' colours: B3's own (its drawbars' brown, white and cold blue, the bottom row as bright as the drawbar is out), kept here;
+ * b3_module.c's pad_lights() sends them to a host that takes any colour (HB_PAD_RGB) after the dark / amber / teal that every host
+ * takes, so an older host shows those and a newer one the colours */
+#ifndef HB_PAD_RGB                              /* (a host before it: the same value, which it ignores) */
+#define HB_PAD_RGB(r, g, b) (0x01000000u | ((uint32_t)((r) & 0xFFu) << 16) | ((uint32_t)((g) & 0xFFu) << 8) | (uint32_t)((b) & 0xFFu))
+#endif
+static uint32_t b3_pad_rgb[16];
+static void padled_set(uint32_t p, uint8_t r, uint8_t g, uint8_t b) { if (p < 16u) b3_pad_rgb[p] = HB_PAD_RGB(r, g, b); }
 static void padled_flush(void) {}
 
 /* the wheels and the pedal (not here: fm1_in.wheel / .pedal stay 0, which the app reads as "none"; the mod wheel's CC 1

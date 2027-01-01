@@ -28,7 +28,15 @@ static void h_cv_line(int32_t a, int32_t b, int32_t c, int32_t d, uint16_t e) { 
 static void h_cv_pixel(int32_t x, int32_t y, uint16_t c) { (void)x; (void)y; (void)c; }
 static void h_cv_text(int32_t x, int32_t y, uint32_t big, const char *s, uint16_t fg) { (void)x; (void)y; (void)big; (void)s; (void)fg; }
 static void h_cv_blit(int32_t x, int32_t y) { (void)x; (void)y; }
-static void h_led(uint32_t id, uint32_t on) { led_state[id & 255u] = on; led_calls++; }
+/* led_state: what a host before HB_PAD_RGB shows (it ignores a colour); led_rgb: the colour a newer host shows over it (dark /
+ * amber / teal sent after it undoes it, as the host's smk_pad_indicator does) */
+static uint32_t led_rgb[256];
+static void h_led(uint32_t id, uint32_t on)
+{
+    if (on > 2u) led_rgb[id & 255u] = on;
+    else { led_state[id & 255u] = on; led_rgb[id & 255u] = 0; }
+    led_calls++;
+}
 static uint32_t h_rand(void) { return 12345u; }
 static int h_load(void *p, uint32_t n)
 {
@@ -309,6 +317,32 @@ static void sc_padlights(void)   /* the top row names the drawbar (its colour), 
     CHECK(PADLED(8) == 2, "PATCH again: the upper manual's 16' at 4 (bottom teal: %u)", PADLED(8));
 }
 
+#define PADRGB(p) led_rgb[HB_LED_PAD(p)]
+#define RGB_R(c) ((c) >> 16 & 255u)
+#define RGB_G(c) ((c) >> 8 & 255u)
+#define RGB_B(c) ((c) & 255u)
+static void sc_padrgb(void)      /* a host with HB_PAD_RGB: B3's own colours, the bottom row as bright as the drawbar is out */
+{
+    uint32_t c, i, prev = 0;
+    open_module();
+    printf("[pad colours] B3's own: brown, white, blue; the bottom row brighter the further out; older hosts keep amber / teal\n");
+    passes(3);
+    for (c = 0; c < 16u; c++) CHECK((PADRGB(c) & 0xFF000000u) == 0x01000000u, "pad %u has a colour (%08x)", c, PADRGB(c));
+    CHECK(RGB_R(PADRGB(0)) > RGB_B(PADRGB(0)) && RGB_R(PADRGB(0)) > RGB_G(PADRGB(0)), "16' top pad: brown (%06x)", PADRGB(0) & 0xFFFFFFu);
+    CHECK(RGB_R(PADRGB(2)) > 0 && RGB_R(PADRGB(2)) == RGB_G(PADRGB(2)), "8' top pad: white (%06x)", PADRGB(2) & 0xFFFFFFu);
+    CHECK(RGB_B(PADRGB(4)) > RGB_R(PADRGB(4)) && RGB_B(PADRGB(4)) > RGB_G(PADRGB(4)), "2 2/3' top pad: blue (%06x)", PADRGB(4) & 0xFFFFFFu);
+    CHECK(RGB_R(PADRGB(8)) > RGB_R(PADRGB(0)), "the 16' out at 8: bottom brighter than top (%06x, %06x)", PADRGB(8) & 0xFFFFFFu, PADRGB(0) & 0xFFFFFFu);
+    for (i = 0; i < 9u; i++) {
+        P.db[0] = (uint8_t)i;
+        passes(2);
+        CHECK(i == 0u || RGB_R(PADRGB(8)) > prev, "16' at %u: bottom pad brighter than at %u (%u > %u)", i, i - 1u, RGB_R(PADRGB(8)), prev);
+        CHECK(PADLED(8) == (i == 0u ? 0u : i <= 4u ? 2u : 1u), "and an older host still gets %u (dark / teal / amber)", PADLED(8));
+        prev = RGB_R(PADRGB(8));
+    }
+    for (i = 0; i < 256u; i++) { led_state[i] = 0; led_rgb[i] = 0; }
+    hb_module.draw(1); passes(1);
+    CHECK(PADRGB(0) && PADRGB(8) && PADLED(0) == 1, "back from the module list: colour and amber / teal both again");
+}
 
 static void sc_faders(void)
 {
@@ -596,6 +630,7 @@ int main(int argc, char **argv)
     else if (same(sc, "pads")) sc_pads();
     else if (same(sc, "faders")) sc_faders();
     else if (same(sc, "padlights")) sc_padlights();
+    else if (same(sc, "padrgb")) sc_padrgb();
     else if (same(sc, "userpgm")) sc_userpgm();
 #else
     else if (same(sc, "keyleds")) sc_keyleds();
