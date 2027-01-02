@@ -23,7 +23,8 @@
  *              master EQ, eq.c), AFTERTOUCH (the keys' pressure to the module as it comes, or as one value:
  *              channel pressure, the mod wheel or CC 74; at_route), MIDI THRU (the DIN jack's messages on to
  *              USB and BLE-MIDI), PROG CHG (OFF: program change from MIDI in, USB, BLE or the jack, does not
- *              reach the module; ON by default) and BLUETOOTH (BLE-MIDI). The others off by default.
+ *              reach the module; ON by default), CPU (396 MHz from the next start instead of the stock 360: cpu_boot)
+ *              and BLUETOOTH (BLE-MIDI). The others off by default.
  *   deploys    a module sent over SysEx (tools/dock.py deploy) goes into flash of its own, never
  *              the host's: received whole and checked first, the table written last (see below).
  *   keys       the bottom two rows' force is sensed (Velo's sense.c, by way of CS-1, in the key
@@ -273,6 +274,7 @@ static hb_entry_t mods[HB_SLOTS + 1];
 static uint32_t n_mods, cur;
 static const hb_module_t *volatile hb_active;  /* what the audio ISR renders (0: silence) */
 static volatile uint32_t hb_blocks, hb_over, hb_slow;   /* blocks; overruns in a row; stopped for them */
+static volatile uint32_t hb_worst_at;           /* hb_nv.stats.blocks when the worst block was (D_STATS: where in a song) */
 /* the effects in the dock (hb_module.h "Effects": files flagged HB_F_FX): not in the list of synths; OPTIONS,
  * EFFECT picks one, and the audio interrupt runs it (fx_act) on what the module rendered */
 #define FX_SLOTS 8u
@@ -614,6 +616,7 @@ typedef struct {
 #define PADS_N 14u
 #define OPT_PEDAL_SHIFT 19u                     /* (SMK-37) PEDAL in bits 19..20: SUSTAIN, EXPRESSION, EXPR REV, OFF */
 #define OPT_PEDAL_MASK (3u << OPT_PEDAL_SHIFT)
+#define OPT_CPU396 (1u << 21)                   /* CPU: 396 MHz from the next start instead of the stock 360 (cpu_boot) */
 enum { PEDAL_SUSTAIN, PEDAL_EXPR, PEDAL_EXPR_REV, PEDAL_OFF, PEDAL_N };
 static st_t st;
 static uint32_t st_dirty, st_changed;
@@ -906,6 +909,8 @@ static void ble_out(uint32_t pkt)
 }
 static void ble_poll(void) { if (hx_live) hx->poll(); }
 static uint8_t ble_held;                        /* ON saved, but this boot does not start it (safe boot, a failed boot) */
+static uint8_t cpu_held;                        /* CPU 396 saved, but this boot runs 360 (a safe or failed start) */
+static uint8_t cpu_boot_396;                    /* OPT_CPU396 as this boot found it (OPTIONS: a change is for the next) */
 static uint8_t eq_held;                         /* the EQ saved ON, but this boot does not run it (the same two cases) */
 static uint32_t ble_state(void)
 {
@@ -960,6 +965,27 @@ static void ble_capture(void)                   /* after the settings, before an
     hb_log_u32("BLE: the radio's trims kept, from", info.area);
 }
 #endif
+
+/* CPU (OPTIONS): 396 MHz instead of the stock 360, from the start, when it was saved ON; 360 after a start that
+ * failed (the boot guard: a crash or a hang in the first 30 s) and in a safe start (OCT+), as the EQ and the radio.
+ * Only from the stock clock (fm1_clock.h: another boot loader's is left alone). Here, before the radio and the module:
+ * core 1 is idle in RAM, nothing renders yet. Every reset puts 360 back first (platform.c clock_before_reset) */
+static void cpu_boot(uint32_t safe)
+{
+    cpu_boot_396 = (st.spare[1] & OPT_CPU396) != 0;
+    if (!cpu_boot_396)
+        return;
+    if (bootguard.failed || safe) {
+        cpu_held = 1;
+        hb_log("CPU 396 MHz saved, held this boot: 360");
+        return;
+    }
+    fm1_irq_off();
+    fm1_clock_pll1(CLK_MUL_396);
+    fm1_irq_on();
+    hb_log_u32(fm1_clock_khz() == 396000u ? "CPU 396 MHz" : "CPU 396 MHz saved, the clock not stock: kHz",
+               fm1_clock_khz());
+}
 
 static void ble_boot(uint32_t safe)             /* after the settings, the module table and the boot guard */
 {
@@ -1477,7 +1503,7 @@ static void app_audio(int32_t *out, uint32_t n)
         hb_nv.c1.last = cpu1_job_ticks;
         hb_nv.c1.worst = cpu1_job_worst;
         hb_nv.stats.last = dt;
-        if (dt > hb_nv.stats.worst) hb_nv.stats.worst = dt;
+        if (dt > hb_nv.stats.worst) { hb_nv.stats.worst = dt; hb_worst_at = hb_nv.stats.blocks; }
         if (dt <= BLOCK_TICKS)
             hb_over = 0;
         else if (fx_act && hb_over >= 8u) {     /* late with an effect on: the effect goes first, the module plays on */
@@ -1544,6 +1570,7 @@ static int start_module(uint32_t i)
     hb_nv.active = i + 1u;                      /* a crash in init counts as the module's */
     hb_nv.stats.module = i;
     hb_nv.stats.worst = hb_nv.stats.overruns = 0;
+    hb_worst_at = 0;
     if (e->desc->init(&HOST)) {
         hb_log_u32("init failed", i);
         hb_nv.active = 0;
@@ -1808,6 +1835,7 @@ static int din_get(uint8_t *st_, uint8_t *d1, uint8_t *d2)
 }
 
 /* ---- the screen: the host's line at the top, the picker */
+static char *put_s(char *p, const char *s) { while ((*p = *s++) != 0) p++; return p; }
 static char *put_u(char *p, uint32_t v)         /* v in decimal; the end */
 {
     if (v >= 10u) p = put_u(p, v / 10u);
@@ -1859,11 +1887,11 @@ static const char *fx_state(void)               /* what OPTIONS says of it */
 }
 /* the list, then OPTIONS (past the last module): the host's, ABOUT, then BLUETOOTH (the last line, as it was) */
 #if BOARD_SMK37
-enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PEDAL, O_PC };
-#define N_OPTS_HOST 13u                         /* (the SMK-37: PEDAL after TRANSPOSE) */
+enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PEDAL, O_PC, O_CPU };
+#define N_OPTS_HOST 14u                         /* (the SMK-37: PEDAL after TRANSPOSE) */
 #else
-enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PC };
-#define N_OPTS_HOST 12u                         /* (PROG CHG last before ABOUT: the lines before it stay where they were) */
+enum { O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PC, O_CPU };
+#define N_OPTS_HOST 13u                         /* (PROG CHG, then CPU, last before ABOUT: the lines before stay where they were) */
 #endif
 #if BOARD_SMK37
 #define O_PEDAL_ID O_PEDAL
@@ -1882,9 +1910,9 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
 {
     static const char *const NAME[] = {"CC7 VOLUME", "MASTER CC7", "MIDI CH", "LOCAL", "EQ", "KNOBS CC", "AFTERTOUCH", "EFFECT",
 #if BOARD_SMK37
-                                       "PADS", "TRANSPOSE", "PEDAL", "PROG CHG"};
+                                       "PADS", "TRANSPOSE", "PEDAL", "PROG CHG", "CPU"};
 #else
-                                       "MIDI THRU", "TRANSPOSE", "PROG CHG"};
+                                       "MIDI THRU", "TRANSPOSE", "PROG CHG", "CPU"};
 #endif
     char v[12] = "OFF";
     uint32_t lit = 0, opt = st.spare[1];
@@ -1926,6 +1954,14 @@ static void draw_opt_line(uint32_t o, uint32_t y, uint32_t on_it)
         break;
     case O_KNOBS: if ((lit = opt & OPT_KNOBS) != 0) v[0] = 'O', v[1] = 'N', v[2] = 0; break;
     case O_PC: if (!(lit = opt & OPT_PC_OFF)) v[0] = 'O', v[1] = 'N', v[2] = 0; break;
+    case O_CPU: {                               /* 360 MHZ, 396 MHZ; 396 RESTART (changed: from the next start); HELD; N/A */
+        uint32_t want = (opt & OPT_CPU396) != 0, khz = fm1_clock_khz();
+        lit = want;
+        if (want != cpu_boot_396) memcpy(v, want ? "396 RESTART" : "360 RESTART", 12);
+        else if (want && cpu_held) memcpy(v, "HELD", 5);
+        else if (want && khz != 396000u) memcpy(v, "N/A", 4);   /* (another boot loader's clock: not raised) */
+        else put_s(put_u(v, khz ? khz / 1000u : 360u), " MHZ");
+        break; }
     case O_AT: { static const char *const AT[] = {"AS IS", "CHANNEL", "MOD WHL", "FILTER"};
         const char *t = AT[lit = opt_at()];
         uint32_t i = 0;
@@ -2429,7 +2465,7 @@ static uint32_t find_key(uint32_t k)
  * over DIN nothing comes back, the sender paces itself (tools/hbdeploy.py). */
 enum { D_HELLO = 0x01, D_LIST = 0x02, D_INFO = 0x03, D_BEGIN = 0x10, D_DATA = 0x11, D_COMMIT = 0x12, D_ABORT = 0x13,
        D_DELETE = 0x14, D_LOG = 0x20, D_SAFE = 0x21, D_SELECT = 0x22, D_MODULE = 0x23, D_BANKS = 0x24, D_BANK_READ = 0x25,
-       D_BANK_WRITE = 0x26, D_BANK_ERASE = 0x27, D_RUN = 0x30, D_RESULT = 0x31 };
+       D_BANK_WRITE = 0x26, D_BANK_ERASE = 0x27, D_STATS = 0x28, D_RUN = 0x30, D_RESULT = 0x31 };
 enum { D_OK, D_BAD_CRC, D_BAD_HEAD, D_TOO_BIG, D_NO_SPACE, D_FLASH, D_VERIFY, D_MISSING, D_IDLE, D_NOT_FOUND,
        D_BAD_MSG, D_REFUSED };
 static const char *const D_TXT[] = {"DONE", "BAD CRC", "BAD HEADER", "TOO BIG", "NO SPACE", "FLASH ERROR",
@@ -2566,7 +2602,6 @@ enum { IN_FMT = 1, IN_BOARD, IN_CPU1, IN_RST, IN_BT, IN_ADDR, IN_FLASH = 12, IN_
        IN_USED = 28, IN_MHZ = 32, IN_SOC = 36, IN_VER = 44, IN_BUILD = 60, IN_MODEL = 72, IN_ROOM = 88, IN_END = 92,
        IN_LEN = 96 };                           /* (IN_ROOM: every add-on area's bytes; IN_END: the image's end, 0 unknown) */
 typedef char in_fits[sizeof APP_VER <= 16u && sizeof APP_BUILD <= 12u && sizeof AB_BOARD <= 16u ? 1 : -1];
-static char *put_s(char *p, const char *s) { while ((*p = *s++) != 0) p++; return p; }
 COLD static void info_fill(uint8_t *b)               /* [0] the status, then the record (IN_*) */
 {
     uint32_t big, all;
@@ -2590,7 +2625,8 @@ COLD static void info_fill(uint8_t *b)               /* [0] the status, then the
     wr32(b + IN_BIG, big);
     wr32(b + IN_RAM, HB_MOD_RAM_SIZE);
     wr32(b + IN_USED, f ? f->data_size + f->bss_size : 0);
-    wr32(b + IN_MHZ, 360u);                     /* (as the boot loader sets it: fm1_sys.h) */
+    wr32(b + IN_MHZ, fm1_clock_khz() ? fm1_clock_khz() / 1000u : 360u);   /* (PLL1's, as it runs: fm1_clock.h; unknown:
+                                                 * the boot loader's 360, as before) */
     put_s((char *)b + IN_SOC, "AC791N");
     put_s((char *)b + IN_VER, APP_VER);
     put_s((char *)b + IN_BUILD, APP_BUILD);
@@ -2622,7 +2658,7 @@ COLD static void draw_about(uint32_t top)
                 p[-12] = '2';
             put_x(p, in[IN_RST], 2);
             break;
-        case 2: put_s(p, "AC791N (WL82) 360 MHz"); break;
+        case 2: put_s(put_u(put_s(p, "AC791N (WL82) "), rd32(in + IN_MHZ)), " MHz"); break;
         case 3:                                 /* the id's last byte: log2 of the size (0x14: 1 MiB) */
             p = put_x(put_s(p, "flash "), id, 6);
             if ((id & 0xFFu) - 16u < 11u)
@@ -3452,6 +3488,22 @@ static uint32_t deploy_frame(void)
         }
         break;
     }
+    case D_STATS: {                             /* [0]: the render's figures since the module started or the last
+                                                 * reset: worst, overruns, blocks, the block of the worst, core 1's
+                                                 * worst job, the clock (MHz); [1]: those, then all back to 0 */
+        fm1_irq_off();                          /* (one block's figures, not half of two) */
+        wr32(r + 4, hb_nv.stats.worst); wr32(r + 8, hb_nv.stats.overruns); wr32(r + 12, hb_nv.stats.blocks);
+        wr32(r + 16, hb_worst_at); wr32(r + 20, cpu1_job_worst); wr32(r + 24, BLOCK_TICKS);
+        wr32(r + 28, fm1_clock_khz() ? fm1_clock_khz() / 1000u : 360u);
+        if (len >= 1u && d_msg[0] == 1u) {
+            hb_nv.stats.worst = hb_nv.stats.overruns = hb_nv.stats.blocks = 0;
+            hb_worst_at = 0;
+            cpu1_job_worst = 0;
+        }
+        fm1_irq_on();
+        rn = 32;
+        break;
+    }
     default:
         if (!r[0]) r[0] = D_BAD_MSG;
         break;
@@ -3893,6 +3945,7 @@ static void app_main(void)
 
     fm1_delay_ms(60);                           /* the key scan sees what is held at power-on */
     safe = (fm1_in.buttons >> BTN_OCT_UP) & 1u;
+    cpu_boot(safe);                             /* (first: the radio, the EQ and the module start at the clock they keep) */
     ble_boot(safe);
     mi_boot(safe);
     in_stage_boot(safe);
@@ -4213,6 +4266,8 @@ static void app_main(void)
                     st.spare[1] ^= OPT_KNOBS;
                 } else if (o == O_PC) {
                     st.spare[1] ^= OPT_PC_OFF;
+                } else if (o == O_CPU) {        /* (from the next start: cpu_boot) */
+                    st.spare[1] ^= OPT_CPU396;
                 } else if (o == O_AT) {         /* SEL: the next; a knob: either way */
                     int32_t a = (int32_t)opt_at() + (turn ? turn : 1);
                     a = ((a % 4) + 4) % 4;

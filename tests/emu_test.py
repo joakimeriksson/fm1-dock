@@ -41,7 +41,7 @@ def pick(name):
     return f"700:8,750:8^,900:e6:{idx},1100:8,1150:8^"
 
 
-O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PC, O_ABOUT = range(12)   # the OPTIONS lines (dock.c), past the
+O_CC7, O_MASTER_CC7, O_CH, O_LOCAL, O_EQ, O_KNOBS, O_AT, O_FX, O_THRU, O_TR, O_PC, O_CPU, O_ABOUT = range(13)   # the OPTIONS lines (dock.c), past the
 # list's modules; then BLUETOOTH, the last
 ACC = (180, 140, 255)                   # dock.c C_ACC, as the panel shows it (RGB565)
 
@@ -722,6 +722,29 @@ def main():
           f"INFO: fm1-dock {i and i['version']} ({i and i['build']}) on {i and i['model']}, {i and i['soc']}, flash "
           f"{i and i['flash_id']:06X}, {i and i['cores']}CPU, add-ons {i and i['free'] // 1024} KiB free; 0x04: bad message"
           if i else f"INFO: no record ({rep})")
+
+    # STATS (0x28) over USB, as tools/dock.py stats asks it: the render's figures since the module started; with 1,
+    # those and then back to 0, so the next reply counts a few blocks only
+    rep = usb_ask([(1500, hbdeploy.frame(hbdeploy.STATS, 7, b"\0")), (1600, hbdeploy.frame(hbdeploy.STATS, 8, b"\1")),
+                   (1700, hbdeploy.frame(hbdeploy.STATS, 9, b"\0"))], 2000)
+    st = {q: hbdeploy.stats(type("P", (), {"ask": lambda self, *_, d=d: d})()) for c, q, d in rep if c == hbdeploy.STATS}
+    a, b, c = st.get(7), st.get(8), st.get(9)
+    check("stats", a and b and c and a["block"] == 139296 and a["mhz"] == 360 and 0 < a["worst"] and
+          100 < a["blocks"] <= b["blocks"] and a["worst_at"] < a["blocks"] and c["blocks"] < 40 and
+          c["overruns"] == 0 and c["worst_at"] < c["blocks"],
+          f"STATS: {a and a['blocks']} blocks, the worst at {a and a['worst_at']}; reset, {c and c['blocks']} blocks "
+          f"100 ms later" if a and c else f"STATS: no reply ({rep})")
+
+    # OPTIONS, CPU: 360 MHZ (as it runs, not lit); SEL: 396 RESTART, lit (it is for the next start; that start raises
+    # the clock only from the stock PLL1, which fm1-emu has not: dock.c cpu_boot)
+    at = f"700:8,750:8^,900:e6:{1 + len(names) + O_CPU}"
+    y = 44 + min(O_CPU, 10) * 15
+    run("cpu_360", at, 1300)
+    run("cpu_396", at + ",1100:3,1150:3^", 1500)
+    a0, a1 = acc_span("cpu_360", y, y + 15)
+    b0, b1 = acc_span("cpu_396", y, y + 15)
+    check("cpu_option", 0 < a1 < 100 and b1 > 150 + 8 * 8,
+          f"OPTIONS, CPU: 360 MHZ as it runs (the accent to x {a1}: the name only); SEL: 396 RESTART, lit (to x {b1})")
 
     if "SINE" in names:
         # (a top-row key: a sensed one's lift is seen at the key scan's phase, which the picker shifts)

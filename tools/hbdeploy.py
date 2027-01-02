@@ -22,6 +22,7 @@ RUN, RESULT = 0x30, 0x31                       # probes (tools/probe.py): RUN in
 INFO = 0x03                                    # the unit and the build (dock.c info_fill; fm1-dock after 0.8)
 MODULE = 0x23                                  # a payload for the module playing (its data(): FM-1 SID takes a tune)
 BANKS, BANK_READ, BANK_WRITE, BANK_ERASE = 0x24, 0x25, 0x26, 0x27   # the modules' banks (their presets), below
+STATS = 0x28                                   # the render's figures, and back to 0 (dock.c D_STATS; fm1-dock after 1.2)
 STATUS = ["done", "bad CRC", "bad header", "too big", "no space", "flash error", "verify failed", "data missing",
           "not started", "not found", "bad message", "refused"]
 STATE = ["ok", "bad CRC", "bad header", "too big", "crashed", "init failed", "too slow"]
@@ -239,6 +240,16 @@ def hello(p):
     if len(d) >= 68:                            # every add-on area's bytes, the image's end (its room from there)
         h.update(room=struct.unpack_from("<I", d, 60)[0], image_end=struct.unpack_from("<I", d, 64)[0])
     return h
+
+
+def stats(p, reset=False):
+    """the render's figures since the module started or the last reset (dock.c D_STATS), then, with reset, back to 0;
+    None from an fm1-dock without it. Ticks are TIMER4's (24 MHz); worst_at is a block number (block ticks each)"""
+    d = p.ask(STATS, bytes([1 if reset else 0]))
+    if len(d) < 32 or d[0] != 0:
+        return None
+    worst, over, blocks, worst_at, c1_worst, block, mhz = struct.unpack_from("<7I", d, 4)
+    return dict(worst=worst, overruns=over, blocks=blocks, worst_at=worst_at, cpu1_worst=c1_worst, block=block, mhz=mhz)
 
 
 def info(p):
