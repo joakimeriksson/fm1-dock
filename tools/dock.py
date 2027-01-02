@@ -223,6 +223,16 @@ def device(a):
                   f"{h['cpu1_stack_free']} B of its stack never used")
         if h["crash_pc"]:
             print(f"last crash: pc {h['crash_pc']:#010x} in module {h['crash_module'] - 1 if h['crash_module'] else '-'}")
+    elif a.cmd == "stats":
+        s = hd.stats(p, a.reset)
+        if not s:
+            raise SystemExit("no STATS from this fm1-dock (an older one): tools/dock.py modules instead")
+        sec = s["block"] / 24e6                 # (TIMER4's ticks)
+        print(f"render worst {100 * s['worst'] / s['block']:.1f} % of a block at {s['worst_at'] * sec:.1f} s "
+              f"(block {s['worst_at']}), {s['overruns']} overruns in {s['blocks']} blocks ({s['blocks'] * sec:.1f} s); "
+              f"second core's worst job {100 * s['cpu1_worst'] / s['block']:.1f} %; CPU {s['mhz']} MHz")
+        if a.reset:
+            print("back to 0")
     elif a.cmd == "info":
         i = hd.info(p)
         if not i:
@@ -338,6 +348,9 @@ def main():
     be = sub.add_parser("bank-erase", help="a synth's presets deleted from the unit")
     be.add_argument("name", nargs="?")
     be.add_argument("--orphans", action="store_true", help="the banks of synths that are not on the unit")
+    st = sub.add_parser("stats", help="the render's worst block, overruns and where the worst was, since the module "
+                        "started or the last --reset")
+    st.add_argument("--reset", action="store_true", help="then back to 0: what plays from now on is measured alone")
     for name in ("modules", "info", "delete", "select", "safe", "logs"):
         c = sub.add_parser(name)
         if name in ("delete", "select"):

@@ -179,11 +179,18 @@ static void fm1_reset_reason(void)
     fm1_boot.wdt_con = fm1_p33_read(FM1_P3_WDT_CON);
 }
 
+/* (fm1-dock) what a firmware does last before its resets, with the interrupts off and core 1 held: platform.c puts the
+ * stock clock back (fm1_clock.h), which a soft reset would keep. Nothing by default (the update loader: loader.c) */
+#ifndef FM1_BEFORE_RESET
+#define FM1_BEFORE_RESET() ((void)0)
+#endif
+
 static void fm1_reboot(void)
 {
     __asm__ volatile("cli");
     fm1_core1_stop();                                  /* the second core held */
     FM1_C1_RAN_CLEAR();
+    FM1_BEFORE_RESET();
     fm1_p33_or(FM1_P3_PR_PWR, 0x10);
     for (;;)
         ;
@@ -197,6 +204,7 @@ static void fm1_enter_uboot(void)
     fm1_core1_stop();                                  /* the second core held first: it must not run old
                                                         * code while the loader writes */
     FM1_C1_RAN_CLEAR();
+    FM1_BEFORE_RESET();
     /* CPU0 write limits (fm1_guard.h) may cover the mailbox: drop them all */
     if (!(*(volatile uint32_t *)0x1EEE240u & 1u))
         *(volatile uint32_t *)0x1EEE240u = 0xE7u;
@@ -212,6 +220,7 @@ FM1_INLINE void fm1_core_reset(void)
 {
     fm1_core1_stop();                                  /* the second core held first */
     FM1_C1_RAN_CLEAR();
+    FM1_BEFORE_RESET();
     FM1_PWR_CON |= 0x10u;
     for (;;)
         ;

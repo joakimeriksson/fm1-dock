@@ -335,6 +335,7 @@ fm1-dock starts whatever played last. The options, for every module:
 | **EFFECT** | One effect on whatever synth plays, before the EQ. Effects are add-ons, as synths are: **CHORUS**, **FLANGER**, **DELAY**, **PHASER**, **TREMOLO**, **DRIVE** (overdrive and distortion) and **CRUSH** (bit crusher) are in the catalog. SEL opens its page: SEL there picks the next effect in the dock (or OFF), KNOB1..4 turn its values. A synth that leaves too little time for it drops it (TOO SLOW) and plays on. OFF until one is added |
 | **MIDI THRU** | ON: the TRS MIDI jack's input (not clock or SysEx) goes on to USB-MIDI and BLE-MIDI, and the module plays it too. OFF by default |
 | **PROG CHG** | OFF: program change from MIDI in (USB-MIDI, BLE-MIDI or the TRS jack, any channel) is dropped before the module gets it, so a DAW or a sequencer can no longer change its preset; the module's own preset buttons still do, MIDI THRU still sends it on, and bank select (CC 0 / 32) still goes through. ON (the default): the module picks its preset, as before |
+| **CPU** | **360 MHZ** (the default, as M-VAVE's boot loader sets the chip) or **396 MHZ**: about 10 % more time for the synth in every block, for a song that overruns at 360. It takes effect at the next start (the line says **396 RESTART** until then). 396 MHz is the top JieLi gives for this chip, and JieLi's SDK marks it as not for mass production, so it is OFF until you choose it. A start that fails (a crash or a hang in the first 30 s) and a safe start (OCT+ held at power-on) run at 360 (**HELD**), and every restart and update goes back to 360 first. **N/A**: another boot loader set the clock, which the dock leaves alone |
 | **ABOUT** | **SEL**: a page with the version (a release's `1.0.0 (abc1234)` with its source; any other build's is its source, git's short hash, `+` with changes not committed), the board and model, 1CPU / 2CPU, the chip, the flash chip's JEDEC id and size, the module RAM, the add-ons' free flash (all and the largest piece), the BLE address, and each module's name, version and KiB. **SELECT / PRESETS** scroll, **HOME** goes back |
 | **BLUETOOTH** | BLE-MIDI, OFF by default (below) |
 
@@ -383,6 +384,7 @@ python3 tools/hbmod.py modules/mysynth                                        # 
 uv run --with python-rtmidi tools/dock.py deploy build/modules/mysynth.dock   # into the FM-1, running
 uv run --with python-rtmidi tools/dock.py modules | logs | select NAME | delete NAME
 uv run --with python-rtmidi tools/dock.py info                                # the build, the board, the flash chip, the room (ABOUT's)
+uv run --with python-rtmidi tools/dock.py stats [--reset]                     # the render's worst block, overruns, when the worst was
 uv run --with python-rtmidi tools/dock.py send FILE [--arg N]                 # a file into the RAM of the module playing
 uv run --with python-rtmidi tools/dock.py banks                               # the synths' preset banks on the unit
 uv run --with python-rtmidi tools/dock.py bank-get [NAME] [-o FILE.hbk]       # presets into a file: all (a backup), or NAME's

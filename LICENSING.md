@@ -9,6 +9,7 @@ complete source under the same licence too.
 | | |
 | --- | --- |
 | The platform: `firmware/hal/`, `firmware/loader/`, `crt0.S`, `app.ld`, `firmware/src/` (`usb.c`, `ota.c`, `recovery.c`, `lcd.c`, `gfx.c`, `libc.c`, `bootguard.h`, `uac_fir.h`), `tools/` | Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments ([Felucca](https://github.com/hugelton/Felucca)), with the changes of [SLOOP](https://github.com/isod89/sloop-fm1) (isod89) |
+| The clock's set-up `firmware/hal/fm1_clock.h` (the CPU at 396 MHz) | Charles Vestal (FRASIL 3.4.1's `base/bsp/chip/fm1_clock.h`, [FRASIL](https://github.com/styvesgoupil/frasil); its steps after m-bootloader's, jvitkauskas, MIT), MPL-2.0, in this GPL-3.0-only work as MPL-2.0 section 3.3 allows; cut down for the dock by Joakim Eriksson |
 | The SMK-37's TRS MIDI OUT: `firmware/hal/smk_uart_tx.h`, `firmware/src/smk_midi_out.h`, `tests/smk_midi_out_test.c` | M. Geisler, genkigenki ([Vector37](https://github.com/genkigenki/Vector37), 08742a4), GPL-3.0-only; its tick adapted to the dock by Joakim Eriksson |
 | The host `firmware/src/dock.c`, the module interface `firmware/dock/`, the tools for modules, deploys and probes (`tools/dock.py`, `hbmod.py`, `hbdeploy.py`, `probe.py`), `probes/`, the page `docs/` | Joakim Eriksson |
 | The keys' force sensing `firmware/src/sense.c` | Velo's, by way of CS-1 (twochannels) |

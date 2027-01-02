@@ -35,6 +35,8 @@ enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB
 #else
 #include <stdint.h>
 #include "fm1_time.h"
+static void clock_before_reset(void);          /* (the stock clock back before a reset: fm1_sys.h, fm1_clock.h) */
+#define FM1_BEFORE_RESET() clock_before_reset()
 #include "fm1_sys.h"
 #include "fm1_power.h"
 #include "fm1_irq.h"
@@ -99,6 +101,8 @@ static volatile uint32_t fm1_ms;                /* milliseconds since power-on (
                               FL_IN(off, n, APP_FL_LO, APP_FL_HI)) && \
                              ((uint32_t)(off) + (uint32_t)(n) <= APP_FL_KEEP_LO || (uint32_t)(off) >= APP_FL_KEEP_HI))
 #include "fm1_flash.h"
+#include "fm1_clock.h"
+static void clock_before_reset(void) { fm1_clock_restore(); }
 static uint8_t flash_ok;
 static uint32_t flash_id;                       /* the SPI flash's JEDEC id (0x9F), read once at boot: fm1-dock's ABOUT */
 static int st_read(uint32_t off, void *dst, uint32_t n)
@@ -450,6 +454,8 @@ void fm1_cstart(void)
     for (s = _data_load, d = _data_start; d < _data_end; s++, d++) *d = *s;
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++) *d = *s;
     for (s = _c1_load, d = _c1_start; d < _c1_end; s++, d++) *d = *s;   /* the second core's loop (fm1_cpu1.h) */
+    fm1_clock_restore();                        /* (RAM code copied) a watchdog reset at 396 MHz (dock.c cpu_raise) keeps
+                                                 * PLL1's: stock again before the boot slot's hand-over and the rest */
 #ifdef APP_BOOT_HOOK
     if (boot_mode == BOOT_NORMAL)
         APP_BOOT_HOOK(p3);                      /* the app may hand the FM-1 to another firmware here, before
